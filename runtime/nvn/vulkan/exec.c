@@ -5481,7 +5481,12 @@ static int ps1_level;
 // presentation only. It is consumed/reset by vk_present_depth_capture/reset.
 static NvnTexture *reshade_depth_candidate_colour;
 static TexBackend *reshade_depth_candidate_colour_backend;
+static VkImage reshade_depth_candidate_colour_image;
 static NvnTexture *reshade_depth_candidate_attachment;
+static VkImage reshade_depth_candidate_depth_image;
+static uint64_t reshade_depth_candidate_frame;
+static uint64_t reshade_depth_candidate_sequence;
+static const char *reshade_depth_candidate_colour_origin = "none";
 static uint32_t reshade_depth_candidate_colour_level, reshade_depth_candidate_colour_layer;
 static uint32_t reshade_depth_candidate_level, reshade_depth_candidate_layer;
 static uint32_t reshade_depth_candidate_samples;
@@ -5624,34 +5629,79 @@ static void reshade_depth_convention_report(NvnTexture *target, uint32_t level, 
     last_range_near = depth_range[0]; last_range_far = depth_range[1];
 }
 
-/* Preserve exact colour/depth provenance when the game's FXAA Off path copies the
-   full scene colour into its final presentation texture. This avoids relying on extent-only
-   matching for this known source -> destination copy. */
+/* Preserve provenance through the known full-screen FXAA-Off copy. Source and candidate
+   must resolve to the same VkImage; extent alone is never enough. */
 static void reshade_depth_candidate_colour_copy(NvnTexture *source, NvnTexture *destination) {
-    if (!source || !destination || !source->backend || !destination->backend ||
-        source->backend != reshade_depth_candidate_colour_backend ||
-        source->width != destination->width || source->height != destination->height ||
-        source->format != destination->format)
+    TexBackend *sb = source && source->backend ? (TexBackend *)source->backend : NULL;
+    TexBackend *db = destination && destination->backend ? (TexBackend *)destination->backend : NULL;
+    const bool same_resource = sb && sb->image && reshade_depth_candidate_colour_image &&
+        sb->image == reshade_depth_candidate_colour_image;
+    const bool full_copy = source && destination && sb && db && sb->image && db->image &&
+        source->width == destination->width && source->height == destination->height &&
+        source->format == destination->format && sb->levels == 1 && db->levels == 1 &&
+        sb->layers == 1 && db->layers == 1 && !sb->mip_skip && !db->mip_skip;
+    const bool lineage_valid = reshade_depth_candidate_colour && reshade_depth_candidate_attachment &&
+        reshade_depth_candidate_frame == g_present_count + 1;
+    if (!same_resource || !full_copy || !lineage_valid) {
+        static NvnTexture *last_source, *last_destination, *last_candidate;
+        static VkImage last_source_image, last_destination_image, last_candidate_image;
+        static uint64_t last_frame;
+        if (last_source != source || last_destination != destination ||
+            last_candidate != reshade_depth_candidate_colour ||
+            last_source_image != (sb ? sb->image : VK_NULL_HANDLE) ||
+            last_destination_image != (db ? db->image : VK_NULL_HANDLE) ||
+            last_candidate_image != reshade_depth_candidate_colour_image ||
+            last_frame != reshade_depth_candidate_frame) {
+            diag_log_detail("[shader][reshade][detail] scene colour provenance copy rejected frame=%llu candidate_frame=%llu same_image=%u full_copy=%u lineage=%u source_nvn=%p source_backend=%p source_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\\n",
+                            (unsigned long long)(g_present_count + 1),
+                            (unsigned long long)reshade_depth_candidate_frame,
+                            (unsigned)same_resource, (unsigned)full_copy, (unsigned)lineage_valid,
+                            (void *)source, (void *)sb,
+                            (unsigned long long)(uintptr_t)(sb ? sb->image : VK_NULL_HANDLE),
+                            (void *)reshade_depth_candidate_colour,
+                            (void *)reshade_depth_candidate_colour_backend,
+                            (unsigned long long)(uintptr_t)reshade_depth_candidate_colour_image,
+                            (void *)destination, (void *)db,
+                            (unsigned long long)(uintptr_t)(db ? db->image : VK_NULL_HANDLE),
+                            (void *)reshade_depth_candidate_attachment,
+                            (unsigned long long)(uintptr_t)reshade_depth_candidate_depth_image);
+            last_source = source; last_destination = destination;
+            last_candidate = reshade_depth_candidate_colour;
+            last_source_image = sb ? sb->image : VK_NULL_HANDLE;
+            last_destination_image = db ? db->image : VK_NULL_HANDLE;
+            last_candidate_image = reshade_depth_candidate_colour_image;
+            last_frame = reshade_depth_candidate_frame;
+        }
         return;
-
+    }
     reshade_depth_candidate_colour = destination;
-    reshade_depth_candidate_colour_backend = destination->backend;
-
+    reshade_depth_candidate_colour_backend = db;
+    reshade_depth_candidate_colour_image = db->image;
+    reshade_depth_candidate_colour_origin = "full-fxaa-copy";
     static NvnTexture *last_source, *last_destination;
-    if (last_source != source || last_destination != destination) {
-        diag_log_detail("[shader][reshade][detail] scene color provenance copy method=full-fxaa-copy source=%p destination=%p depth=%p extent=%ux%u format=%#x\\n",
-                        (void *)source, (void *)destination,
+    static VkImage last_source_image, last_destination_image;
+    if (last_source != source || last_destination != destination ||
+        last_source_image != sb->image || last_destination_image != db->image) {
+        diag_log_detail("[shader][reshade][detail] scene color provenance copy accepted method=full-fxaa-copy frame=%llu sequence=%llu source_nvn=%p source_backend=%p source_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\\n",
+                        (unsigned long long)(g_present_count + 1),
+                        (unsigned long long)reshade_depth_candidate_sequence,
+                        (void *)source, (void *)sb, (unsigned long long)(uintptr_t)sb->image,
+                        (void *)destination, (void *)db, (unsigned long long)(uintptr_t)db->image,
                         (void *)reshade_depth_candidate_attachment,
-                        destination->width, destination->height, destination->format);
-        last_source = source;
-        last_destination = destination;
+                        (unsigned long long)(uintptr_t)reshade_depth_candidate_depth_image);
+        last_source = source; last_destination = destination;
+        last_source_image = sb->image; last_destination_image = db->image;
     }
 }
 
 static void reshade_depth_candidate_clear(void) {
     reshade_depth_candidate_colour = NULL;
     reshade_depth_candidate_colour_backend = NULL;
+    reshade_depth_candidate_colour_image = VK_NULL_HANDLE;
     reshade_depth_candidate_attachment = NULL;
+    reshade_depth_candidate_depth_image = VK_NULL_HANDLE;
+    reshade_depth_candidate_frame = 0;
+    reshade_depth_candidate_colour_origin = "none";
     reshade_depth_candidate_colour_level = reshade_depth_candidate_colour_layer = 0;
     reshade_depth_candidate_level = reshade_depth_candidate_layer = 0;
     reshade_depth_candidate_samples = 0;
@@ -7388,6 +7438,8 @@ static bool text_outline(VkCommandBuffer cb, const PipeKey *k, Prog *pr, bool us
 static NvnTexture *reshade_h_known;
 static uint32_t reshade_h_known_width, reshade_h_known_height, reshade_h_known_nvn_format;
 static VkFormat reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
+        reshade_h_known_image = VK_NULL_HANDLE;
+static VkImage reshade_h_known_image;
 static NvnTexture *reshade_h_last_target, *reshade_h_last_source;
 static bool reshade_hud_attempted;
 
@@ -7491,30 +7543,41 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
         return false;
     }
 
-    if (vk_reshade_needs_depth()) {
-        if (!vk_reshade_hud_depth_capture(h)) {
-            reshade_hud_fallback("scene depth is not safely paired with H; using present fallback", draw_number);
-            return false;
+    const bool depth_required = vk_reshade_needs_depth();
+    bool depth_ready = true;
+    if (depth_required) {
+        depth_ready = vk_reshade_hud_depth_capture(h);
+        if (depth_ready) {
+            vk_present_depth_resolve();
+            depth_ready = vk_present_depth_texture() != NULL;
         }
-        vk_present_depth_resolve();
-        if (!vk_present_depth_texture()) {
-            reshade_hud_fallback("paired scene depth could not be made sampleable; using present fallback", draw_number);
-            return false;
-        }
+        if (!depth_ready)
+            diag_log_detail("[reshade] pre-HUD depth pairing rejected; continue with colour-only techniques and skip depth-dependent techniques for draw %llu\\n",
+                            (unsigned long long)draw_number);
     }
-
     TexBackend *output = vk_reshade_execute(cb, target);
     if (!vk_reshade_last_execute_ok()) {
-        reshade_hud_fallback("one or more ReShade techniques failed or executed no passes", draw_number);
+        vk_reshade_pre_hud_mark_skipped();
+        if (depth_required && !depth_ready)
+            diag_log_detail("[reshade] depth-dependent ReShade techniques skipped; ordinary present execution blocked for frame=%llu\\n",
+                            (unsigned long long)(g_present_count + 1));
+        else
+            reshade_hud_fallback("ReShade execution failed before HUD; present fallback blocked for this frame", draw_number);
         return false;
     }
     if (!vk_reshade_output_active() || !output || output == target) {
-        reshade_hud_fallback("ReShade produced no distinct color output", draw_number);
+        vk_reshade_pre_hud_mark_skipped();
+        if (depth_required && !depth_ready)
+            diag_log_detail("[reshade] no colour-only output after depth-technique rejection; present fallback blocked for frame=%llu\\n",
+                            (unsigned long long)(g_present_count + 1));
+        else
+            reshade_hud_fallback("ReShade produced no distinct color output before HUD; present fallback blocked for this frame", draw_number);
         return false;
     }
 
     char copy_reason[192] = {0};
     if (!reshade_hud_copy_output(cb, output, target, copy_reason, sizeof copy_reason)) {
+        vk_reshade_pre_hud_mark_skipped();
         reshade_hud_fallback(copy_reason[0] ? copy_reason : "copy from ReShade output to H failed", draw_number);
         diag_log_detail("[reshade] pre-HUD copy failed: %s\n",
                         copy_reason[0] ? copy_reason : "unknown copy error");
@@ -7542,11 +7605,14 @@ static void vk_reshade_hud_protect_draw(const FsrDraw *draw) {
         reshade_h_known->height != reshade_h_known_height ||
         reshade_h_known->format != reshade_h_known_nvn_format ||
         !reshade_h_known->backend ||
-        ((TexBackend *)reshade_h_known->backend)->format != reshade_h_known_vk_format) {
+        ((TexBackend *)reshade_h_known->backend)->format != reshade_h_known_vk_format ||
+        !((TexBackend *)reshade_h_known->backend)->image ||
+        ((TexBackend *)reshade_h_known->backend)->image != reshade_h_known_image) {
         reshade_hud_fallback("tracked H dimensions or format changed before the HUD draw", 0);
         reshade_h_known = NULL;
         reshade_h_known_width = reshade_h_known_height = reshade_h_known_nvn_format = 0;
         reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
+        reshade_h_known_image = VK_NULL_HANDLE;
         return;
     }
     if (draw->color0 != reshade_h_known) return;
@@ -7574,7 +7640,8 @@ static void vk_reshade_hud_protect_draw(const FsrDraw *draw) {
                     (unsigned long long)(g_present_count + 1),
                     (unsigned long long)draw_number,
                     reshade_h_known->width, reshade_h_known->height, draw->count);
-    (void)reshade_hud_apply_before_draw(reshade_h_known, draw_number);
+    if (!reshade_hud_apply_before_draw(reshade_h_known, draw_number))
+        vk_reshade_pre_hud_mark_skipped();
 }
 
 // Learn H at present and use it only on a later frame. This tracker has no FSR dependency
@@ -7585,6 +7652,7 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
         reshade_h_known = NULL;
         reshade_h_known_width = reshade_h_known_height = reshade_h_known_nvn_format = 0;
         reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
+        reshade_h_known_image = VK_NULL_HANDLE;
         reshade_h_last_target = reshade_h_last_source = NULL;
         reshade_hud_attempted = false;
         return;
@@ -7595,6 +7663,9 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
             ? "first HUD draw was not detected for the previously learned H"
             : "H was not known from a previous present frame";
         reshade_hud_fallback(fallback, 0);
+        vk_reshade_pre_hud_mark_skipped();
+        diag_log_detail("[reshade] no first-HUD pre-pass was available; present ReShade fallback blocked for frame=%llu\\n",
+                        (unsigned long long)(g_present_count + 1));
     }
 
     NvnTexture *candidate = NULL;
@@ -7629,6 +7700,36 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
         reshade_h_known_height = candidate->height;
         reshade_h_known_nvn_format = candidate->format;
         reshade_h_known_vk_format = backend->format;
+        reshade_h_known_image = backend->image;
+        static NvnTexture *last_scene_colour, *last_scene_depth;
+        static TexBackend *last_scene_backend;
+        static VkImage last_scene_image, last_depth_image;
+        if (changed || last_scene_colour != reshade_depth_candidate_colour ||
+            last_scene_backend != reshade_depth_candidate_colour_backend ||
+            last_scene_image != reshade_depth_candidate_colour_image ||
+            last_scene_depth != reshade_depth_candidate_attachment ||
+            last_depth_image != reshade_depth_candidate_depth_image) {
+            TexBackend *pb = presented_color && presented_color->backend
+                ? (TexBackend *)presented_color->backend : NULL;
+            diag_log_detail("[reshade] H lineage frame=%llu present_nvn=%p present_backend=%p present_image=%llx H_nvn=%p H_image=%llx candidate_frame=%llu sequence=%llu origin=%s colour_nvn=%p colour_backend=%p colour_image=%llx depth_nvn=%p depth_image=%llx\\n",
+                            (unsigned long long)(g_present_count + 1),
+                            (void *)presented_color, (void *)pb,
+                            (unsigned long long)(uintptr_t)(pb ? pb->image : VK_NULL_HANDLE),
+                            (void *)candidate, (unsigned long long)(uintptr_t)backend->image,
+                            (unsigned long long)reshade_depth_candidate_frame,
+                            (unsigned long long)reshade_depth_candidate_sequence,
+                            reshade_depth_candidate_colour_origin,
+                            (void *)reshade_depth_candidate_colour,
+                            (void *)reshade_depth_candidate_colour_backend,
+                            (unsigned long long)(uintptr_t)reshade_depth_candidate_colour_image,
+                            (void *)reshade_depth_candidate_attachment,
+                            (unsigned long long)(uintptr_t)reshade_depth_candidate_depth_image);
+            last_scene_colour = reshade_depth_candidate_colour;
+            last_scene_backend = reshade_depth_candidate_colour_backend;
+            last_scene_image = reshade_depth_candidate_colour_image;
+            last_scene_depth = reshade_depth_candidate_attachment;
+            last_depth_image = reshade_depth_candidate_depth_image;
+        }
         if (changed)
             diag_log_detail("[reshade] H found image=%p size=%ux%u NVN-format=%#x Vulkan-format=%d\n",
                             (void *)candidate, candidate->width, candidate->height,
@@ -7641,6 +7742,7 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
         reshade_h_known = NULL;
         reshade_h_known_width = reshade_h_known_height = reshade_h_known_nvn_format = 0;
         reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
+        reshade_h_known_image = VK_NULL_HANDLE;
     }
 
     reshade_h_last_target = reshade_h_last_source = NULL;
@@ -8080,6 +8182,13 @@ static void draw(CmdRec *r, bool indexed) {
         reshade_depth_candidate_depth_range[0] = st.depth_range[0][0];
         reshade_depth_candidate_depth_range[1] = st.depth_range[0][1];
         reshade_depth_candidate_nvn_depth_mode = nvn_depth_mode();
+        TexBackend *scene_cb = st.rt.color[0]->backend ? (TexBackend *)st.rt.color[0]->backend : NULL;
+        TexBackend *scene_db = st.rt.depth->backend ? (TexBackend *)st.rt.depth->backend : NULL;
+        reshade_depth_candidate_colour_image = scene_cb ? scene_cb->image : VK_NULL_HANDLE;
+        reshade_depth_candidate_depth_image = scene_db ? scene_db->image : VK_NULL_HANDLE;
+        reshade_depth_candidate_frame = g_present_count + 1;
+        ++reshade_depth_candidate_sequence;
+        reshade_depth_candidate_colour_origin = "depth-tested-render-pass";
     }
     stat_draws++;
     lost_draw();
@@ -9168,6 +9277,11 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
     NvnTexture *candidate_attachment = reshade_depth_candidate_attachment;
     const uint32_t candidate_colour_level = reshade_depth_candidate_colour_level;
     const uint32_t candidate_colour_layer = reshade_depth_candidate_colour_layer;
+    const VkImage candidate_colour_image = reshade_depth_candidate_colour_image;
+    const VkImage candidate_depth_image = reshade_depth_candidate_depth_image;
+    const uint64_t candidate_frame = reshade_depth_candidate_frame;
+    const uint64_t candidate_sequence = reshade_depth_candidate_sequence;
+    const char *candidate_origin = reshade_depth_candidate_colour_origin;
     const uint32_t candidate_level = reshade_depth_candidate_level;
     const uint32_t candidate_layer = reshade_depth_candidate_layer;
     const uint32_t candidate_samples = reshade_depth_candidate_samples;
@@ -9186,11 +9300,42 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
     if (!candidate_colour)
         return reshade_hud_depth_reject(colour, "pre_hud_no_scene_colour_candidate");
 
+    TexBackend *h_backend = (TexBackend *)colour->backend;
+    const VkImage h_image = h_backend ? h_backend->image : VK_NULL_HANDLE;
+    const VkImage depth_image = candidate_attachment->backend
+        ? ((TexBackend *)candidate_attachment->backend)->image : VK_NULL_HANDLE;
+    if (candidate_frame != g_present_count + 1)
+        return reshade_hud_depth_reject(colour, "pre_hud_stale_scene_pair");
     const bool exact_colour = candidate_colour == colour;
-    const bool same_backend = candidate_colour_backend &&
-        candidate_colour_backend == (TexBackend *)colour->backend;
-    if (!exact_colour && !same_backend)
+    const bool same_backend = candidate_colour_backend && candidate_colour_backend == h_backend;
+    const bool same_vk_image = candidate_colour_image && h_image &&
+        candidate_colour_image == h_image && candidate_colour_backend && h_backend &&
+        candidate_colour_backend->image == candidate_colour_image &&
+        h_backend->image == h_image && candidate_colour_backend->format == h_backend->format;
+    if (!same_vk_image) {
+        static NvnTexture *last_h, *last_candidate, *last_depth;
+        static VkImage last_h_image, last_candidate_image, last_depth_image;
+        if (last_h != colour || last_candidate != candidate_colour || last_depth != candidate_attachment ||
+            last_h_image != h_image || last_candidate_image != candidate_colour_image ||
+            last_depth_image != depth_image) {
+            diag_log_detail("[shader][reshade][detail] pre-HUD identity mismatch frame=%llu candidate_frame=%llu sequence=%llu origin=%s H_nvn=%p H_backend=%p H_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx depth_nvn=%p depth_image=%llx H=%ux%u candidate=%ux%u depth=%ux%u exact_nvn=%u same_backend=%u same_vk_image=%u\\n",
+                            (unsigned long long)(g_present_count + 1),
+                            (unsigned long long)candidate_frame,
+                            (unsigned long long)candidate_sequence,
+                            candidate_origin ? candidate_origin : "unknown",
+                            (void *)colour, (void *)h_backend, (unsigned long long)(uintptr_t)h_image,
+                            (void *)candidate_colour, (void *)candidate_colour_backend,
+                            (unsigned long long)(uintptr_t)candidate_colour_image,
+                            (void *)candidate_attachment, (unsigned long long)(uintptr_t)depth_image,
+                            colour->width, colour->height, candidate_colour->width, candidate_colour->height,
+                            level_extent(candidate_attachment->width, candidate_level),
+                            level_extent(candidate_attachment->height, candidate_level),
+                            (unsigned)exact_colour, (unsigned)same_backend, (unsigned)same_vk_image);
+            last_h = colour; last_candidate = (NvnTexture *)candidate_colour; last_depth = candidate_attachment;
+            last_h_image = h_image; last_candidate_image = candidate_colour_image; last_depth_image = depth_image;
+        }
         return reshade_hud_depth_reject(colour, "pre_hud_scene_colour_identity_mismatch");
+    }
 
     // H is sampled as the base 2D scene image. Do not bind depth from an unrelated mip,
     // array layer, post-scale image, or merely same-sized attachment.
@@ -9229,6 +9374,8 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
     user_depth_source = candidate_attachment;
     if (!depth || !depth->image)
         return reshade_hud_depth_reject(colour, "pre_hud_depth_backend_or_image_missing");
+    if (!candidate_depth_image || depth->image != candidate_depth_image)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_image_identity_changed");
     if (depth->stand_in)
         return reshade_hud_depth_reject(colour, "pre_hud_depth_standin");
     if (!(depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))

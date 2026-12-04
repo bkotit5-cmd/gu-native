@@ -1898,9 +1898,9 @@ void backend_present(NvnTexture *t) {
     extern void vk_reshade_poll(TexBackend *input);
     extern TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input);
     extern bool vk_reshade_pre_hud_consume(void);
-    const bool reshade_pre_hud_applied = vk_reshade_pre_hud_consume();
-    if (!reshade_pre_hud_applied)
-        vk_reshade_poll(b);  // fallback/present path refreshes the runtime as before
+    const bool reshade_pre_hud_handled = vk_reshade_pre_hud_consume();
+    if (!reshade_pre_hud_handled)
+        vk_reshade_poll(b);  // no pre-HUD attempt: retain the ordinary present path
 
     // needs_depth belongs to the renderer state after this frame's shader/preset poll.
     // Capture from the saved pre-FSR/PS1 scene image, then resolve the paired scene depth.
@@ -1911,8 +1911,8 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_present_depth_reset();
     }
-    if (!reshade_pre_hud_applied)
-        b = vk_reshade_execute(vk_cmd(), b);  // execute multipass effects before the swapchain render pass
+    if (!reshade_pre_hud_handled)
+        b = vk_reshade_execute(vk_cmd(), b);  // never rerun ReShade on an image that already contains the HUD
     overlay_user_textures_prepare(user_tex_view);
 #ifdef __ANDROID__
     if (vk_framegen_enabled()) present_made(b, (double)t->width / t->height);  // FRAMEGEN: (framegen.c)

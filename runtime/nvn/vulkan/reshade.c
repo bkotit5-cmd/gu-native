@@ -5204,7 +5204,7 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
 
 static bool g_reshade_output_active;
 static bool g_reshade_last_execute_ok;
-static bool g_reshade_pre_hud_applied;
+static bool g_reshade_pre_hud_handled;
 
 bool vk_reshade_has_techniques(void) {
     return g_reshade.ready && g_reshade.pass_count != 0;
@@ -5215,13 +5215,17 @@ bool vk_reshade_last_execute_ok(void) {
 }
 
 void vk_reshade_pre_hud_mark_applied(void) {
-    g_reshade_pre_hud_applied = true;
+    g_reshade_pre_hud_handled = true;
+}
+
+void vk_reshade_pre_hud_mark_skipped(void) {
+    g_reshade_pre_hud_handled = true;
 }
 
 bool vk_reshade_pre_hud_consume(void) {
-    bool applied = g_reshade_pre_hud_applied;
-    g_reshade_pre_hud_applied = false;
-    return applied;
+    bool handled = g_reshade_pre_hud_handled;
+    g_reshade_pre_hud_handled = false;
+    return handled;
 }
 
 bool vk_reshade_needs_depth(void) {
