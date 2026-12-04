@@ -770,6 +770,9 @@ static inline const char *settings_text(int language, const char *english) {
         // (S08: the menu pad's L and R, the D-pad in menus, the Hunter Arts' taps with a controller)
         {"The D-pad during a hunt. In the game's menus the menu pad takes its place, unless D-pad in menus is on.",
          "La cruceta durante una cacería. En los menús del juego la reemplaza el pad de menú, salvo que Cruceta en los menús esté activado."},
+        {"D-pad 4 individual", "Cruceta de 4 direcciones individuales"},
+        {"On: shows the four separate D-pad direction buttons in hunts and menus. Off: hides all four. Set an image for each direction in Customize controls and HUD.",
+         "Activado: muestra los cuatro botones de dirección separados de la cruceta durante las cacerías y en los menús. Desactivado: oculta los cuatro. Asigna una imagen a cada dirección en Personalizar controles y HUD."},
         {"L and R in menus", "L y R en los menús"},
         // (S14: a keyboard and a mouse on the phone)
         {"Keyboard and mouse", "Teclado y ratón"},
