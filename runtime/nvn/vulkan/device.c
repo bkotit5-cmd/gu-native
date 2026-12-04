@@ -1906,7 +1906,7 @@ void backend_present(NvnTexture *t) {
         if (config_live_reshade_hud_protect() && !g_fsr_on &&
             !vk_ps1_on(PS1_COLOUR) && vk_reshade_needs_depth()) {
             reshade_pre_hud_blocked = true;
-            diag_log_detail("[reshade] HUD Protect: no pre-HUD depth stage was reached; suppress depth-dependent ReShade on the HUD-bearing presentation image for frame=%llu\\n",
+            diag_log_detail("[reshade] HUD Protect: no pre-HUD depth stage was reached; suppress depth-dependent ReShade on the HUD-bearing presentation image for frame=%llu\n",
                             (unsigned long long)(g_present_count + 1));
         }
     }

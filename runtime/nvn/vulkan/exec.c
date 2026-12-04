@@ -5043,7 +5043,7 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                                  (fabsf(pos_x) <= 1.0f && fabsf(pos_y) <= 1.0f);
 
             if (is_fullscreen && g_hudtrace_active)
-                LOG("[hud] z %.1f pos %.1f,%.1f m %.2f %.2f %.2f %.2f: whole screen, kept\\n", pos_z, pos_x, pos_y, m[0], m[1], m[4], m[5]);
+                LOG("[hud] z %.1f pos %.1f,%.1f m %.2f %.2f %.2f %.2f: whole screen, kept\n", pos_z, pos_x, pos_y, m[0], m[1], m[4], m[5]);
             if (is_fullscreen) {
             }
             if (!is_fullscreen) {
@@ -5652,7 +5652,7 @@ static void reshade_depth_candidate_colour_copy(NvnTexture *source, NvnTexture *
             last_destination_image != (db ? db->image : VK_NULL_HANDLE) ||
             last_candidate_image != reshade_depth_candidate_colour_image ||
             last_frame != reshade_depth_candidate_frame) {
-            diag_log_detail("[shader][reshade][detail] scene colour provenance copy rejected frame=%llu candidate_frame=%llu same_image=%u full_copy=%u lineage=%u source_nvn=%p source_backend=%p source_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\\n",
+            diag_log_detail("[shader][reshade][detail] scene colour provenance copy rejected frame=%llu candidate_frame=%llu same_image=%u full_copy=%u lineage=%u source_nvn=%p source_backend=%p source_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\n",
                             (unsigned long long)(g_present_count + 1),
                             (unsigned long long)reshade_depth_candidate_frame,
                             (unsigned)same_resource, (unsigned)full_copy, (unsigned)lineage_valid,
@@ -5682,7 +5682,7 @@ static void reshade_depth_candidate_colour_copy(NvnTexture *source, NvnTexture *
     static VkImage last_source_image, last_destination_image;
     if (last_source != source || last_destination != destination ||
         last_source_image != sb->image || last_destination_image != db->image) {
-        diag_log_detail("[shader][reshade][detail] scene color provenance copy accepted method=full-fxaa-copy frame=%llu sequence=%llu source_nvn=%p source_backend=%p source_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\\n",
+        diag_log_detail("[shader][reshade][detail] scene color provenance copy accepted method=full-fxaa-copy frame=%llu sequence=%llu source_nvn=%p source_backend=%p source_image=%llx destination_nvn=%p destination_backend=%p destination_image=%llx depth_nvn=%p depth_image=%llx\n",
                         (unsigned long long)(g_present_count + 1),
                         (unsigned long long)reshade_depth_candidate_sequence,
                         (void *)source, (void *)sb, (unsigned long long)(uintptr_t)sb->image,
@@ -7551,14 +7551,14 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
             depth_ready = vk_present_depth_texture() != NULL;
         }
         if (!depth_ready)
-            diag_log_detail("[reshade] pre-HUD depth pairing rejected; continue with colour-only techniques and skip depth-dependent techniques for draw %llu\\n",
+            diag_log_detail("[reshade] pre-HUD depth pairing rejected; continue with colour-only techniques and skip depth-dependent techniques for draw %llu\n",
                             (unsigned long long)draw_number);
     }
     TexBackend *output = vk_reshade_execute(cb, target);
     if (!vk_reshade_last_execute_ok()) {
         if (depth_required) vk_reshade_pre_hud_mark_skipped();
         if (depth_required && !depth_ready)
-            diag_log_detail("[reshade] depth-dependent ReShade techniques skipped; ordinary present execution blocked for frame=%llu\\n",
+            diag_log_detail("[reshade] depth-dependent ReShade techniques skipped; ordinary present execution blocked for frame=%llu\n",
                             (unsigned long long)(g_present_count + 1));
         else
             reshade_hud_fallback("ReShade execution failed before HUD; present fallback blocked for this frame", draw_number);
@@ -7567,7 +7567,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     if (!vk_reshade_output_active() || !output || output == target) {
         if (depth_required) vk_reshade_pre_hud_mark_skipped();
         if (depth_required && !depth_ready)
-            diag_log_detail("[reshade] no colour-only output after depth-technique rejection; present fallback blocked for frame=%llu\\n",
+            diag_log_detail("[reshade] no colour-only output after depth-technique rejection; present fallback blocked for frame=%llu\n",
                             (unsigned long long)(g_present_count + 1));
         else
             reshade_hud_fallback("ReShade produced no distinct color output before HUD; present fallback blocked for this frame", draw_number);
@@ -7708,7 +7708,7 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
             last_depth_image != reshade_depth_candidate_depth_image) {
             TexBackend *pb = presented_color && presented_color->backend
                 ? (TexBackend *)presented_color->backend : NULL;
-            diag_log_detail("[reshade] H lineage frame=%llu present_nvn=%p present_backend=%p present_image=%llx H_nvn=%p H_image=%llx candidate_frame=%llu sequence=%llu origin=%s colour_nvn=%p colour_backend=%p colour_image=%llx depth_nvn=%p depth_image=%llx\\n",
+            diag_log_detail("[reshade] H lineage frame=%llu present_nvn=%p present_backend=%p present_image=%llx H_nvn=%p H_image=%llx candidate_frame=%llu sequence=%llu origin=%s colour_nvn=%p colour_backend=%p colour_image=%llx depth_nvn=%p depth_image=%llx\n",
                             (unsigned long long)(g_present_count + 1),
                             (void *)presented_color, (void *)pb,
                             (unsigned long long)(uintptr_t)(pb ? pb->image : VK_NULL_HANDLE),
@@ -9315,7 +9315,7 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
         if (last_h != colour || last_candidate != candidate_colour || last_depth != candidate_attachment ||
             last_h_image != h_image || last_candidate_image != candidate_colour_image ||
             last_depth_image != depth_image) {
-            diag_log_detail("[shader][reshade][detail] pre-HUD identity mismatch frame=%llu candidate_frame=%llu sequence=%llu origin=%s H_nvn=%p H_backend=%p H_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx depth_nvn=%p depth_image=%llx H=%ux%u candidate=%ux%u depth=%ux%u exact_nvn=%u same_backend=%u same_vk_image=%u\\n",
+            diag_log_detail("[shader][reshade][detail] pre-HUD identity mismatch frame=%llu candidate_frame=%llu sequence=%llu origin=%s H_nvn=%p H_backend=%p H_image=%llx candidate_nvn=%p candidate_backend=%p candidate_image=%llx depth_nvn=%p depth_image=%llx H=%ux%u candidate=%ux%u depth=%ux%u exact_nvn=%u same_backend=%u same_vk_image=%u\n",
                             (unsigned long long)(g_present_count + 1),
                             (unsigned long long)candidate_frame,
                             (unsigned long long)candidate_sequence,

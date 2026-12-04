@@ -115,7 +115,7 @@ Graphics and performance options are exposed under **Graphics & Audio**. Availab
 - FidelityFX Super Resolution 3.1 upscaling and supported frame-generation paths.
 - Upscaler quality, sharpness and supported motion/reactive controls.
 - Frame-rate limit, VSync, shader prewarming and runtime performance options.
-- **ReShade does not affect the HUD**: opt-in pre-HUD processing for colour-only effects (Build 1) and depth-dependent effects when strict depth checks pass (Build 2); FSR and the PS1 colour filter must be off.
+- **ReShade does not affect the HUD**: keeps Build 1 colour-only pre-HUD processing intact; Build 2 runs depth-dependent effects before the HUD only when colour/depth provenance is proven. If depth validation fails, depth effects are skipped rather than moved to the HUD-bearing present path. FSR and the PS1 colour filter must be off.
 - Low-end presets and individual controls for effects such as shadows, grass, particles, bloom and depth of field.
 - Colour adjustments, HDR-related display handling where supported, PS1-style filtering and smooth-gradient rendering.
 - Audio volume, background mute and reverb settings.
@@ -294,7 +294,7 @@ The protection runs ReShade before the first draw identified as HUD. It uses a r
 
 Build 2 checks the scene-colour image identity, image view and extent, the depth image's sampleable format and subresource, and evidence of forward-Z (full-view depth clear near 1.0, LESS/LESS_EQUAL comparison and 0..1 viewport depth range). Supported MSAA depth-resolve conditions must also be met. A same-sized but unrelated texture is not accepted as a valid pair.
 
-If a check fails, the pre-HUD attempt falls back to ordinary presentation. This is a safe fallback, but the ordinary path may still apply ReShade to HUD/UI pixels. `pre-HUD applied` confirms execution and copy-back; it does not prove that every HUD element was excluded or that the effect looks correct.
+If a check fails, depth-dependent techniques are skipped for that frame; they are not moved to the ordinary presentation path while HUD Protect is active. Colour-only techniques may still run on H before the HUD. If no colour-only output is produced, ReShade is skipped for that frame. The same depth fail-safe applies when the first-HUD stage is not reached. This preserves HUD at the cost of temporarily missing ADOF/MXAO. `pre-HUD applied` confirms execution and copy-back; it does not prove that every HUD element was excluded or that the effect looks correct.
 
 **Build 1 test — Full Purple**
 
@@ -306,15 +306,16 @@ If a check fails, the pre-HUD attempt falls back to ordinary presentation. This 
 
 The 3D scene should receive a strong purple tint while later HUD draws retain their original colours. This is a diagnostic colour-only preset, not a final gameplay colour grade.
 
-**Build 2 test — MXAO**
+**Build 2 test — ADOF first**
 
-1. Start with MXAO as the only enabled depth-dependent effect. Do not enable ADOF for the first test.
-2. Select **ReShade**, enable **ReShade does not affect the HUD**, and keep FSR/PS1 filtering off.
-3. Enable **Detailed Log** and test in a gameplay area with stable 3D geometry.
-4. Look for `inference=forward_z_candidate`, then `depth capture status` with `source=pre-hud-tracked-scene-pair`, `pre-HUD depth ready` and `[reshade] pre-HUD applied`.
-5. Inspect the image. MXAO should produce local contact shading rather than darkening the entire screen. Check the map, gauges, icons, text and prompts separately.
+1. Enable ADOF only. Turn MXAO, WatchDogs Tonemapping and Clarity off; keep the existing ADOF parameter values unchanged.
+2. Select **ReShade**, enable **ReShade does not affect the HUD**, keep FSR/PS1 filtering off, and enable **Detailed Log**.
+3. Test in a gameplay area with stable 3D geometry. Allow one frame for H to be learned after changing renderer or preset.
+4. Look for `inference=forward_z_candidate`, `depth capture status=...` with `source=pre-hud-tracked-scene-pair`, `pre-HUD depth ready` and `[reshade] pre-HUD applied`.
+5. Confirm that ADOF affects the 3D scene while the map, gauges, icons, text and prompts remain sharp. If pairing is rejected, ADOF must be skipped for that frame rather than run on the HUD-bearing presentation image.
+6. After ADOF is verified, test MXAO alone. Only then test the combined preset.
 
-A `pre_hud_*` rejection means Build 2 did not use the depth path for that frame. A normal-presentation fallback is not proof of HUD protection.
+A `pre_hud_*` rejection means the depth technique was not run for that frame. Do not interpret missing DOF/MXAO as a preset-loading failure when the log explicitly reports a depth-pairing rejection.
 
 #### Detailed Log and troubleshooting
 
