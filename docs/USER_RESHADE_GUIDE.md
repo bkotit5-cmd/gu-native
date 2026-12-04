@@ -112,7 +112,7 @@ The Vulkan capture path first checks the current colour/depth attachment pair an
 
 Depth availability is scene- and driver-dependent. Menus, loading screens, cutscenes and gameplay may not expose the same usable depth attachment. When scene depth is unavailable, the runtime skips only techniques whose passes require depth and continues with colour-only techniques. It does not fabricate depth data. MXAO, screen-space ambient occlusion, depth of field, depth haze and similar effects may therefore be skipped in scenes where a valid depth pair is unavailable.
 
-**HUD/UI handling:** the normal ReShade presentation path still processes the final game colour image, which can already contain HUD/UI draws. Build 1 adds an optional pre-HUD path for colour-only effects; it is described below. It is a constrained render-order workaround, not independent UI-layer capture or pixel-accurate HUD segmentation. The rectangle-based HUD mask remains part of the separate custom GLSL presentation path and is only an approximate bounds mask. Do not assume depth-based effects such as MXAO or ADOF preserve HUD pixels when they run on the normal presentation path.
+**HUD/UI handling:** the normal ReShade presentation path still processes the final game colour image, which can already contain HUD/UI draws. Build 1 adds pre-HUD processing for colour-only effects; Build 2 extends that path to scene-depth effects when a strictly paired and validated depth image is available. Both stages use a first-HUD draw heuristic, not independent UI-layer capture or pixel-accurate HUD segmentation. The rectangle-based HUD mask remains part of the separate custom GLSL presentation path and is only an approximate bounds mask. A depth effect that falls back to normal presentation can still process HUD pixels.
 
 ### Build 1: pre-HUD protection for colour-only effects
 
@@ -124,7 +124,7 @@ On a later frame, the runtime examines draws targeting H and heuristically ident
 
 1. Ends the current game render pass so the scene image is ready for ReShade.
 2. Polls the selected ReShade preset against H and verifies that it has active techniques.
-3. Rejects the pre-HUD route if the selected runtime needs scene depth.
+3. In Build 1, rejects the pre-HUD route if the selected runtime needs scene depth.
 4. Executes the colour-only ReShade stack on H.
 5. Copies the resulting colour image back into H, invalidates stale MSAA contents and resumes the next game render pass with the existing colour loaded rather than cleared.
 6. Marks the frame as already processed so the ordinary swapchain-present path does not execute the same ReShade stack a second time.
@@ -137,7 +137,7 @@ This keeps later HUD draws outside the pre-HUD colour transform when the detecte
 - Import the matching **fx shader.zip** package first, preserving its folder tree, then import the example INI. It references **ColorMatrix@gshade-shaders/Shaders/ColorMatrix.fx** through a package-relative path.
 - Select the **ReShade** renderer, enable **ReShade does not affect the HUD**, and keep FSR and the PS1 colour filter disabled during this test.
 - The sample preset should tint the 3D scene purple while later HUD draws retain their untransformed game colours. This is an expected test outcome, not a claim of visual validation on every device or driver.
-- If any active effect requires scene depth, Build 1 deliberately leaves that frame on the normal present-time ReShade path. The depth-dependent effect may then process the HUD as before; HUD protection is not provided for that preset.
+- If any active effect requires scene depth, Build 1 deliberately leaves that frame on the normal present-time ReShade path. Build 2 adds a separate guarded depth path; see below. A depth-dependent effect that cannot meet Build 2's checks still falls back to normal presentation and may process the HUD.
 - If H cannot be learned, its dimensions or formats change, the first HUD draw cannot be identified, no ReShade technique is active, the effect fails, or copying the output back to H is unsupported, the implementation falls back to ordinary presentation. It does not fabricate H or depth data.
 
 #### Build 1 diagnostics
@@ -155,6 +155,33 @@ With **Detailed Log** enabled, use these records to assess a test:
 A log captured with the **Built-in** renderer is not a ReShade HUD-protection test: the built-in selection has no active ReShade runtime, so the expected result is no active ReShade techniques. For a valid test, use the ReShade renderer, verify the selected ColorMatrix technique is enabled and loaded, and look for **pre-HUD applied**. **AVAILABLE** only confirms source/dependency parsing; it does not prove frame execution.
 
 When testing, keep a single preset selected for the capture and note any preset changes. For a clean comparison, capture one run with HUD protection off and another with it on, using the same scene, preset, render scale and frame-rate limit. Confirm visually that the 3D scene is purple while the HUD is not. If the scene is purple but the HUD is also purple, the log must be checked for a pre-HUD fallback rather than assuming the HUD-detection path succeeded.
+
+### Build 2: pre-HUD protection for scene-depth effects
+
+Build 2 extends the same opt-in setting and first-HUD boundary to ReShade techniques that sample scene DEPTH. It does not create a synthetic depth buffer or select an arbitrary depth image by resolution. It uses the depth candidate retained from a qualifying full-picture, depth-tested scene draw in the current guest frame.
+
+Before running a depth-dependent preset on H, the runtime polls the selected ReShade configuration against H, then requires all of the following:
+
+- The current scene-colour candidate is H itself or has the same Vulkan backend image identity. A merely same-sized but unrelated colour target is rejected.
+- The colour candidate is the base 2D image (mip 0, layer 0), and its extent matches H. FSR-scaled and unsupported subview pairs are rejected.
+- The paired depth attachment has a valid depth aspect and image, a sampleable Vulkan format, an in-range mip/layer and an extent matching H.
+- The current frame has a full-view depth clear of approximately 1.0, a LESS/LESS_EQUAL depth comparison and the standard 0..1 viewport depth range. This verifies the forward-Z convention expected by the current ReShade depth preprocessor. If that evidence is missing or ambiguous, Build 2 does not pass depth to the effect.
+- For MSAA, the matching multisample companion and a supported depth resolve format must be present. Unsupported sample counts, subviews or resolve formats fall back rather than reusing stale depth.
+
+When these checks pass, the existing Vulkan depth resolve path makes the paired depth image sampleable, ReShade executes on H before the first detected HUD draw, and the colour output is copied back to H. The candidate pair is deliberately retained so `backend_present` can independently perform its normal presentation-time capture if needed.
+
+When any depth check fails, Build 2 skips the pre-HUD attempt for that frame and leaves the normal presentation path intact. This is a safety fallback, not HUD protection: the normal presentation path can still apply the depth effect to HUD/UI pixels. The runtime does not fabricate depth or silently substitute a different attachment. FSR and the PS1 colour filter remain excluded by the existing HUD-protection gate.
+
+#### Build 2 test procedure
+
+1. Keep FSR and the PS1 colour filter off, enable **ReShade does not affect the HUD**, and select a single depth-dependent technique such as MXAO or a depth-based DOF effect. Avoid stacking multiple depth effects during the first validation.
+2. Enable **Detailed Log** and test in a scene with stable 3D geometry. Allow one frame for H to be learned after changing renderer or preset.
+3. Confirm `depth convention sample` reports `inference=forward_z_candidate`, then look for `depth capture status=... source=pre-hud-tracked-scene-pair` and `pre-HUD depth ready`.
+4. Confirm `[reshade] pre-HUD applied` occurs with the depth technique actually loaded and executed. A `depth capture status` with a `pre_hud_*` rejection reason means the effect was not moved before the HUD; it should fall back to presentation.
+5. Compare the same scene with HUD Protect off/on. Inspect several HUD categories separately (map, gauges, icons, text, prompts) because the first-HUD heuristic is not a per-pixel HUD mask.
+
+Build 2 remains experimental until the device log and visual comparison confirm correct depth orientation, stable MXAO/DOF output, no depth flicker/black halos, and no HUD contamination. `pre-HUD applied` proves the path executed and copied its output; it does not by itself prove every HUD element was excluded or that every depth effect is visually correct.
+
 The uploaded **HD UI v4** package was also inspected at the ARC-entry level (it contains packed game resources, not loose PNG files). Its `eng/arc/quest_eng.arc` index includes `HD_hud00_BM_NOMIP`, `HD_hud_icon_BM_MQ_NOMIP`, `HD_hud01_BM_NOMIP`, `HD_hud02_BM_NOMIP`, `hud0` through `hud17_barrel`, `map_icon` and `HD_map_icon_GSM_NOMIP`. `eng/arc/resident_eng.arc` includes `HD_window_BM_MQ_NOMIP`, `HD_cmn_icon_GSM_NOMIP`, `HD_custom_pnl2_BM_NOMIP`, `HD_cmn_micon00/01_BM_MQ_NOMIP`, `HD_questCounter_BM_NOMIP` and the common `window_*` resources. These names establish which source assets are UI-related; they do **not** by themselves identify a live Vulkan texture object or prove that a draw is exclusively HUD.
 
 With Detailed Log enabled, `[vk-texbind]` records the first occurrence of each unique sampled-texture / shader / render-target / view combination (up to 768 records per process). Each record includes the NVN texture debug ID, guest storage address, optional debug label, descriptor-pool texture and sampler slots, view mip/layer selection, shader stage and code address, backend image properties, sampler state, current colour/depth attachments, depth test/write and blend state. `HUD-name-candidate` / `UI-name-candidate` are hints from an actual NVN debug label only. A blank label is explicitly reported as `no-debug-label`; the trace does not invent a filename from an ARC entry. The trace is observational only: it does not suppress draws or change render output.
