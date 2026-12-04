@@ -312,6 +312,7 @@ int show_setting(int i) {  // the [Touch] Show* a control follows (the settings 
     case C_MENU: return TB_PLUS;
     case C_HMINUS: return TB_MINUS;
     case C_HDPAD: return TB_DPAD;
+    case C_MUP: case C_MDOWN: case C_MLEFT: case C_MRIGHT: return TB_DPAD_INDIVIDUAL;
     case C_L: return TB_L;
     case C_ZL: return TB_ZL;
     case C_ZR: return TB_ZR;
@@ -375,7 +376,7 @@ bool in_mode(int i, bool menu) {
     // Dash is explicit on the R control; the movement stick never synthesizes R.
     if (i == C_RUN) return false;
     if (i == C_HDPAD) return !menu && config_live_touch_show(TB_DPAD);  // the custom four-button D-pad replaces this one in game menus
-    if (i >= C_MUP && i <= C_MRIGHT) return true;  // one compact custom D-pad in hunts and game menus
+    if (i >= C_MUP && i <= C_MRIGHT) return config_live_touch_show(TB_DPAD_INDIVIDUAL) != 0;  // the four separate D-pad direction buttons
     if (i == C_MPAD || of_mpad(i)) return false;   // no separate radial menu layout
     if (i == C_ITEML || i == C_ITEMR) return false;
     if (i == C_RUNLOCK) return false;
