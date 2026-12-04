@@ -5502,6 +5502,9 @@ static int reshade_depth_candidate_nvn_depth_mode;
 #define RESHADE_DEPTH_CLEAR_TRACE_MAX 32
 typedef struct {
     NvnTexture *target;
+    TexBackend *backend;
+    VkImage image;
+    uint64_t frame;
     uint32_t level, layer;
     float value;
     VkRect2D area;
@@ -5515,6 +5518,8 @@ static void reshade_depth_clear_trace_record(NvnTexture *target, uint32_t level,
     // Keep the small bounded clear trace even when Detailed Log is off: Build 2
     // needs the clear/compare pair to verify forward-Z before exposing scene depth.
     if (!target || !vk_reshade_needs_depth()) return;
+    TexBackend *backend = target->backend ? (TexBackend *)target->backend : NULL;
+    if (!backend || !backend->image) return;
     const uint32_t width = level_extent(target->width, level);
     const uint32_t height = level_extent(target->height, level);
     /* Only retain a whole-view clear: partial shadow/scissor clears cannot establish the
@@ -5535,16 +5540,19 @@ static void reshade_depth_clear_trace_record(NvnTexture *target, uint32_t level,
     if (slot == RESHADE_DEPTH_CLEAR_TRACE_MAX)
         slot = reshade_depth_clear_trace_next++ % RESHADE_DEPTH_CLEAR_TRACE_MAX;
     reshade_depth_clear_trace[slot] = (ReshadeDepthClearTrace){
-        .target = target, .level = level, .layer = layer,
+        .target = target, .backend = backend, .image = backend->image,
+        .frame = g_present_count + 1, .level = level, .layer = layer,
         .value = value, .area = area, .valid = true};
 }
 
 static bool reshade_depth_clear_trace_find(NvnTexture *target, uint32_t level, uint32_t layer,
                                            float *value, VkRect2D *area) {
-    if (!target) return false;
+    TexBackend *backend = target && target->backend ? (TexBackend *)target->backend : NULL;
+    if (!target || !backend || !backend->image) return false;
     for (uint32_t i = 0; i < RESHADE_DEPTH_CLEAR_TRACE_MAX; i++) {
         const ReshadeDepthClearTrace *sample = &reshade_depth_clear_trace[i];
-        if (!sample->valid || sample->target != target ||
+        if (!sample->valid || sample->target != target || sample->backend != backend ||
+            sample->image != backend->image || sample->frame != g_present_count + 1 ||
             sample->level != level || sample->layer != layer)
             continue;
         if (value) *value = sample->value;
@@ -7691,7 +7699,8 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
             candidate->width != reshade_h_known_width ||
             candidate->height != reshade_h_known_height ||
             candidate->format != reshade_h_known_nvn_format ||
-            backend->format != reshade_h_known_vk_format;
+            backend->format != reshade_h_known_vk_format ||
+            backend->image != reshade_h_known_image;
         reshade_h_known = candidate;
         reshade_h_known_width = candidate->width;
         reshade_h_known_height = candidate->height;
