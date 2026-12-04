@@ -34,6 +34,8 @@
 #include "../../hle/mousemenu.h"
 #endif
 #include "../../settings_locale.h"
+#include "../../config.h"
+#include "reshade.h"
 void vk_wait_site(int site);  // (exec.c: the next GPU wait's site, for MHGU_VK_STATS)
 
 VkG g_vk;
@@ -1898,9 +1900,16 @@ void backend_present(NvnTexture *t) {
     extern void vk_reshade_poll(TexBackend *input);
     extern TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input);
     extern bool vk_reshade_pre_hud_consume(void);
-    const bool reshade_pre_hud_handled = vk_reshade_pre_hud_consume();
-    if (!reshade_pre_hud_handled)
-        vk_reshade_poll(b);  // no pre-HUD attempt: retain the ordinary present path
+    bool reshade_pre_hud_blocked = vk_reshade_pre_hud_consume();
+    if (!reshade_pre_hud_blocked) {
+        vk_reshade_poll(b);  // refresh runtime before deciding whether present-time depth work is safe
+        if (config_live_reshade_hud_protect() && !g_fsr_on &&
+            !vk_ps1_on(PS1_COLOUR) && vk_reshade_needs_depth()) {
+            reshade_pre_hud_blocked = true;
+            diag_log_detail("[reshade] HUD Protect: no pre-HUD depth stage was reached; suppress depth-dependent ReShade on the HUD-bearing presentation image for frame=%llu\\n",
+                            (unsigned long long)(g_present_count + 1));
+        }
+    }
 
     // needs_depth belongs to the renderer state after this frame's shader/preset poll.
     // Capture from the saved pre-FSR/PS1 scene image, then resolve the paired scene depth.
@@ -1911,8 +1920,8 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_present_depth_reset();
     }
-    if (!reshade_pre_hud_handled)
-        b = vk_reshade_execute(vk_cmd(), b);  // never rerun ReShade on an image that already contains the HUD
+    if (!reshade_pre_hud_blocked)
+        b = vk_reshade_execute(vk_cmd(), b);  // never run depth-dependent ReShade on an unprotected HUD image
     overlay_user_textures_prepare(user_tex_view);
 #ifdef __ANDROID__
     if (vk_framegen_enabled()) present_made(b, (double)t->width / t->height);  // FRAMEGEN: (framegen.c)

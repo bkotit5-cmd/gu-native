@@ -7438,7 +7438,6 @@ static bool text_outline(VkCommandBuffer cb, const PipeKey *k, Prog *pr, bool us
 static NvnTexture *reshade_h_known;
 static uint32_t reshade_h_known_width, reshade_h_known_height, reshade_h_known_nvn_format;
 static VkFormat reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
-        reshade_h_known_image = VK_NULL_HANDLE;
 static VkImage reshade_h_known_image;
 static NvnTexture *reshade_h_last_target, *reshade_h_last_source;
 static bool reshade_hud_attempted;
@@ -7557,7 +7556,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     }
     TexBackend *output = vk_reshade_execute(cb, target);
     if (!vk_reshade_last_execute_ok()) {
-        vk_reshade_pre_hud_mark_skipped();
+        if (depth_required) vk_reshade_pre_hud_mark_skipped();
         if (depth_required && !depth_ready)
             diag_log_detail("[reshade] depth-dependent ReShade techniques skipped; ordinary present execution blocked for frame=%llu\\n",
                             (unsigned long long)(g_present_count + 1));
@@ -7566,7 +7565,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
         return false;
     }
     if (!vk_reshade_output_active() || !output || output == target) {
-        vk_reshade_pre_hud_mark_skipped();
+        if (depth_required) vk_reshade_pre_hud_mark_skipped();
         if (depth_required && !depth_ready)
             diag_log_detail("[reshade] no colour-only output after depth-technique rejection; present fallback blocked for frame=%llu\\n",
                             (unsigned long long)(g_present_count + 1));
@@ -7577,7 +7576,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
 
     char copy_reason[192] = {0};
     if (!reshade_hud_copy_output(cb, output, target, copy_reason, sizeof copy_reason)) {
-        vk_reshade_pre_hud_mark_skipped();
+        if (depth_required) vk_reshade_pre_hud_mark_skipped();
         reshade_hud_fallback(copy_reason[0] ? copy_reason : "copy from ReShade output to H failed", draw_number);
         diag_log_detail("[reshade] pre-HUD copy failed: %s\n",
                         copy_reason[0] ? copy_reason : "unknown copy error");
@@ -7640,7 +7639,8 @@ static void vk_reshade_hud_protect_draw(const FsrDraw *draw) {
                     (unsigned long long)(g_present_count + 1),
                     (unsigned long long)draw_number,
                     reshade_h_known->width, reshade_h_known->height, draw->count);
-    if (!reshade_hud_apply_before_draw(reshade_h_known, draw_number))
+    if (!reshade_hud_apply_before_draw(reshade_h_known, draw_number) &&
+        vk_reshade_needs_depth())
         vk_reshade_pre_hud_mark_skipped();
 }
 
@@ -7663,9 +7663,6 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
             ? "first HUD draw was not detected for the previously learned H"
             : "H was not known from a previous present frame";
         reshade_hud_fallback(fallback, 0);
-        vk_reshade_pre_hud_mark_skipped();
-        diag_log_detail("[reshade] no first-HUD pre-pass was available; present ReShade fallback blocked for frame=%llu\\n",
-                        (unsigned long long)(g_present_count + 1));
     }
 
     NvnTexture *candidate = NULL;
