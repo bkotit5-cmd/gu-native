@@ -2826,6 +2826,7 @@ static void fill_now(void);
 static void fill_copy_flush(void);
 bool vk_color_fill_later(TexBackend *dst, TexBackend *src, int kind);
 void vk_color_fill_check(TexBackend *dst, TexBackend *src, int kind);
+void vk_color_fill_flush(TexBackend *b);
 static void fill_draw(VkCommandBuffer cb, TexBackend *src, VkRenderPass rp, uint32_t index, uint32_t ncolor, VkFormat depth,
                       uint32_t samples, uint32_t w, uint32_t h, int kind);
 
@@ -7526,8 +7527,6 @@ static bool reshade_hud_copy_output(VkCommandBuffer cb, TexBackend *source,
 }
 
 static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
-    // Finish the scene pass before sampling H or its paired depth attachment.
-    vk_end_pass();
     TexBackend *target = vk_tex(h, true);
     if (!target || !target->image || target->stand_in ||
         target->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
@@ -7535,6 +7534,11 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
         return false;
     }
 
+    // The FXAA-Off full-frame copy may be deferred until H is first consumed or written.
+    // Flush a pending copy to this exact destination before sampling H for pre-HUD effects.
+    vk_color_fill_flush(target);
+    // fill_now may have ended the guest pass while recording that copy.
+    vk_end_pass();
     if (target->ms_dirty) vk_ms_resolve(target);
     VkCommandBuffer cb = vk_cmd();
     extern void vk_reshade_poll(TexBackend *input);
