@@ -5507,7 +5507,9 @@ static uint32_t reshade_depth_clear_trace_next;
 
 static void reshade_depth_clear_trace_record(NvnTexture *target, uint32_t level, uint32_t layer,
                                              float value, VkRect2D area) {
-    if (!target || !diag_detailed_log_enabled() || !vk_reshade_needs_depth()) return;
+    // Keep the small bounded clear trace even when Detailed Log is off: Build 2
+    // needs the clear/compare pair to verify forward-Z before exposing scene depth.
+    if (!target || !vk_reshade_needs_depth()) return;
     const uint32_t width = level_extent(target->width, level);
     const uint32_t height = level_extent(target->height, level);
     /* Only retain a whole-view clear: partial shadow/scissor clears cannot establish the
@@ -7465,13 +7467,7 @@ static bool reshade_hud_copy_output(VkCommandBuffer cb, TexBackend *source,
 }
 
 static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
-    // Depth-dependent effects keep the original present path in Build 1. Check the
-    // last polled runtime before switching its input size to H, avoiding per-frame recompiles.
-    if (vk_reshade_needs_depth()) {
-        reshade_hud_fallback("active technique requires scene depth; deferred to Build 2", draw_number);
-        return false;
-    }
-    // Finish the post-processing pass before ReShade reads H or its runtime is reconfigured.
+    // Finish the scene pass before sampling H or its paired depth attachment.
     vk_end_pass();
     TexBackend *target = vk_tex(h, true);
     if (!target || !target->image || target->stand_in ||
@@ -7483,14 +7479,28 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     if (target->ms_dirty) vk_ms_resolve(target);
     VkCommandBuffer cb = vk_cmd();
     extern void vk_reshade_poll(TexBackend *input);
+    extern bool vk_reshade_hud_depth_capture(NvnTexture *colour);
+    extern void vk_present_depth_resolve(void);
+    extern TexBackend *vk_present_depth_texture(void);
+
+    // Poll against H first: the selected runtime may have changed since the previous frame,
+    // and the newly compiled techniques determine whether a paired scene depth image is needed.
     vk_reshade_poll(target);
     if (!vk_reshade_has_techniques()) {
         reshade_hud_fallback("no active ReShade techniques after polling the selected renderer", draw_number);
         return false;
     }
+
     if (vk_reshade_needs_depth()) {
-        reshade_hud_fallback("active technique requires scene depth; deferred to Build 2", draw_number);
-        return false;
+        if (!vk_reshade_hud_depth_capture(h)) {
+            reshade_hud_fallback("scene depth is not safely paired with H; using present fallback", draw_number);
+            return false;
+        }
+        vk_present_depth_resolve();
+        if (!vk_present_depth_texture()) {
+            reshade_hud_fallback("paired scene depth could not be made sampleable; using present fallback", draw_number);
+            return false;
+        }
     }
 
     TexBackend *output = vk_reshade_execute(cb, target);
@@ -7506,7 +7516,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     char copy_reason[192] = {0};
     if (!reshade_hud_copy_output(cb, output, target, copy_reason, sizeof copy_reason)) {
         reshade_hud_fallback(copy_reason[0] ? copy_reason : "copy from ReShade output to H failed", draw_number);
-        diag_log_detail("[reshade] pre-HUD copy failed: %s\n",
+        diag_log_detail("[reshade] pre-HUD copy failed: %s\\n",
                         copy_reason[0] ? copy_reason : "unknown copy error");
         return false;
     }
@@ -7517,11 +7527,10 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     vk_full_barrier(cb);
     reshade_force_load_target = h;
     vk_reshade_pre_hud_mark_applied();
-    diag_log_detail("[reshade] pre-HUD applied (%ux%u, draw %llu)\n",
+    diag_log_detail("[reshade] pre-HUD applied (%ux%u, draw %llu)\\n",
                     h->width, h->height, (unsigned long long)draw_number);
     return true;
 }
-
 static void vk_reshade_hud_protect_draw(const FsrDraw *draw) {
     reshade_h_last_target = draw ? draw->color0 : NULL;
     reshade_h_last_source = draw && draw->ntex ? draw->tex[0] : NULL;
@@ -9123,6 +9132,140 @@ void vk_present_depth_capture(NvnTexture *colour) {
 
     user_depth_reason = "captured";
     reshade_depth_capture_report(capture_source);
+}
+
+// Build 2: capture the depth paired with H before the first HUD draw. Unlike the
+// presentation capture below, this must not consume the per-frame candidate: backend_present
+// still needs that candidate for its normal presentation-time depth path.
+static bool reshade_hud_depth_reject(NvnTexture *colour, const char *reason) {
+    user_depth_target = NULL;
+    user_depth_colour = colour;
+    user_depth_attachment = reshade_depth_candidate_attachment;
+    user_depth_source = NULL;
+    user_depth_level = user_depth_layer = 0;
+    user_depth_reason = reason ? reason : "pre_hud_depth_rejected";
+    user_depth_msaa_pending = false;
+    reshade_depth_capture_report("pre-hud-tracked-scene-pair");
+    return false;
+}
+
+bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
+    if (!vk_reshade_needs_depth()) return true;
+
+    user_depth_target = NULL;
+    user_depth_colour = colour;
+    user_depth_attachment = NULL;
+    user_depth_source = NULL;
+    user_depth_level = user_depth_layer = 0;
+    user_depth_reason = "pre_hud_depth_not_captured";
+    user_depth_msaa_pending = false;
+
+    if (!colour || !colour->backend)
+        return reshade_hud_depth_reject(colour, "pre_hud_no_colour_image");
+
+    const NvnTexture *candidate_colour = reshade_depth_candidate_colour;
+    TexBackend *candidate_colour_backend = reshade_depth_candidate_colour_backend;
+    NvnTexture *candidate_attachment = reshade_depth_candidate_attachment;
+    const uint32_t candidate_colour_level = reshade_depth_candidate_colour_level;
+    const uint32_t candidate_colour_layer = reshade_depth_candidate_colour_layer;
+    const uint32_t candidate_level = reshade_depth_candidate_level;
+    const uint32_t candidate_layer = reshade_depth_candidate_layer;
+    const uint32_t candidate_samples = reshade_depth_candidate_samples;
+    const bool candidate_fsr_scaled = reshade_depth_candidate_fsr_scaled;
+    const VkCompareOp candidate_compare = reshade_depth_candidate_compare;
+    const bool candidate_depth_write = reshade_depth_candidate_depth_write;
+    const bool candidate_clear_valid = reshade_depth_candidate_clear_valid;
+    const float candidate_clear_value = reshade_depth_candidate_clear_value;
+    const VkRect2D candidate_clear_area = reshade_depth_candidate_clear_area;
+    const float candidate_depth_range[2] = {
+        reshade_depth_candidate_depth_range[0], reshade_depth_candidate_depth_range[1]};
+    const int candidate_nvn_depth_mode = reshade_depth_candidate_nvn_depth_mode;
+
+    if (!candidate_attachment)
+        return reshade_hud_depth_reject(colour, "pre_hud_no_scene_depth_candidate");
+    if (!candidate_colour)
+        return reshade_hud_depth_reject(colour, "pre_hud_no_scene_colour_candidate");
+
+    const bool exact_colour = candidate_colour == colour;
+    const bool same_backend = candidate_colour_backend &&
+        candidate_colour_backend == (TexBackend *)colour->backend;
+    if (!exact_colour && !same_backend)
+        return reshade_hud_depth_reject(colour, "pre_hud_scene_colour_identity_mismatch");
+
+    // H is sampled as the base 2D scene image. Do not bind depth from an unrelated mip,
+    // array layer, post-scale image, or merely same-sized attachment.
+    if (candidate_colour_level != 0 || candidate_colour_layer != 0)
+        return reshade_hud_depth_reject(colour, "pre_hud_scene_colour_subview_unsupported");
+    if (candidate_fsr_scaled)
+        return reshade_hud_depth_reject(colour, "pre_hud_scaled_depth_pair_unsupported");
+
+    const uint32_t candidate_colour_width = level_extent(candidate_colour->width, candidate_colour_level);
+    const uint32_t candidate_colour_height = level_extent(candidate_colour->height, candidate_colour_level);
+    if (candidate_colour_width != colour->width || candidate_colour_height != colour->height)
+        return reshade_hud_depth_reject(colour, "pre_hud_scene_colour_extent_mismatch");
+
+    if (!renderer_format_is_depth(candidate_attachment->format))
+        return reshade_hud_depth_reject(colour, "pre_hud_invalid_depth_format");
+
+    const uint32_t depth_width = level_extent(candidate_attachment->width, candidate_level);
+    const uint32_t depth_height = level_extent(candidate_attachment->height, candidate_level);
+    reshade_depth_convention_report(candidate_attachment, candidate_level, candidate_layer,
+                                    candidate_compare, candidate_depth_write, candidate_nvn_depth_mode,
+                                    candidate_depth_range, candidate_clear_valid, candidate_clear_value,
+                                    candidate_clear_area);
+
+    const bool full_clear = candidate_clear_valid &&
+        candidate_clear_area.offset.x == 0 && candidate_clear_area.offset.y == 0 &&
+        candidate_clear_area.extent.width >= depth_width &&
+        candidate_clear_area.extent.height >= depth_height;
+    const bool forward_z = full_clear && candidate_clear_value >= 0.999f &&
+        (candidate_compare == VK_COMPARE_OP_LESS || candidate_compare == VK_COMPARE_OP_LESS_OR_EQUAL) &&
+        candidate_depth_range[0] <= 0.001f && candidate_depth_range[1] >= 0.999f;
+    if (!forward_z)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_convention_not_verified_forward_z");
+
+    TexBackend *depth = vk_tex(candidate_attachment, true);
+    user_depth_attachment = candidate_attachment;
+    user_depth_source = candidate_attachment;
+    if (!depth || !depth->image)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_backend_or_image_missing");
+    if (depth->stand_in)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_standin");
+    if (!(depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
+        return reshade_hud_depth_reject(colour, "pre_hud_missing_depth_aspect");
+    if (candidate_level >= depth->levels || candidate_layer >= depth->layers)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_subresource_out_of_range");
+    if (depth_width != colour->width || depth_height != colour->height)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_extent_mismatch");
+    if (!(vk_format_features(depth->format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_format_not_sampleable");
+
+    if (candidate_samples > 1) {
+        if (!depth->ms || depth->ms->samples != candidate_samples)
+            return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_companion_mismatch");
+        if (candidate_level || candidate_layer)
+            return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_subview_unsupported");
+        if (!depth_copy_ok(depth->ms->format))
+            return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_resolve_format_unsupported");
+    }
+
+    user_depth_target = depth;
+    user_depth_level = candidate_level;
+    user_depth_layer = candidate_layer;
+    user_depth_msaa_pending = depth->ms && depth->ms_dirty;
+    user_depth_reason = "captured";
+    reshade_depth_capture_report("pre-hud-tracked-scene-pair");
+
+    // Reuse the same depth/stencil resolve path used by presentation-time ReShade.
+    // The scene candidate remains intact for the later backend_present capture.
+    vk_ms_resolve(depth);
+    if (depth->ms_dirty)
+        return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_resolve_incomplete");
+
+    diag_log_detail("[shader][reshade][detail] pre-HUD depth ready extent=%ux%u vk_format=%d samples=%u mip=%u layer=%u source=tracked-scene-pair\\n",
+                    depth->width, depth->height, depth->format, candidate_samples,
+                    candidate_level, candidate_layer);
+    return vk_present_depth_texture() == depth;
 }
 
 // Called after the guest pass ends and before the swapchain render pass begins.
