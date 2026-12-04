@@ -118,7 +118,7 @@ Depth availability is scene- and driver-dependent. Menus, loading screens, cutsc
 
 The optional **Graphics & Audio → ReShade does not affect the HUD** setting (**Graphics.ReShadeHUDProtect**) enables the first pre-HUD implementation. It is **off by default**. To use it, the active renderer must be **ReShade**; choosing **Built-in** is useful for an unshaded comparison but cannot run a ReShade preset.
 
-Build 1 is gated off while FSR or the PS1 colour filter is active. With both disabled, the runtime learns H from the previous presentation frame. H must be the render-size, GPU-owned colour image sampled by the draw that targets the presented colour image. It is intentionally learned at presentation and reused only on a later frame, so the first frame after enabling the option or after an H change can fall back while a new candidate is learned.
+Build 1 is gated off while FSR or the PS1 colour filter is active. With both disabled, the runtime learns H from the previous presentation frame. H must be the render-size, GPU-owned colour image sampled by the draw that targets the presented colour image. It is intentionally learned at presentation and reused only on a later frame. On the first frame after enabling the option or after an H change, colour-only effects retain the existing presentation fallback; when the active preset requires depth, HUD Protect suppresses the depth-dependent presentation execution until a valid pre-HUD stage is available.
 
 On a later frame, the runtime examines draws targeting H and heuristically identifies the first HUD draw. The Build 1 path then:
 
@@ -138,7 +138,7 @@ This keeps later HUD draws outside the pre-HUD colour transform when the detecte
 - Select the **ReShade** renderer, enable **ReShade does not affect the HUD**, and keep FSR and the PS1 colour filter disabled during this test.
 - The sample preset should tint the 3D scene purple while later HUD draws retain their untransformed game colours. This is an expected test outcome, not a claim of visual validation on every device or driver.
 - If any active effect requires scene depth, Build 1 deliberately leaves that frame on the normal present-time ReShade path. Build 2 adds a guarded depth path; with HUD Protect enabled, rejected depth is skipped rather than sent to the normal presentation path. Colour-only techniques can still run before the HUD when available.
-- If H cannot be learned, its dimensions or formats change, the first HUD draw cannot be identified, no ReShade technique is active, the effect fails, or copying the output back to H is unsupported, the implementation falls back to ordinary presentation. It does not fabricate H or depth data.
+- If H cannot be learned, its dimensions or formats change, the first HUD draw cannot be identified, no ReShade technique is active, the effect fails, or copying the output back to H is unsupported, the colour-only Build 1 path retains its ordinary presentation fallback. For a depth-dependent runtime, HUD Protect instead suppresses unsafe presentation-time execution when a pre-HUD stage was not reached. It does not fabricate H or depth data.
 
 #### Build 1 diagnostics
 
