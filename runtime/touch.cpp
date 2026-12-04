@@ -5047,6 +5047,12 @@ void control_face(ImDrawList *dl, ImFont *font, const Layout &l, int i, float w,
     }
     if (i >= C_MUP && i <= C_MRIGHT) {
         bool pressed = (s.held & DEFS[i].buttons) != 0;
+
+        // Let each standalone D-pad direction use its own Layout.image, like the other touch controls.
+        // If it has no custom picture, keep the original disc-and-arrow rendering unchanged.
+        if (pic_face(dl, l, i, g, pressed ? 1.0f : 0.0f, a))
+            return;
+
         float r = g.r * (pressed ? .94f : 1.0f);
         disc(dl, g.c, r, pressed, a);
         float dx = i == C_MLEFT ? -1.0f : i == C_MRIGHT ? 1.0f : 0.0f;
