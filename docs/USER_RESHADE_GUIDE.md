@@ -2,6 +2,89 @@
 
 This guide covers the Android ReShade workflow in MHGU Recomp. The Android implementation uses the project's native ReShade FX compiler and Vulkan renderer; it does **not** inject the Windows ReShade DLL or load desktop add-on DLLs.
 
+## Start here: the simple workflow
+
+There are **three separate things** to set up:
+
+| Item | What it is | Example |
+| --- | --- | --- |
+| **Shader pack** | The actual effect source files. Without these files, an INI cannot run the effects. | A ZIP containing `.fx`, `.fxh` and texture files |
+| **Preset** | An INI file that chooses effects and stores their settings. It usually does not include the effect source files. | `MHGU_ReShade_Brighter3_MXAO_Build2.ini` |
+| **Renderer** | The graphics path the game uses for the selected effects. | Select **ReShade**, not Built-in or GLSL |
+
+### First-time setup
+
+1. Open **Settings → Shader → ReShade → Library** and import the shader-pack ZIP.
+2. Keep the ZIP's original folder structure. Do not flatten folders or move individual FX files around.
+3. Open **Presets** and import the matching `.ini` file.
+4. Check each effect's status. Fix `MISSING` or `UNSUPPORTED` entries before testing.
+5. Select the preset and make sure the active renderer is **ReShade**.
+6. Enter gameplay and check that the effect actually appears. A preset being selected does not automatically mean every effect loaded or executed.
+
+**Important:** the ZIP and INI do different jobs. Importing only an INI does not install the shaders it refers to. Importing only a ZIP installs the shader files but does not choose which effects should run.
+
+### What the status labels mean
+
+- **AVAILABLE** — the effect source and its required files were found, and the FX parser accepted it. The Vulkan renderer may still fail later when creating or executing its passes.
+- **MISSING** — the effect source, an include file, a texture, or an unambiguous file path could not be found.
+- **UNSUPPORTED** — the current Android FX parser/compiler cannot accept that source.
+- **Loaded / executed in the runtime log** — stronger evidence that the effect reached the renderer. You still need to check the image to confirm that it looks correct.
+
+### Example 1: an obvious colour-only test (Build 1)
+
+Use the included [Full Purple test preset](../examples/MHGU_Build1_HUD_Protection_Full_Purple.ini).
+
+1. Import the shader ZIP that contains `gshade-shaders/Shaders/ColorMatrix.fx`.
+2. Import `MHGU_Build1_HUD_Protection_Full_Purple.ini`.
+3. Select **ReShade** as the renderer.
+4. Turn on **Graphics & Audio → ReShade does not affect the HUD**.
+5. Keep FSR and the PS1 colour filter off for this test.
+6. Enter gameplay.
+
+**Expected image:** the 3D world should receive a strong purple tint, while HUD elements drawn after the detected HUD boundary should keep their original colours. This is a visual test of the colour-only Build 1 path; it is not a test of depth effects.
+
+### Example 2: test MXAO depth handling (Build 2)
+
+Start with **MXAO only**. Do not enable ADOF at the same time for the first test. This makes it easier to tell whether the depth path itself is working.
+
+A minimal preset selection looks like this:
+
+```ini
+Techniques=MXAO@qUINT-master/Shaders/qUINT_mxao.fx
+TechniqueSorting=MXAO@qUINT-master/Shaders/qUINT_mxao.fx
+
+[TECHNIQUES]
+MXAO@qUINT-master/Shaders/qUINT_mxao.fx=true
+```
+
+This example assumes the imported library contains the exact file `qUINT-master/Shaders/qUINT_mxao.fx`. Keep any MXAO parameter section from your own preset; this example only shows how to select the effect and its source file.
+
+1. Import the shader pack containing that qUINT MXAO file, then import your MXAO INI.
+2. Disable every other technique, especially ADOF, for the first test.
+3. Select **ReShade** and enable **ReShade does not affect the HUD**.
+4. Keep FSR and the PS1 colour filter off. Enable **Detailed Log** before testing.
+5. Test in a normal gameplay area with visible geometry. Menus and loading screens may not provide usable scene depth.
+6. Check the depth records below, then inspect the image with the map, gauges, icons, text and prompts visible.
+
+**Expected log sequence:** look for `inference=forward_z_candidate`, then `depth capture status` with `source=pre-hud-tracked-scene-pair`, then `pre-HUD depth ready`, followed by `[reshade] pre-HUD applied`. The exact records can depend on the scene and driver.
+
+**Expected image:** MXAO should create local contact shading around nearby geometry, not a uniform black layer over the whole screen. HUD elements should remain visually unaffected when the first-HUD boundary is detected correctly. The log proves which path ran; only the screenshot can confirm the visual result.
+
+### Quick troubleshooting
+
+| What you see | What to check next |
+| --- | --- |
+| No effect appears | Confirm the renderer is **ReShade**, the intended preset is selected, and at least one technique is loaded and executed. |
+| `MISSING` | Check that the ZIP was imported and that the INI path after `@` matches the installed package folders. |
+| `UNSUPPORTED` | Disable that one effect and test a simpler shader. The source may use a feature not implemented by the Android renderer. |
+| MXAO is skipped | Check `depth capture status` and its rejection reason. Try a gameplay scene rather than a menu. |
+| MXAO darkens most of the screen | Do not immediately lower its strength. First verify depth pairing, depth orientation, FOV and the visual reconstruction. |
+| The HUD is also affected | Check whether the pre-HUD depth path reached `pre-HUD depth ready` and `pre-HUD applied`, or fell back to normal presentation. |
+
+For a useful bug report, keep one preset selected, reproduce the issue in one scene, and share the log using **System → Share log**. Include the preset name and say whether the test used colour-only effects or depth effects.
+
+---
+
 ## What the ReShade tab does
 
 Open **Settings → Shader → ReShade**. The tab has separate preset and library views:
