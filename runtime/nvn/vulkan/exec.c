@@ -9262,9 +9262,21 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
     if (depth->ms_dirty)
         return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_resolve_incomplete");
 
-    diag_log_detail("[shader][reshade][detail] pre-HUD depth ready extent=%ux%u vk_format=%d samples=%u mip=%u layer=%u source=tracked-scene-pair\n",
-                    depth->width, depth->height, depth->format, candidate_samples,
-                    candidate_level, candidate_layer);
+    static uint32_t last_ready_width, last_ready_height, last_ready_samples, last_ready_mip, last_ready_layer;
+    static int last_ready_format = -1;
+    if (last_ready_width != depth->width || last_ready_height != depth->height ||
+        last_ready_format != (int)depth->format || last_ready_samples != candidate_samples ||
+        last_ready_mip != candidate_level || last_ready_layer != candidate_layer) {
+        diag_log_detail("[shader][reshade][detail] pre-HUD depth ready extent=%ux%u vk_format=%d samples=%u mip=%u layer=%u source=tracked-scene-pair\n",
+                        depth->width, depth->height, depth->format, candidate_samples,
+                        candidate_level, candidate_layer);
+        last_ready_width = depth->width;
+        last_ready_height = depth->height;
+        last_ready_format = (int)depth->format;
+        last_ready_samples = candidate_samples;
+        last_ready_mip = candidate_level;
+        last_ready_layer = candidate_layer;
+    }
     return vk_present_depth_texture() == depth;
 }
 
