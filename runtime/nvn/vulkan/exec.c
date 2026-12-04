@@ -7516,7 +7516,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     char copy_reason[192] = {0};
     if (!reshade_hud_copy_output(cb, output, target, copy_reason, sizeof copy_reason)) {
         reshade_hud_fallback(copy_reason[0] ? copy_reason : "copy from ReShade output to H failed", draw_number);
-        diag_log_detail("[reshade] pre-HUD copy failed: %s\\n",
+        diag_log_detail("[reshade] pre-HUD copy failed: %s\n",
                         copy_reason[0] ? copy_reason : "unknown copy error");
         return false;
     }
@@ -7527,7 +7527,7 @@ static bool reshade_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
     vk_full_barrier(cb);
     reshade_force_load_target = h;
     vk_reshade_pre_hud_mark_applied();
-    diag_log_detail("[reshade] pre-HUD applied (%ux%u, draw %llu)\\n",
+    diag_log_detail("[reshade] pre-HUD applied (%ux%u, draw %llu)\n",
                     h->width, h->height, (unsigned long long)draw_number);
     return true;
 }
@@ -9262,7 +9262,7 @@ bool vk_reshade_hud_depth_capture(NvnTexture *colour) {
     if (depth->ms_dirty)
         return reshade_hud_depth_reject(colour, "pre_hud_depth_msaa_resolve_incomplete");
 
-    diag_log_detail("[shader][reshade][detail] pre-HUD depth ready extent=%ux%u vk_format=%d samples=%u mip=%u layer=%u source=tracked-scene-pair\\n",
+    diag_log_detail("[shader][reshade][detail] pre-HUD depth ready extent=%ux%u vk_format=%d samples=%u mip=%u layer=%u source=tracked-scene-pair\n",
                     depth->width, depth->height, depth->format, candidate_samples,
                     candidate_level, candidate_layer);
     return vk_present_depth_texture() == depth;
