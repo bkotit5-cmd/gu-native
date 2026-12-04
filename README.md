@@ -16,6 +16,7 @@ This repository is a fork of [KHORNE's gu-native](https://github.com/khorne-hub/
 - [Touch controls and controllers](#touch-controls-and-controllers)
 - [Graphics, audio and performance](#graphics-audio-and-performance)
 - [Custom GLSL and ReShade shaders](#custom-glsl-and-reshade-shaders)
+  - [ReShade workflow](#reshade)
   - [ReShade user guide](docs/USER_RESHADE_GUIDE.md)
   - [Build 1 Full Purple HUD-protection test preset](examples/MHGU_Build1_HUD_Protection_Full_Purple.ini)
   - [MHGU ReWild SDR v2 preset](#mhgu-rewild-sdr-v2-preset)
@@ -114,7 +115,7 @@ Graphics and performance options are exposed under **Graphics & Audio**. Availab
 - FidelityFX Super Resolution 3.1 upscaling and supported frame-generation paths.
 - Upscaler quality, sharpness and supported motion/reactive controls.
 - Frame-rate limit, VSync, shader prewarming and runtime performance options.
-- **ReShade does not affect the HUD**: opt-in pre-HUD processing for compatible colour-only ReShade effects (Build 1; FSR and the PS1 colour filter must be off).
+- **ReShade does not affect the HUD**: opt-in pre-HUD processing for colour-only effects (Build 1) and depth-dependent effects when strict depth checks pass (Build 2); FSR and the PS1 colour filter must be off.
 - Low-end presets and individual controls for effects such as shadows, grass, particles, bloom and depth of field.
 - Colour adjustments, HDR-related display handling where supported, PS1-style filtering and smooth-gradient rendering.
 - Audio volume, background mute and reverb settings.
@@ -191,81 +192,182 @@ Supported types are `float`, `int` and `bool`. The app injects a parameter unifo
 
 A compile or pipeline failure is logged and falls back to the built-in presentation shader. Custom GLSL replaces the built-in presentation filters in SDR. HDR output uses the native presentation path.
 
-### ReShade presets and shader library
+### ReShade
 
-The **Shader → ReShade** tab supports importing ReShade `.ini` presets, individual `.fx` effects and shader-pack `.zip` archives. Presets are stored under `shaders/presets/`; effect sources and supporting assets are stored separately under `shaders/library/<pack-name>/`. Selecting ReShade disables the custom GLSL renderer but does not delete the remembered GLSL selection.
+The **Settings → Shader → ReShade** tab manages ReShade presets and shader effects. ReShade is a separate renderer from custom GLSL: selecting a ReShade effect or preset activates ReShade and disables GLSL, but the last GLSL shader remains saved. Selecting **Use built-in renderer** disables both custom renderers without deleting their saved selections.
 
-A preset is not a shader library. Its enabled `Techniques=` entries refer to effect source files, and those files may depend on `.fxh` includes and external textures. The resolver also reads `TechniqueSorting`, `EffectSearchPaths`, `TextureSearchPaths` and effect parameter sections. `Techniques=` controls which effects are enabled; `TechniqueSorting=` controls ordering and may contain optional techniques that are not enabled.
+This Android implementation uses the app's native ReShade FX compiler and Vulkan renderer. It does not inject the Windows ReShade DLL or load desktop add-on DLLs.
 
-The **Presets** view lists imported INI files and their techniques. Technique enablement is saved to the selected INI. Parameter values from INI sections can be inspected, but arbitrary ReShade uniforms and preset variables are not exposed as a full live editor. The **Library** view indexes FX files, include files and supported texture assets. Its scan manifest records source paths, package information, declared techniques, duplicate filename/technique groups, dependency findings and feature flags.
+#### Importing shader files and presets
 
-ZIP imports preserve relative folders and expand nested ZIPs into a matching subfolder. The importer validates paths, rejects traversal and duplicate paths (case-insensitive), validates extracted files by reading them back, and retains the previous package if a replacement fails final validation. Import limits are 8,192 expanded entries, 32 MiB per retained entry, 512 MiB total expanded input and nested ZIP depth 3. Supported assets include FX/include source files, supported images/textures, INI files and documentation. Executables, shared libraries, desktop add-on DLLs and unrelated binary assets are not installed. A single root-level ReShade preset INI is selected automatically; if there is no single unambiguous root preset, import the intended INI separately.
+ReShade uses three kinds of files:
 
-When a preset references a shader by filename only, multiple collections may provide different files with the same basename. The resolver reports equally suitable duplicate matches as ambiguous rather than silently selecting an arbitrary copy. Prefer a package-relative effect path after `@`, for example `Bloom@MyPack/Effects/Bloom.fx`, when a library contains duplicate filenames. Absolute paths and `..` traversal are rejected.
+| File | What it does |
+| --- | --- |
+| **Shader-pack ZIP** | Installs the actual effect source files (`.fx`), include files (`.fxh`, etc.) and supported textures. |
+| **Preset INI** | Selects effects and stores their parameter values. It normally does not contain the shader source code. |
+| **Individual FX file** | Installs or selects one ReShade effect directly. |
 
-#### Build 1: pre-HUD protection for colour-only ReShade effects
+A preset cannot run an effect if the required `.fx` source, include file or texture has not been installed.
 
-The **Graphics & Audio → ReShade does not affect the HUD** option (**Graphics.ReShadeHUDProtect**) enables an experimental pre-HUD execution path. It is **off by default**. This is separate from renderer selection: choose **ReShade** as the active renderer and load an enabled preset. The **Built-in** renderer is an unshaded comparison path and does not run ReShade techniques.
+1. Open **Settings → Shader → ReShade → Library** and import the shader-pack ZIP.
+2. Keep the ZIP's original folder structure. Do not flatten its folders or rename files.
+3. Open **Presets** and import the matching `.ini` file.
+4. Review the effect status and resolve `MISSING` or `UNSUPPORTED` effects.
+5. Select the preset, then make sure **ReShade** is the active renderer.
 
-With the option enabled, and with FSR and the PS1 colour filter disabled, the runtime learns the scene-colour image (**H**) from a completed presentation frame. On a later frame it heuristically identifies the first HUD draw, executes the active colour-only ReShade stack on H before that draw, copies the result back into H, then resumes the game render pass while preserving the processed colour. ReShade is not executed a second time at swapchain presentation for that same frame.
+Shader packs are installed under `shaders/library/<pack-name>/`; preset INI files are stored under `shaders/presets/`. Nested ZIP files are expanded into matching subfolders so relative include and texture paths remain intact. The importer validates paths and files, rejects traversal/duplicate paths and enforces archive safety limits. It does not install executables, shared libraries, Windows ReShade DLL add-ons or unrelated binary files.
 
-Build 1 is intentionally limited to **effects that do not require scene depth**. Build 2 adds a guarded pre-HUD path for depth-dependent effects when a validated scene depth image is paired with H. If that pairing or depth validation fails, the pre-HUD attempt falls back to the normal presentation path; the depth effect may then still affect HUD pixels. Neither stage implements independent UI-layer capture or pixel-accurate HUD segmentation. First-HUD detection is a render-state heuristic, and missing or invalid H, resolution/format changes, copy failures or other safety checks also fall back to normal presentation. The first frame while H is being learned can therefore use the fallback path.
+A ZIP containing exactly one root-level ReShade preset INI can have that preset imported and selected automatically. If there is no single unambiguous root-level preset, import the intended INI separately.
 
-For a clear test, import the [Build 1 Full Purple preset](examples/MHGU_Build1_HUD_Protection_Full_Purple.ini) and the matching **fx shader.zip** library, select the ReShade renderer, disable FSR and the PS1 colour filter, then enable **ReShade does not affect the HUD**. The preset uses only the package-qualified ColorMatrix technique and maps scene luminance to a saturated purple ramp. It is a diagnostic preset, not a final gameplay colour grade. The shader pack must be imported with its internal folders preserved.
+#### How a preset selects effects
 
-With Detailed Log enabled, look for:
+The most important INI entries are:
 
-- **[reshade] H found** — a suitable render-size colour image was learned from the previous presentation.
-- **[reshade] first HUD draw** — the draw selected by the first-HUD heuristic for this frame.
-- **[reshade] pre-HUD applied** — ReShade executed and its output was copied back to H before the HUD draw.
-- **[reshade] pre-HUD fallback to present** — the attempt did not run; the message includes the reason.
+| INI entry | Purpose |
+| --- | --- |
+| `Techniques=` | The effects enabled by the preset. |
+| `TechniqueSorting=` | The order used for the effects. It can also list effects that are not enabled. |
+| `EffectSearchPaths=` | Locations used to find effect source files. |
+| `TextureSearchPaths=` | Locations used to find external texture assets. |
+| `[EffectName.fx]` | Parameters and settings for that effect. |
 
-A Built-in comparison log is expected to show no active ReShade runtime. To test this feature, the selected renderer must be ReShade and the log must show an active technique and **pre-HUD applied**. A technique marked **AVAILABLE** alone is not proof that it executed.
+For example, this INI enables one MXAO effect and points to its source file:
 
-#### Build 2: pre-HUD protection for scene-depth effects
+~~~ini
+Techniques=MXAO@qUINT-master/Shaders/qUINT_mxao.fx
+TechniqueSorting=MXAO@qUINT-master/Shaders/qUINT_mxao.fx
 
-Build 2 extends the same option and HUD boundary to techniques that sample scene DEPTH. It uses the depth candidate retained from a qualifying full-picture, depth-tested draw in the current guest frame; it does not guess a depth image from resolution alone.
+[TECHNIQUES]
+MXAO@qUINT-master/Shaders/qUINT_mxao.fx=true
+~~~
 
-Before depth is exposed to ReShade on H, the runtime requires a matching scene-colour identity (H or the same Vulkan backend image), base colour mip/layer, matching colour/depth extents, a valid sampleable depth image, and an in-range depth subresource. It also requires current-frame evidence of forward-Z: a full-view depth clear near 1.0, LESS/LESS_EQUAL comparison and the standard 0..1 viewport depth range. For MSAA, the depth companion sample count and resolve format must be supported. A merely same-sized unrelated attachment, unverified depth convention, unsupported subview, FSR-scaled pair or failed validation is rejected.
+The example assumes the imported library contains `qUINT-master/Shaders/qUINT_mxao.fx`. The text after `@` is a package-relative source path. Use the path that actually exists in the ZIP you imported.
 
-When validation succeeds, the existing Vulkan depth resolve path makes the paired scene depth sampleable and the active depth-dependent ReShade stack runs on H before the first detected HUD draw. The depth candidate is preserved for normal presentation-time capture. If validation fails, that frame uses the normal presentation path instead; this protects against invalid depth input but **does not protect HUD pixels** on that fallback frame. FSR and the PS1 colour filter remain excluded by the existing HUD-protection gate.
+`Techniques=` decides which effects are enabled. An effect listed only in `TechniqueSorting=` is not automatically activated. If different shader packs contain files with the same name, use a package-relative path after `@` to avoid selecting the wrong copy. The resolver rejects absolute paths and `..` traversal.
 
-To test Build 2, use one depth-dependent technique at a time (for example MXAO or depth-based DOF), keep FSR/PS1 colour filtering off, and enable Detailed Log. Confirm `depth convention sample` reports `inference=forward_z_candidate`, then check for `depth capture status` from `pre-hud-tracked-scene-pair`, `pre-HUD depth ready`, and **pre-HUD applied**. A `pre_hud_*` rejection reason means the frame fell back to presentation. Compare HUD groups separately; `pre-HUD applied` proves execution and copy-back, not pixel-accurate UI segmentation or visual correctness for every effect.
-The Android ReShade renderer is a **partial native Vulkan implementation**, not full desktop ReShade compatibility. The graphics path supports multiple passes, intermediate render targets, multiple render targets, per-target blend state, sRGB output and stencil handling. A limited compute path supports selected typed 1D/2D storage images, sampled images, uniform buffers, bounded dispatch and selected atomics. Storage buffers, 3D images, formatless storage images, unsupported atomics, same-pass sampled/storage aliases and other unimplemented features are not supported. HDR10 and frame-generation presentation bypass this ReShade executor. Windows ReShade injector hooks and add-on DLLs are not used.
+The **Presets** view shows the imported INI files and their techniques. You can enable or disable techniques there. The **Library** view indexes FX files, include files and supported textures. It also records duplicate filenames and dependency findings.
 
-Preset loading is partially fault-isolated. The runtime first tries to compile techniques grouped by FX source; if a group fails for a non-memory reason, it rolls back that attempt and retries its techniques individually. Failed techniques can be skipped while successful techniques remain active. At frame execution, a failed technique's output is reverted to the colour image that entered that technique, allowing later techniques to continue. If no enabled technique can be compiled, the preset falls back to the original game image.
+#### Effect status and compatibility
 
-Scene DEPTH is requested only when a compiled pass binds a depth sampler. The Vulkan path tracks qualifying full-picture, depth-tested scene colour/depth pairs so it can recover the pair if the active render-target state changes before presentation. The Build 2 pre-HUD path applies stricter same-image and forward-Z checks before using that pair with H. When usable depth is unavailable, depth-dependent techniques are skipped while colour-only techniques continue on the normal presentation path. Depth availability still varies by scene and device; this is not a separate depth prepass or a guarantee that every scene exposes a usable attachment.
+| Status | Meaning |
+| --- | --- |
+| `AVAILABLE` | The source and required dependencies were found, and the FX parser accepted the source. Vulkan pipeline creation or execution can still fail later. |
+| `MISSING` | The source file, include, required texture or unambiguous source path could not be found. |
+| `UNSUPPORTED` | The current Android FX parser/compiler cannot accept the source. |
 
-ReShade render-target memory is guarded by a **256 MiB aggregate safety budget**. If a preset reaches the budget after one or more techniques have loaded, those successful techniques are retained and further allocations are stopped for that attempt. If no technique survives a memory-pressure failure, the runtime can retry at progressively lower internal target scales (100%, 75%, 67%, 50%, 40%, then 33%) after outstanding Vulkan work retires and deferred allocations are collected. If no scale can load a usable technique, the original game presentation is used. The budget includes an implementation reserve and is not a measurement of total physical GPU memory.
+`AVAILABLE` is an initial source check, not proof that the effect ran. Check the runtime log for loaded/skipped techniques and executed passes, then inspect the image.
 
-**Detailed Log** records library inventory and duplicate groups, selected source paths, missing dependencies, FX compilation results, per-technique skips, DEPTH capture status, target allocations, memory-budget decisions, pass failures and execution results. Enabling Detailed Log after a scan reports the cached manifest summary; importing or changing shader assets invalidates the scan and triggers a fresh inventory. A successful import or an `AVAILABLE` technique status does not prove that the effect rendered: confirm the loaded/skipped counts and successful frame-execution records on the target device.
+The Android ReShade renderer is a **partial native Vulkan implementation**, not full desktop ReShade compatibility. It supports multi-pass graphics effects, intermediate render targets, multiple render targets, per-target blend state, sRGB output and stencil handling. A limited compute path supports selected typed 1D/2D storage images, sampled images, uniform buffers, bounded dispatch and selected atomics.
 
-See the [ReShade user guide](docs/USER_RESHADE_GUIDE.md) for import steps, path-qualified presets, runtime limits, performance guidance and Detailed Log troubleshooting. The [GLSL shader guide](docs/USER_GLSL_SHADERS.md) covers the separate single-pass GLSL workflow.
+Some desktop features are not implemented, including storage buffers, 3D images, formatless storage images, unsupported atomics and same-pass sampled/storage aliases. HDR10 and frame-generation presentation bypass this ReShade executor. An imported shader pack may therefore contain effects that cannot run on this Android renderer.
+
+The runtime attempts to isolate failed techniques so working effects can remain active. If one effect fails during execution, its partial output is discarded and later effects may continue. If no enabled effect can run, the game uses its original presentation image. Start with one or two effects when testing a new preset, then add the rest after confirming the first effects work.
+
+Preset parameter values can be read from the INI, but arbitrary ReShade uniforms and preset variables are not exposed as a complete live editor. Edit the INI values before importing/selecting the preset when a parameter is not available in the UI.
+
+#### Scene depth and depth-based effects
+
+Effects such as MXAO, screen-space ambient occlusion and depth of field need scene depth. The renderer requests depth only when an enabled effect actually uses a depth sampler.
+
+Depth is not guaranteed in every scene. Menus, loading screens, cutscenes and gameplay may expose different attachments. The depth image must also belong to the correct scene-colour target and have a supported format, extent, mip/layer and sample count. If usable depth is unavailable, depth-dependent effects may be skipped while colour-only effects continue. The renderer does not fabricate depth or silently use an unrelated image.
+
+A depth image being captured does not automatically mean it is correct for every effect. Incorrect pairing, depth orientation, UV mapping or camera projection assumptions can still produce black halos, flicker or incorrect MXAO shading.
+
+For an initial MXAO test, enable MXAO alone and, where supported by the selected iMMERSE source, use Full Rate:
+
+~~~ini
+[MartysMods_MXAO.fx]
+SHADING_RATE=0
+~~~
+
+Full Rate avoids the alternating Half Rate sampling pattern and helps isolate depth/reconstruction problems. It can cost more GPU time, so treat it as a diagnostic setting rather than a universal performance recommendation.
+
+#### ReShade HUD protection: Build 1 and Build 2
+
+The optional **Graphics & Audio → ReShade does not affect the HUD** setting (**Graphics.ReShadeHUDProtect**) is **off by default**. Select **ReShade** as the active renderer, enable this option, and keep FSR and the PS1 colour filter disabled for testing.
+
+The protection runs ReShade before the first draw identified as HUD. It uses a render-state heuristic; it is not a separate UI layer or a pixel-accurate HUD mask. A missed or incorrectly identified HUD boundary is possible.
+
+- **Build 1 — colour-only effects:** processes the scene before the detected HUD draw when the enabled effects do not sample scene depth.
+- **Build 2 — depth-dependent effects:** can also process effects such as MXAO before the HUD when the scene-colour and depth images pass strict pairing and forward-Z checks.
+
+Build 2 checks the scene-colour image identity, image view and extent, the depth image's sampleable format and subresource, and evidence of forward-Z (full-view depth clear near 1.0, LESS/LESS_EQUAL comparison and 0..1 viewport depth range). Supported MSAA depth-resolve conditions must also be met. A same-sized but unrelated texture is not accepted as a valid pair.
+
+If a check fails, the pre-HUD attempt falls back to ordinary presentation. This is a safe fallback, but the ordinary path may still apply ReShade to HUD/UI pixels. `pre-HUD applied` confirms execution and copy-back; it does not prove that every HUD element was excluded or that the effect looks correct.
+
+**Build 1 test — Full Purple**
+
+1. Import the [Full Purple test preset](examples/MHGU_Build1_HUD_Protection_Full_Purple.ini) and the shader ZIP containing `gshade-shaders/Shaders/ColorMatrix.fx`.
+2. Select the **ReShade** renderer.
+3. Enable **ReShade does not affect the HUD**.
+4. Keep FSR and the PS1 colour filter off.
+5. Enter gameplay.
+
+The 3D scene should receive a strong purple tint while later HUD draws retain their original colours. This is a diagnostic colour-only preset, not a final gameplay colour grade.
+
+**Build 2 test — MXAO**
+
+1. Start with MXAO as the only enabled depth-dependent effect. Do not enable ADOF for the first test.
+2. Select **ReShade**, enable **ReShade does not affect the HUD**, and keep FSR/PS1 filtering off.
+3. Enable **Detailed Log** and test in a gameplay area with stable 3D geometry.
+4. Look for `inference=forward_z_candidate`, then `depth capture status` with `source=pre-hud-tracked-scene-pair`, `pre-HUD depth ready` and `[reshade] pre-HUD applied`.
+5. Inspect the image. MXAO should produce local contact shading rather than darkening the entire screen. Check the map, gauges, icons, text and prompts separately.
+
+A `pre_hud_*` rejection means Build 2 did not use the depth path for that frame. A normal-presentation fallback is not proof of HUD protection.
+
+#### Detailed Log and troubleshooting
+
+Enable **Detailed Log** before importing the shader pack or selecting the preset. Useful ReShade records include:
+
+| Log record | What to check |
+| --- | --- |
+| `library inventory` / `library snapshot manifest` | Installed FX/include/texture counts, duplicate filenames and missing dependencies. |
+| `preset source selection` | The FX source selected for a technique, or whether the path was missing/ambiguous. |
+| `Vulkan preset ready` / `runtime ready` | Enabled/loaded/skipped techniques, pass count, target memory and depth requirement. |
+| `depth capture status` | Whether scene depth was captured and the rejection reason. |
+| `depth convention sample` | Evidence used to identify forward-Z. |
+| `pre-HUD depth ready` | Build 2 accepted a paired depth image for pre-HUD processing. |
+| `[reshade] pre-HUD applied` | ReShade ran before the detected HUD draw and copied its output back to H. |
+| `technique execution rollback` | An effect failed during execution and its partial output was discarded. |
+| `memory budget reached` | Render-target memory safety budget prevented further allocations. |
+
+Common checks:
+
+- **No visual change:** confirm ReShade is the active renderer, the intended preset is selected and at least one effect loaded and executed.
+- **`MISSING`:** import the shader ZIP and check the effect path after `@`, include paths and texture paths.
+- **`UNSUPPORTED` or compile failure:** disable that effect and test a simpler one; the source may use unsupported FX features.
+- **MXAO/DOF skipped:** inspect `depth capture status` and try a gameplay scene instead of a menu.
+- **HUD still affected:** check whether `pre-HUD depth ready` and `pre-HUD applied` appeared, or whether the frame fell back to normal presentation.
+- **Stutter on first activation:** the initial scan, FX compilation, Vulkan pipeline creation and texture upload can cause a temporary hitch. Compare performance after loading has finished.
+
+For a useful issue report, reproduce the problem in one scene with one preset selected, then use **System → Share log**. Include the preset name, shader-pack name, scene type and a brief description of what looked wrong.
+
+The [ReShade user guide](docs/USER_RESHADE_GUIDE.md) contains the extended import, runtime and diagnostic reference. The [GLSL shader guide](docs/USER_GLSL_SHADERS.md) covers the separate single-pass GLSL workflow.
 
 ### MHGU ReWild SDR v2 preset
 
-[**MHGU ReWild SDR v2 preset**](examples/MHGU_ReWild_SDR_v2.ini) adapts the eight techniques enabled by the user-provided `MH_Wilds ReWild SDR v2.ini`: AmbientLight, CAS, qUINT Lightroom, ContrastStretch, FakeHDR, PD80 Bloom, FGFX Large Scale Perceptual Obscurance/Irradiance and PD80 Color Gradients. The source INI's much larger `TechniqueSorting=` list is not copied as active effects; only its eight `Techniques=` entries are enabled.
+[**MHGU ReWild SDR v2 preset**](examples/MHGU_ReWild_SDR_v2.ini) adapts the eight techniques enabled by the user-provided `MH_Wilds ReWild SDR v2.ini`: AmbientLight, CAS, qUINT Lightroom, ContrastStretch, FakeHDR, PD80 Bloom, FGFX Large Scale Perceptual Obscurance/Irradiance and PD80 Color Gradients. The source INI's larger `TechniqueSorting=` list is not copied as active effects; only its eight `Techniques=` entries are enabled.
 
-The preset uses package-qualified paths from the user's installed `fx shader.zip` collection. GShade effects use the `gshade-shaders/Shaders/` subfolder, while Lightroom resolves specifically to `qUINT-master/Shaders/qUINT_lightroom.fx`; this avoids duplicate-basename ambiguity.
+The preset uses package-qualified paths from the user's installed `fx shader.zip` collection. GShade effects use the `gshade-shaders/Shaders/` subfolder, while Lightroom resolves specifically to `qUINT-master/Shaders/qUINT_lightroom.fx`; this avoids duplicate-basename ambiguity. Preserve the ZIP's folder structure when importing it.
 
-The source parameters are retained. The only runtime-specific substitutions are static values for source annotations that the Android runtime does not animate yet: AmbientLight's `AL_t` ping-pong value is fixed at zero, and the `frametime` values are fixed at **16.666667 ms** for a 60 FPS target. Those timing values do not follow a changed FPS cap automatically. The original Bloom quality macro (`BLOOM_QUALITY_0_TO_2=1`) and LSPO auto-gain disable macro are preserved.
+The source parameters are retained. The Android-specific substitutions are static values for source annotations the runtime does not animate yet: AmbientLight's `AL_t` ping-pong value is fixed at zero, and `frametime` values are fixed at **16.666667 ms** for a 60 FPS target. These values do not automatically follow a different FPS cap. The original Bloom quality macro (`BLOOM_QUALITY_0_TO_2=1`) and LSPO auto-gain disable macro are preserved.
 
-This is a visual-style port, not a lightweight preset. AmbientLight, FGFX LSPO and PD80 Bloom use multi-pass processing; it avoids the extreme MXAO IDGAF sample preset but has not yet been benchmarked against it on-device. The preset intentionally does not enable MXAO, ADOF, WatchDogs Tonemapping or Clarity.
+This is a visual-style port, not a lightweight preset. AmbientLight, FGFX LSPO and PD80 Bloom use multi-pass processing. It avoids the extreme MXAO IDGAF sample preset but has not been benchmarked against it on-device. The preset intentionally does not enable MXAO, ADOF, WatchDogs Tonemapping or Clarity.
 
 ### MXAO development: depth, FRAMECOUNT and FOV
 
-The `reshade-development` branch now includes the runtime integration work for the iMMERSE `MartysMods_MXAO.fx` path:
+The `reshade-development` branch includes runtime integration work for the iMMERSE `MartysMods_MXAO.fx` path:
 
-- **FRAMECOUNT:** scalar 32-bit `bool`, `int`, `uint` and `float` uniforms annotated with `source="framecount"` are registered by reflected metadata. The counter is staged once per ReShade presentation before the single transient Vulkan uniform upload. This supports the frame-parity branch used by MXAO Half Rate.
-- **Projection FOV:** Automatic `_MARTYSMODS_GLOBAL_FOV` is derived from the effective vertical FOV recorded by `camera_fovy()`, after the app's projection changes. It is expressed in degrees; it is not calculated as a guessed `60 × Display.FOV` multiplier. A per-effect or root `PreprocessorDefinitions` value can override it.
-- **Depth diagnostics:** Detailed Log records the paired scene colour/depth extents, Vulkan format, aspect, samples, mip/layer and capture source. A `captured` status proves that a depth image was bound, not that every sampled depth value or reconstructed world-space normal is correct.
+- **FRAMECOUNT:** scalar 32-bit `bool`, `int`, `uint` and `float` uniforms annotated with `source="framecount"` are registered by reflected metadata. The counter is staged once per ReShade presentation before the transient Vulkan uniform upload. This supports the frame-parity branch used by MXAO Half Rate.
+- **Projection FOV:** Automatic `_MARTYSMODS_GLOBAL_FOV` is derived from the effective vertical FOV recorded by `camera_fovy()` after the app's projection changes. It is expressed in degrees; it is not calculated as a guessed `60 × Display.FOV` multiplier. A per-effect or root `PreprocessorDefinitions` value can override it.
+- **Depth diagnostics:** Detailed Log records paired scene-colour/depth extents, Vulkan format, aspect, samples, mip/layer and capture source. A `captured` status proves that a depth image was bound, not that every sampled depth value or reconstructed world-space normal is correct.
 
-The uploaded MHGU ReShade test log for app build **1.0.1.4 (19)** recorded a 4/4-pass MXAO Full Rate execution (including two compute passes), one registered FRAMECOUNT uniform, a captured 1816×836 depth input and `output_active=1`. With `Display.FOV=1.45`, the automatic MXAO macro was logged as **58.000 degrees**. These records confirm that the runtime path executed in that test scene; they do not establish correct depth reconstruction in every scene or HUD separation.
+The uploaded MHGU ReShade test log for app build **1.0.1.4 (19)** recorded a 4/4-pass MXAO Full Rate execution (including two compute passes), one registered FRAMECOUNT uniform, a captured 1816×836 depth input and `output_active=1`. With `Display.FOV=1.45`, the automatic MXAO macro was logged as **58.000 degrees**. These records confirm execution in that test scene, not correct depth reconstruction in every scene or HUD separation.
 
-The user subsequently confirmed that the MXAO MAX/IDGAF test produces a clearly visible effect, but with a substantial performance cost. The ReWild example above is an alternative colour/obscurance stack; its performance must also be measured because it contains several multi-pass effects.
+The MXAO MAX/IDGAF test produced a clearly visible effect but with a substantial performance cost. ReWild is an alternative multi-pass colour/obscurance stack; its performance must also be measured.
 
-Keep the depth limitation explicit: the current work does not replace the depth-capture pairing heuristic or add a separate depth prepass, and it does not split the ReShade colour image into world and HUD layers. Do not interpret pass execution, a `captured` status or a plausible ADOF result as proof that MXAO depth linearization and normal reconstruction are universally correct.
+The current work does not replace the depth-capture pairing heuristic, add a separate depth prepass or split ReShade's colour image into world and HUD layers. Do not treat pass execution, a `captured` status or a plausible ADOF result as proof that MXAO depth linearization and normal reconstruction are universally correct.
 
 ## Mods, cheats and extra content
 
