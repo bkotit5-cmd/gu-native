@@ -426,6 +426,9 @@ static const char DEFAULT_INI[] =
     "ShowPlus = On\n"
     "ShowMinus = Off\n"
     "ShowDpad = Off\n"
+    "; On: show the four separate D-pad direction buttons. Off: hide all four\n"
+    "; Default: On\n"
+    "ShowDpadIndividual = On\n"
     "ShowL = On\n"
     "ShowZL = On\n"
     "ShowZR = Off\n"
@@ -1047,6 +1050,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Touch", "ShowPlus", touch_show[TB_PLUS], false),
     ON_OFF("Touch", "ShowMinus", touch_show[TB_MINUS], false),
     ON_OFF("Touch", "ShowDpad", touch_show[TB_DPAD], false),
+    ON_OFF("Touch", "ShowDpadIndividual", touch_show[TB_DPAD_INDIVIDUAL], false),
     ON_OFF("Touch", "ShowL", touch_show[TB_L], false),
     ON_OFF("Touch", "ShowZL", touch_show[TB_ZL], false),
     ON_OFF("Touch", "ShowZR", touch_show[TB_ZR], false),
