@@ -633,8 +633,8 @@ The repository-root `VERSION` file supplies the app's visible version and Androi
 - The runtime targets MHGU 1.4.0; game data and cheat compatibility are version-specific.
 - Vulkan support and optional graphics features depend on the device and driver.
 - Forge 2.0.0 support is a selected API baseline, not full compatibility with every plugin.
-- Forge 2.0.0 support is a selected API baseline, not full compatibility with every plugin.
 - Lag compensation applies only to eligible large-monster hit reports in native Local Play. It does not cover all weapon damage sources or crossplay.
+- The Wilds-style HUD port is currently partial: the validated large-monster health-bar renderer and its HUD-editor layout are implemented. Hunter health/stamina and timer, party HP/status, sharpness and weapon gauges, Hunter Arts, item-bar styling, gathering/centre notices, subtitles and the Wilds minimap remain unimplemented until their game data or draw-call sources are validated.
 - Custom GLSL is single-pass Vulkan GLSL 450, with a 2 MiB source limit and a maximum of 16 annotated parameters.
 - DLC/raw extra-content import paths may be restricted or experimental.
 - A successful CI build does not replace testing on the intended Android device, GPU driver and legally obtained game files.
