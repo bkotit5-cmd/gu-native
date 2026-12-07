@@ -350,11 +350,23 @@ void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w,
         constexpr int POINTS = 48;
         ImVec2 points[POINTS + 1];
         const float phase = seconds * 2.1f + (float)i * 1.73f;
+        // Walk each sine wave by its fixed angular increment. This keeps the same curve while
+        // avoiding two transcendental calls for every point on every monster, every frame.
+        const float step1 = 18.f / (float)POINTS, step2 = 7.f / (float)POINTS;
+        const float sin_step1 = std::sin(step1), cos_step1 = std::cos(step1);
+        const float sin_step2 = std::sin(step2), cos_step2 = std::cos(step2);
+        float sin1 = std::sin(phase), cos1 = std::cos(phase);
+        float sin2 = std::sin(-phase * .63f), cos2 = std::cos(-phase * .63f);
         for (int j = 0; j <= POINTS; ++j) {
             const float t = (float)j / (float)POINTS;
-            const float wave = std::sin(t * 18.f + phase) * amp +
-                               std::sin(t * 7.f - phase * .63f) * amp * .38f;
+            const float wave = sin1 * amp + sin2 * amp * .38f;
             points[j] = ImVec2(tx0 + (tx1 - tx0) * t, ty + wave);
+            const float next_sin1 = sin1 * cos_step1 + cos1 * sin_step1;
+            cos1 = cos1 * cos_step1 - sin1 * sin_step1;
+            sin1 = next_sin1;
+            const float next_sin2 = sin2 * cos_step2 + cos2 * sin_step2;
+            cos2 = cos2 * cos_step2 - sin2 * sin_step2;
+            sin2 = next_sin2;
         }
         dl->AddPolyline(points, POINTS + 1, alpha_of(IM_COL32(19, 29, 24, 230), a),
                         track_h + 2.f, ImDrawFlags_None);
