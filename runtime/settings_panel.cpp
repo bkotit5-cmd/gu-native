@@ -61,6 +61,7 @@ extern "C" bool vk_surface_hdr10(void);         // (nvn/vulkan/device.c: the win
 extern "C" const char *vk_hdr_fallback(void);   // (why the picture stays SDR with HDR on; NULL: it doesn't)
 extern "C" bool host_input_real_pad(void);  // (runtime/host_input.c)
 extern "C" bool host_input_keyboard_mouse(void);  // (runtime/host_input.c: a phone's keyboard and mouse, S14)
+extern "C" void host_input_request_hudtrace(void);  // one-frame HUD draw-call capture
 
 namespace {
 // (Page: a page one level down from a section's, State::at; MENU.md)
@@ -4686,6 +4687,14 @@ void reset_hunt_aids() {
     c.experimental_monster_bars = f.experimental_monster_bars;
 }
 MENU_ENTRY("graphics/advanced", 160, hunt_aids_rows, reset_hunt_aids);
+void hud_trace_row(std::vector<Row> &r) {
+    action(r, "hud.trace", tr("Capture HUD trace"), []() {
+        host_input_request_hudtrace();
+        request_back.store(true);  // close the settings page before the traced game frame
+    });
+    r.back().help = tr("Closes this menu and records the next game frame's HUD draw calls, layers, positions, textures, viewports and scissors in log.txt. Use it during a quest. The capture is one frame only.");
+}
+MENU_ENTRY("graphics/advanced", 170, hud_trace_row);
 // Graphics & Audio > Advanced
 #ifdef __ANDROID__
 void rows_graphics_advanced_20(std::vector<Row> &r) {  // (an Adreno on a Vulkan 1.1 driver: device.c msaa_floor)
