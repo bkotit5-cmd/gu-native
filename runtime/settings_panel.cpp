@@ -979,7 +979,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(village_in_hub);
     SAME(send_all_rewards);
     SAME(gather_all);
-    SAME(monsters_on_map);  // (Graphics & Audio > Screen and HUD: the hunting aids)
+    SAME(monsters_on_map);  // (Graphics & Audio > Advanced: the hunting aids)
     SAME(damage_numbers);
     SAME(number_size);
     SAME(number_colour);
