@@ -16,6 +16,7 @@
 #include "logwriter.h"
 #include "perfstats.h"
 #include "touch.h"
+#include "wilds_hud_atlas.h"
 
 extern "C" uint64_t plat_now_ns(void);
 
@@ -286,14 +287,27 @@ void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w,
                                : fill > .25f ? IM_COL32(225, 185, 91, 255)
                                              : IM_COL32(222, 92, 71, 255);
         const ImVec2 p0(x, y), p1(x + bw, y + bh);
-        const float rounding = bh * .35f;
-        dl->AddRectFilled(p0, p1, alpha_of(panel, a), rounding);
-        dl->AddRect(p0, p1, alpha_of(panel_edge, a), rounding, 0, std::max(1.f, bh * .035f));
-        // Fine upper and lower rules make the panel legible without recreating the original game's plate.
-        dl->AddLine(ImVec2(x + rounding, y + 1.f), ImVec2(x + bw - rounding, y + 1.f),
-                    alpha_of(IM_COL32(238, 224, 192, 155), a), 1.f);
-        dl->AddLine(ImVec2(x + rounding, y + bh - 1.f), ImVec2(x + bw - rounding, y + bh - 1.f),
-                    alpha_of(IM_COL32(111, 91, 62, 210), a), 1.f);
+        const bool green_panel = fill > .5f && b.here;
+        const bool atlas_panel = wilds_hud_atlas_draw_nine_slice(
+            dl, WHA_FRAMES,
+            green_panel ? 358 : 229, green_panel ? 327 : 329,
+            green_panel ? 114 : 110, green_panel ? 114 : 110,
+            p0, p1, 15.f, alpha_of(IM_COL32(255, 255, 255, 255), a));
+        if (!atlas_panel) {
+            const float rounding = bh * .35f;
+            dl->AddRectFilled(p0, p1, alpha_of(panel, a), rounding);
+            dl->AddRect(p0, p1, alpha_of(panel_edge, a), rounding, 0, std::max(1.f, bh * .035f));
+            // Procedural fallback when the private atlas bundle is not present.
+            dl->AddLine(ImVec2(x + rounding, y + 1.f), ImVec2(x + bw - rounding, y + 1.f),
+                        alpha_of(IM_COL32(238, 224, 192, 155), a), 1.f);
+            dl->AddLine(ImVec2(x + rounding, y + bh - 1.f), ImVec2(x + bw - rounding, y + bh - 1.f),
+                        alpha_of(IM_COL32(111, 91, 62, 210), a), 1.f);
+        }
+        // Small diamond ornament from the same frame atlas, fitted into the left end-cap.
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 5, 161, 152, 152,
+                                    ImVec2(x + 2.f, y + 2.f),
+                                    ImVec2(x + bh - 2.f, y + bh - 2.f),
+                                    alpha_of(IM_COL32(255, 255, 255, 255), a));
 
         const float value_width = std::min(bw * .25f, label_size * 5.4f);
         const float name_width = std::max(0.f, bw - 2.f * pad - value_width - pad);
