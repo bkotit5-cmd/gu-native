@@ -1816,6 +1816,13 @@ void play_with_mhxx_row(std::vector<Row> &r) {
                        "directamente entre dispositivos, sin servidor de salas. Por internet se usa el Servidor de salas "
                        "de abajo; si está en Off, solo funciona por Wi-Fi directa. Deja Jugar en línea con en Las salas "
                        "de esta app. Todos necesitan versiones compatibles de MHGU / MHXX. Requiere reiniciar.");
+    if (s.draft.play_with_mhxx && xpia_server_refused())
+        note(r, "xplay.mhxx.refused",
+             xpia_server_refused_default()
+                 ? xl("This hub server only lists MHGU hubs and does not support MHGU-MHXX crossplay. Choose another Hub server.",
+                      "Este servidor solo publica salas de MHGU y no admite el juego cruzado MHGU-MHXX. Elige otro Servidor de salas.")
+                 : xl("This Hub server answered with an incompatible protocol and does not support MHGU-MHXX crossplay. Choose another server.",
+                      "Este Servidor de salas respondió con un protocolo incompatible y no admite el juego cruzado MHGU-MHXX. Elige otro servidor."));
 }
 MENU_ENTRY("multiplayer", 4, play_with_mhxx_row,
            []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
@@ -1858,13 +1865,6 @@ void hub_check(std::vector<Row> &rows) {
         online_then(server, []() { ldn_hub_check(s.draft.ldn_server, s.draft.ldn_key); });
     };
     rows.push_back(std::move(r));
-    if (xpia_server_refused())
-        note(rows, "xplay.mhxx.refused",
-             xpia_server_refused_default()
-                 ? xl("This hub server only lists MHGU hubs and does not support MHGU-MHXX crossplay. Choose another Hub server.",
-                      "Este servidor solo publica salas de MHGU y no admite el juego cruzado MHGU-MHXX. Elige otro Servidor de salas.")
-                 : xl("This Hub server answered with an incompatible protocol and does not support MHGU-MHXX crossplay. Choose another server.",
-                      "Este Servidor de salas respondió con un protocolo incompatible y no admite el juego cruzado MHGU-MHXX. Elige otro servidor."));
 }
 // The keybinds' rows (config.h BIND_*): what each is called
 const char *const bind_titles[] = {"Move forward", "Move back", "Move left", "Move right", "Walk", "Camera up",
