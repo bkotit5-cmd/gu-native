@@ -279,10 +279,10 @@ procedural fallback.
 
 ### Private asset bundle build path
 
-The four original PNG files are expected at:
+The four original PNG files are expected in a source-only folder (outside Android's packaged assets) at:
 
 ```text
-android/app/src/main/assets/wilds_hud/
+private_assets/wilds_hud/
   atlas_0_icons_numerals.png
   atlas_1_frames_panels.png
   atlas_2_blade_masks.png
@@ -314,5 +314,5 @@ The source repository is public. The four PNGs are therefore supplied separately
 the atlas ZIP, not committed to this branch. Deleting a public branch later cannot
 guarantee deletion of objects already fetched, forked or cached. The PNGs should be
 copied to the private repository before they are added to its
-`android/app/src/main/assets/wilds_hud/` folder. The source and build integration in
+`private_assets/wilds_hud/` folder. The source and build integration in
 this branch are ready for that private asset bundle.
