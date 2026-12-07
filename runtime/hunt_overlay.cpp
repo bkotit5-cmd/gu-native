@@ -327,10 +327,10 @@ void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w,
             points[j] = ImVec2(tx0 + (tx1 - tx0) * t, ty + wave);
         }
         dl->AddPolyline(points, POINTS + 1, alpha_of(IM_COL32(19, 29, 24, 230), a),
-                        ImDrawFlags_None, track_h + 2.f);
+                        track_h + 2.f, ImDrawFlags_None);
         if (fill > 0.f) {
             int last = std::clamp((int)std::lround(fill * POINTS), 1, POINTS);
-            dl->AddPolyline(points, last + 1, alpha_of(hp_colour, a), ImDrawFlags_None, track_h);
+            dl->AddPolyline(points, last + 1, alpha_of(hp_colour, a), track_h, ImDrawFlags_None);
             dl->AddCircleFilled(points[last], std::max(2.f, bh * .095f), alpha_of(bright, a));
         }
     }
