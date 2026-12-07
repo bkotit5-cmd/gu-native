@@ -154,7 +154,7 @@ alternate renderer on its own; turning it off restores the current behaviour.
 
 ## Branch and asset boundary
 
-This work is isolated on `feature/wilds-style-hud`, based on commit
+This work is isolated on `hud-hud`, based on commit
 `6bc1d0c9bd5940a1ebf6e6258e039fadd6e40259`. The MoveSync branch is not modified.
 
 The repository is public. This branch is therefore publicly viewable even though the
