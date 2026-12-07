@@ -2049,10 +2049,11 @@ void fps_move(State &s, float dx, float dy) {
 }
 
 // The monster health bars as they were last drawn (runtime/hunt_overlay.cpp: in a quest, or their stand-in while an editor
-// is open), in display pixels: the editors' frame for them, while [Hunting Aids] MonsterHealthBars is on
+// is open), in display pixels. Both renderers share the same movable/resizable bar layout.
 bool bars_frame(float w, float h, Rect *r) {
     float v[4];
-    if (!config_live_monster_bars() || !hunt_bars_rect(v) || w <= 0 || h <= 0) return false;
+    if ((!config_live_monster_bars() && !config_live_experimental_monster_bars()) ||
+        !hunt_bars_rect(v) || w <= 0 || h <= 0) return false;
     *r = {v[0], v[1], v[2], v[3], true};
     return true;
 }
