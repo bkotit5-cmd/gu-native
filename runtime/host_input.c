@@ -294,6 +294,9 @@ char g_burst_name[200];
 int g_burst_left, g_burst_index;
 volatile int g_dump_request;
 volatile int g_hudtrace_request;  // (debug) "hudtrace": nvn/vulkan/exec.c logs the next frame's HUD quads
+
+// Request the same one-frame draw trace from the in-game Advanced settings page.
+void host_input_request_hudtrace(void) { g_hudtrace_request = 1; }
 static void control_poll(void) {
     static const char *path = (const char *)1;
     static long done;
