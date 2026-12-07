@@ -16,15 +16,19 @@ The receiving game applies the motion through the same game motion function to i
 
 The channel works over the port's virtual UDP transport, so it can use Local Play and supported crossplay transports without depending on F_AUX.
 
+## Enable / disable
+
+The feature has its own **System > Your game > Move Sync** On/Off setting. It is enabled by default and takes effect when settings are saved; no restart is required. **MoveSync log** is a separate diagnostic switch directly below Detailed log and does not turn the feature on or off.
+
 ## Matching mods are required
 
-A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting mod content. The fingerprint includes, in load order:
+A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting mod content. The fingerprint includes, in effective load order:
 
 - Player command, motion, quest, and weapon ARC content (including weapon ARC assets)
 - Forge plugins under nativeNX/plugins
 - ExeFS patches and code modules
 
-A content mismatch, unreadable file, or scan-limit failure disables visual motion synchronization for that peer. It does not block multiplayer or alter the normal game network protocol.
+The fingerprint uses the content and relative order of mods that actually contain move-affecting data. It does not include mod folder names or the positions of unrelated cosmetic-only mods, so renaming a folder or adding a texture-only mod does not create a false mismatch. A true content/order mismatch, unreadable file, or scan-limit failure disables visual motion synchronization for that peer. It does not block multiplayer or alter the normal game network protocol.
 
 The first version scans at most 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. The limits deliberately fail closed rather than accepting an incomplete fingerprint.
 
@@ -38,7 +42,7 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Enable **System > Your game > MoveSync log** to record the peer compatibility handshake, local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. This toggle is independent of Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
+Enable **System > Your game > MoveSync log** to record the peer compatibility handshake (including short fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. This diagnostic toggle is independent of the **Move Sync** feature toggle and Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
 
 A useful two-player test is:
 

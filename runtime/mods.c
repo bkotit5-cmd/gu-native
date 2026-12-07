@@ -376,8 +376,8 @@ void mods_patch_module(Module *m, const uint8_t build_id[32]) {
 
 // ------------------------------------------------------------------ multiplayer moveset fingerprint
 // Hash only content that can affect a hunter's moves: player command tables, motion/quest/weapon ARC assets,
-// Forge plugins, and exefs patches. Armor/texture-only folders and shaders are deliberately excluded. The same mod folders in the same
-// load order produce the same SHA-256; a version/content/order mismatch disables visual sync safely.
+// Forge plugins, and exefs patches. Armor/texture-only folders and shaders are deliberately excluded. Folder names
+// and unrelated mods are not part of the fingerprint; the relative load order of move-affecting mods is preserved.
 #define MOVESYNC_HASH_FILES 8192
 #define MOVESYNC_HASH_BYTES (512ull * 1024ull * 1024ull)
 #define MOVESYNC_HASH_DEPTH 24
@@ -522,9 +522,11 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
 
         char part[65];
         sha256_hex(&one, part);
-        uint8_t index[4] = {(uint8_t)i, (uint8_t)(i >> 8), (uint8_t)(i >> 16), (uint8_t)(i >> 24)};
-        sha256_update(&all, index, sizeof index);
-        sha256_update(&all, g_names[i], strlen(g_names[i]) + 1);
+        // Compact ordinal preserves relative order among move-affecting mods only. Do not hash the original
+        // enabled-mod index or folder name: adding/renaming an unrelated cosmetic mod must not break compatibility.
+        uint8_t order[4] = {(uint8_t)included, (uint8_t)(included >> 8),
+                            (uint8_t)(included >> 16), (uint8_t)(included >> 24)};
+        sha256_update(&all, order, sizeof order);
         sha256_update(&all, part, sizeof part);
         included++;
     }

@@ -17,7 +17,7 @@
 #define PL_ACT_ST 0x2506u
 #define PL_ACT_NO 0x250au
 #define MOTION_MAGIC "MHMS"
-#define MOTION_VERSION 1u
+#define MOTION_VERSION 2u
 #define HELLO_NS 1000000000ull
 #define PEER_TIMEOUT_NS 4000000000ull
 #define MOTION_SEND_NS 50000000ull
@@ -46,6 +46,7 @@ typedef struct {
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_initialized, g_has_mods, g_log_override_set, g_log_override;
+static bool g_enabled_active;  // game-thread owned; the hook remains installed while the feature is toggled
 static char g_fingerprint[65];
 static bool g_peer_compatible[4];
 static uint64_t g_peer_seen[4];
@@ -63,6 +64,31 @@ enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION };
 
 static bool movesync_log_enabled(void) {
     return g_log_override_set ? g_log_override : config_live_movesync_log() != 0;
+}
+
+static uint32_t new_session_nonce(void) {
+    uint64_t seed = plat_now_ns();
+    uint32_t nonce = (uint32_t)seed ^ (uint32_t)(seed >> 32) ^ (uint32_t)(uintptr_t)&g_session_nonce;
+    return nonce ? nonce : 1;
+}
+
+static void movesync_clear_session(void) {
+    pthread_mutex_lock(&g_lock);
+    memset(g_peer_compatible, 0, sizeof g_peer_compatible);
+    memset(g_peer_seen, 0, sizeof g_peer_seen);
+    memset(g_peer_nonce, 0, sizeof g_peer_nonce);
+    memset(g_pending, 0, sizeof g_pending);
+    memset(g_last_applied, 0, sizeof g_last_applied);
+    memset(g_last_play, 0, sizeof g_last_play);
+    memset(g_wait_logged_seq, 0, sizeof g_wait_logged_seq);
+    memset(g_wait_logged_reason, 0, sizeof g_wait_logged_reason);
+    g_local.valid = false;
+    g_local_slot = -1;
+    g_local_changed_at = 0;
+    pthread_mutex_unlock(&g_lock);
+    g_last_hello = 0;
+    g_last_motion_send = 0;
+    g_last_sent_seq = 0;
 }
 
 static bool sane(uint32_t p) {
@@ -183,7 +209,8 @@ static void send_motion(int me, const MotionState *s) {
 // Called by vsock.c from the network-delivery thread. It only validates and queues data;
 // all reads/writes to hunter objects happen later on the game's thread in movesync_tick().
 void movesync_packet_received(const VPacket *packet, const void *data, uint32_t len) {
-    if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !packet || !data || packet->proto != VPROTO_UDP ||
+    if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !config_live_movesync_enabled() ||
+        !packet || !data || packet->proto != VPROTO_UDP ||
         packet->dst_port != MOTION_PORT || packet->src_port != MOTION_PORT || len < 8) return;
     const uint8_t *p = data;
     if (memcmp(p, MOTION_MAGIC, 4) || p[4] != MOTION_VERSION) return;
@@ -211,8 +238,15 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             g_last_applied[slot] = 0;
         }
         if (changed && movesync_log_enabled()) {
-            if (match) LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
-            else LOG("[movesync] slot %u has different move mods; visual motion sync disabled for that peer\n", slot);
+            if (match) {
+                LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
+            } else {
+                char peer_prefix[9];
+                memcpy(peer_prefix, p + 12, 8);
+                peer_prefix[8] = 0;
+                LOG("[movesync] slot %u has different move mods (local=%.*s peer=%s); visual motion sync disabled for that peer\n",
+                    slot, 8, g_fingerprint, peer_prefix);
+            }
         }
         pthread_mutex_unlock(&g_lock);
         return;
@@ -250,6 +284,7 @@ static void motion_play(Cpu *c) {
 }
 
 static void motion_observe_original(Cpu *c) {
+    if (!config_live_movesync_enabled()) return;
     // FN_MOTION(player, 0, motion_id, 0, 0, frame, playback_rate).
     // A plugin that rewrites r2 or stack arguments and calls its original trampoline is observed here.
     uint32_t pl = c->r[0], motion = c->r[2], frame_bits = 0, rate_bits = to_bits(1.0f);
@@ -309,6 +344,23 @@ static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
 
 void movesync_tick(Cpu *c) {
     if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !c) return;
+
+    // The setting is live. Keep the hook installed, but stop all MoveSync traffic/capture while Off.
+    if (!config_live_movesync_enabled()) {
+        if (g_enabled_active) {
+            movesync_clear_session();
+            g_enabled_active = false;
+            if (movesync_log_enabled()) LOG("[movesync] disabled by setting\n");
+        }
+        return;
+    }
+    if (!g_enabled_active) {
+        movesync_clear_session();
+        g_session_nonce = new_session_nonce();
+        g_enabled_active = true;
+        if (movesync_log_enabled()) LOG("[movesync] enabled by setting\n");
+    }
+
     uint64_t now = plat_now_ns();
     int me = local_slot();
     pthread_mutex_lock(&g_lock);
@@ -458,9 +510,7 @@ void movesync_init(void) {
     }
     g_has_mods = true;
 
-    uint64_t seed = plat_now_ns();
-    g_session_nonce = (uint32_t)seed ^ (uint32_t)(seed >> 32) ^ (uint32_t)(uintptr_t)&g_session_nonce;
-    if (!g_session_nonce) g_session_nonce = 1;
+    g_session_nonce = new_session_nonce();
 
     uint32_t word = LD32(FN_MOTION);
     if (word != FN_MOTION_WORD && word != FN_HOOK_WORD) {

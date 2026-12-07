@@ -234,6 +234,7 @@ typedef struct {
     int end_wait;              // [Advanced] EndWait: the held button pair that ends the carving wait
     float end_wait_hold;       // [Advanced] EndWaitHold: seconds the pair must be held
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
+    int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -298,6 +299,7 @@ enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORM
 
 extern Config g_config;
 int config_live_movesync_log(void); // [Application] MoveSyncLog: read by the MoveSync network/game threads
+int config_live_movesync_enabled(void); // [Application] MoveSync: live feature switch
 extern uint32_t g_render_size[2];  // read by the game code (tools/gen.py PATCHES: its docked render size)
 extern float g_render_aspect;      // the picture's shape, 16:10 or wider: the 3D cameras' aspect (tools/gen.py PATCHES)
 extern float g_fov_scale;          // boot diagnostic value; camera_fovy reads config_live_fov()
