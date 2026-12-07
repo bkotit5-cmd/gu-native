@@ -132,6 +132,39 @@ The first isolated slice is **Experimental thin monster bars**. Its controls are
 The setting is intentionally separate from `MonsterHealthBars`. It can display the
 alternate renderer on its own; turning it off restores the current behaviour.
 
+## Additional reference feature identifiers
+
+The reference APK also contains these HUD-related configuration identifiers in its
+native string table:
+
+`hunt.wbarlen`, `hunt.wsub`, `hunt.wsharp2`, `hunt.wparty`,
+`hunt.wparty2`, `hunt.wilds`, `hunt.wnqty`, `hunt.wmap`,
+`hunt.wstempty`, `hunt.wail`, `hunt.wnotice2`, `hunt.wmapzoom`,
+`hunt.warts`, `hunt.wpartyhp`, `hunt.wstray`, `hunt.wpaint`,
+`hunt.wcombat`, `hunt.whitwave`, `hunt.witems`, `hunt.wpopup`,
+`hunt.wnotice`, `hunt.wnframe`, `hunt.wgather`, `hunt.wgauge`,
+`hunt.wsharp`, `hunt.wgsvalor`, `hunt.witems2`, and `hunt.wwave2`.
+
+These identifiers confirm that the reference build exposed more independent HUD
+options than the current port. Their exact runtime data dependencies and draw-hook
+conditions still need to be traced before equivalent settings are added here; adding
+unwired toggles would create controls that appear to work but do nothing.
+
+## Current UI placement and procedural fallback
+
+All settings whose old internal pages are not present in the active menu have been
+moved into **Graphics & Audio > Advanced**, while retaining their existing INI keys
+and reset callbacks: Gathering, Quest Rewards, Comforts, Gameplay/Bonus Content,
+Monster Health multipliers, and Hunting Aids. The removed Colour page is deliberately
+not reintroduced.
+
+The alternate monster renderer is labelled **Wilds-style monster health bars**.
+Its frame and left emblem now both have procedural fallbacks, so the visual remains
+complete in public builds where the private atlas bundle is absent. Atlas 1 is still
+used when a locally supplied private bundle is available. The icon/numeral, blade-mask
+and weapon-gauge atlases are only supported by the common loader at this stage; their
+related HUD components are not yet implemented.
+
 ## Next reverse-engineering stages
 
 1. Recover the reference APK's hunter HP, recoverable HP, stamina, and timer readers.
