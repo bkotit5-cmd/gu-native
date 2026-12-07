@@ -124,7 +124,8 @@ static uint64_t keep_live_slots(Cpu *c) {
         if (!t) return kept;
         static uint64_t nlogged;
         uint64_t n = ++nlogged;
-        if (texslot_log_powered(n, nvn_texslot_diag_enabled() ? 64 : 8))
+        bool diag = nvn_texslot_diag_enabled();
+        if ((diag && texslot_log_powered(n, 64)) || (!diag && n <= 8))
             LOG("[texslots] slot %d shows free but its %ux%u texture (format %#x) is still registered: kept it, the new "
                 "texture gets another slot\n", slot, t->width, t->height, t->format);
         ST32(obj + SLOT_TEXBITS + 4 * w, word | 1u << bit);
