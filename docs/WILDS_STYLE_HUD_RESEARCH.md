@@ -170,6 +170,15 @@ used when a locally supplied private bundle is available. The icon/numeral, blad
 and weapon-gauge atlases are only supported by the common loader at this stage; their
 related HUD components are not yet implemented.
 
+## Capturing the next HUD trace
+
+The in-game **Graphics & Audio > Advanced > Capture HUD trace** action requests the
+existing one-frame `hudtrace` diagnostic and closes the settings page before the next
+game frame. The resulting `log.txt` record includes HUD layers and quad positions,
+draw/program information, viewport, scissor and texture state. Capture it while a quest
+is active to map the remaining player-status, party, item, weapon-gauge and notice
+pieces. The trace is diagnostic data only; it does not modify game memory.
+
 ## Next reverse-engineering stages
 
 1. Recover the reference APK's hunter HP, recoverable HP, stamina, and timer readers.
