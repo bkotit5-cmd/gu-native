@@ -4628,16 +4628,34 @@ void hunt_aids_rows(std::vector<Row> &r) {
                           "fondo.");
     add_bool(r, "hunt.bars", en_es("Monster health bars", "Barra de vida de los monstruos"), &s.draft.monster_bars,
              ini("MonsterHealthBars"));
+#ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
+#define HUNT_BARS_EDITOR_EN "Customize controls and HUD"
+#define HUNT_BARS_EDITOR_ES "Personalizar controles y HUD"
+#else
+#define HUNT_BARS_EDITOR_EN "Move the HUD"
+#define HUNT_BARS_EDITOR_ES "Mover el HUD"
+#endif
+    r.back().help = en_es(
+        "In a quest, a bar at the top of the screen for each large monster, with its name and remaining health. Monsters "
+        "outside your area are shown fainter. The bars also work in multiplayer and only read the game's existing monster "
+        "data. Move and size them with " HUNT_BARS_EDITOR_EN " (Reset restores their default position).",
+        "En una misión, una barra en la parte superior de la pantalla para cada monstruo grande, con su nombre y la vida "
+        "restante. Los monstruos fuera de tu zona aparecen más tenues. También funcionan en multijugador y solo leen los "
+        "datos existentes del juego. Muévelas y cambia su tamaño con " HUNT_BARS_EDITOR_ES " (Restablecer recupera su "
+        "posición predeterminada).");
     add_bool(r, "hunt.bars.experimental", en_es("Wilds-style monster health bars", "Barras de vida estilo Wilds"),
              &s.draft.experimental_monster_bars, ini("ExperimentalMonsterBars"));
     r.back().help = en_es(
-        "Uses an alternate animated, wave-line design for large-monster health bars. It reads the same health and name "
-        "values as the existing Monster health bars option and does not change gameplay. When enabled, it takes "
-        "precedence over the original monster-bar appearance. An original procedural frame is used when the optional "
-        "private atlas pack is not present.",
+        "Uses an alternate animated wave-line design for large-monster health bars. It reads the same validated monster "
+        "health and name data as Monster health bars and does not change gameplay. It takes precedence over the classic "
+        "appearance when both switches are on. Both styles share the same position and size in the HUD editor. The original "
+        "procedural frame is used when the optional private atlas pack is not present.",
         "Usa un diseño alternativo animado de línea ondulada para las barras de vida de los monstruos grandes. Lee los "
-        "mismos valores de vida y nombre que las barras actuales y no cambia el juego. Al activarlo, sustituye el "
-        "aspecto de las barras originales.");
+        "mismos datos validados de vida y nombre que las barras normales y no cambia el juego. Tiene prioridad sobre el "
+        "aspecto clásico cuando ambos interruptores están activados. Ambos estilos comparten la posición y el tamaño en "
+        "el editor del HUD. Se usa un marco procedural propio cuando no está disponible el paquete privado de atlas.");
+#undef HUNT_BARS_EDITOR_EN
+#undef HUNT_BARS_EDITOR_ES
 #ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
 #define HUNT_BARS_EDITOR_EN "Customize controls and HUD"
 #define HUNT_BARS_EDITOR_ES "Personalizar controles y HUD"
