@@ -1817,21 +1817,6 @@ extern bool nvn_texture_slot_diag(const void *entry, uint64_t *sequence, uint64_
 
 static inline __attribute__((always_inline)) VkImageView vk_view_context(
     NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype,
-    const TexViewDiagContext *diag);
-
-VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype) {
-    return vk_view_context(t, v, has_view, render, want_textype, NULL);
-}
-
-VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
-                            int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
-                            const void *pool_texture, uint32_t guest_thread, const void *entry) {
-    TexViewDiagContext diag = {stage, slot, handle, pool_index, guest_thread, pool, entry, pool_texture};
-    return vk_view_context(t, v, has_view, false, want_textype, &diag);
-}
-
-static inline __attribute__((always_inline)) VkImageView vk_view_context(
-    NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype,
     const TexViewDiagContext *diag) {
     TexBackend *b = vk_tex(t, render);
     if (b->stand_in) return render ? VK_NULL_HANDLE : vk_dummy_view(want_textype);  // (no image of its own: stand_in)
@@ -1936,6 +1921,17 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
                              want, have, t->width, t->height, t->depth, t->target, t->format, b->layers);
     }
     return vk_dummy_view(want_textype);
+}
+
+VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype) {
+    return vk_view_context(t, v, has_view, render, want_textype, NULL);
+}
+
+VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
+                            int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
+                            const void *pool_texture, uint32_t guest_thread, const void *entry) {
+    TexViewDiagContext diag = {stage, slot, handle, pool_index, guest_thread, pool, entry, pool_texture};
+    return vk_view_context(t, v, has_view, false, want_textype, &diag);
 }
 
 // 1x1 black textures for unbound slots, per type
