@@ -1,5 +1,5 @@
 // Hunting aids (1.0.1, the owner's; MH4U for Android has the first two with the same names and texts), each off unless
-// the player turns it on (Graphics & Audio > Screen and HUD; [Hunting Aids] in the settings file):
+// the player turns it on (Graphics & Audio > Advanced; [Hunting Aids] in the settings file):
 //   - Monsters always on the map: in a quest hunted alone, the large monsters show on the game's maps from the start, as
 //     if marked (the game draws its own icons);
 //   - Damage numbers: each hit on a large monster shows its damage as a number over the monster, which rises and fades
