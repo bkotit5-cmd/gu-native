@@ -35,7 +35,7 @@ def emit_array(name: str, data: bytes) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source-dir", type=Path, default=Path("android/app/src/main/assets/wilds_hud"))
+    ap.add_argument("--source-dir", type=Path, default=Path("private_assets/wilds_hud"))
     ap.add_argument("--output", type=Path, default=Path("runtime/wilds_hud_atlas_embedded.inc"))
     a = ap.parse_args()
     chunks = ["// GENERATED FILE. Do not edit. Keep source PNGs in the private repository only.\n"]
