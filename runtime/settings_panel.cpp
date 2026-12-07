@@ -4633,7 +4633,8 @@ void hunt_aids_rows(std::vector<Row> &r) {
     r.back().help = en_es(
         "Uses an alternate animated, wave-line design for large-monster health bars. It reads the same health and name "
         "values as the existing Monster health bars option and does not change gameplay. When enabled, it takes "
-        "precedence over the original monster-bar appearance.",
+        "precedence over the original monster-bar appearance. An original procedural frame is used when the optional "
+        "private atlas pack is not present.",
         "Usa un diseño alternativo animado de línea ondulada para las barras de vida de los monstruos grandes. Lee los "
         "mismos valores de vida y nombre que las barras actuales y no cambia el juego. Al activarlo, sustituye el "
         "aspecto de las barras originales.");
