@@ -6,6 +6,7 @@
 
 #include "../hle.h"
 #include "../mods.h"
+#include "../config.h"
 #include "net.h"
 
 #define FN_MOTION 0x0073a1dcu
@@ -44,7 +45,7 @@ typedef struct {
 } LastPlay;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool g_initialized, g_has_mods, g_log;
+static bool g_initialized, g_has_mods, g_log_override_set, g_log_override;
 static char g_fingerprint[65];
 static bool g_peer_compatible[4];
 static uint64_t g_peer_seen[4];
@@ -56,6 +57,10 @@ static uint32_t g_local_seq, g_last_sent_seq, g_session_nonce;
 static uint32_t g_peer_nonce[4];
 static uint64_t g_last_hello, g_last_motion_send, g_local_changed_at;
 static LastPlay g_last_play[4];
+
+static bool movesync_log_enabled(void) {
+    return g_log_override_set ? g_log_override : config_live_movesync_log() != 0;
+}
 
 static bool sane(uint32_t p) {
     return p >= 0x08000000u && p < 0xf0000000u && !(p & 3u);
@@ -228,7 +233,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         if (seq_after(s.seq, g_last_applied[slot]) &&
             (!g_pending[slot].valid || seq_after(s.seq, g_pending[slot].seq))) {
             g_pending[slot] = s;
-            if (g_log) LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+            if (movesync_log_enabled()) LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                            slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
         }
     }
@@ -264,7 +269,7 @@ static void motion_play(Cpu *c) {
             s.rate = rate;
             g_local = s;
             g_local_changed_at = now;
-            if (g_log) LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+            if (movesync_log_enabled()) LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                            slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
         }
         pthread_mutex_unlock(&g_lock);
@@ -360,7 +365,7 @@ void movesync_tick(Cpu *c) {
         pthread_mutex_unlock(&g_lock);
         if (!s.valid) continue;
         if (now - s.received_at > MOTION_PENDING_NS) {
-            if (g_log) LOG("[movesync] drop stale motion from slot=%d seq=%u\n", slot, s.seq);
+            if (movesync_log_enabled()) LOG("[movesync] drop stale motion from slot=%d seq=%u\n", slot, s.seq);
             pthread_mutex_lock(&g_lock);
             if (g_pending[slot].valid && g_pending[slot].seq == s.seq) g_pending[slot].valid = false;
             pthread_mutex_unlock(&g_lock);
@@ -385,7 +390,7 @@ void movesync_tick(Cpu *c) {
             continue;  // the matching mod already played this remote motion
         }
         if (apply_motion(c, pl, &s)) {
-            if (g_log) LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+            if (movesync_log_enabled()) LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                            slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
             pthread_mutex_lock(&g_lock);
             if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
@@ -399,14 +404,15 @@ void movesync_tick(Cpu *c) {
 
 void movesync_init(void) {
     const char *log = ENV("MHGU_LOG_MOVESYNC");
-    g_log = log && atoi(log) != 0;
+    g_log_override_set = log != NULL;
+    g_log_override = log && atoi(log) != 0;
     bool has_mods = false;
     if (!mods_movesync_fingerprint(g_fingerprint, &has_mods)) {
         LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
         return;
     }
     if (!has_mods) {
-        if (g_log) LOG("[movesync] no move-affecting mod content found; not installing hook\n");
+        if (movesync_log_enabled()) LOG("[movesync] no move-affecting mod content found; not installing hook\n");
         return;
     }
     g_has_mods = true;

@@ -38,7 +38,7 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Set MHGU_LOG_MOVESYNC=1 to log the peer compatibility handshake, local motion events, received motion state, stale packet drops, and remote motion applications.
+Enable **System > Your game > MoveSync log** to record the peer compatibility handshake, local and received motion events, stale packet drops, and remote motion applications. This toggle is independent of Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override.
 
 A useful two-player test is:
 

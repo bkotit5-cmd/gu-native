@@ -5132,6 +5132,8 @@ void rows_system_game_10(std::vector<Row> &r) {
 #endif
     add_bool(r, "log.detailed", "Detailed log", &s.draft.detailed_log, ini("DetailedLog"));
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
+    add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
+    r.back().help = tr("Records the MoveSync peer compatibility handshake, local and received motion events, stale packet drops and remote motion applications. Enable it when diagnosing modded moveset synchronization; leave it off during normal play to keep log.txt smaller.");
 }
 MENU_ENTRY("system/game", 10, rows_system_game_10);
 

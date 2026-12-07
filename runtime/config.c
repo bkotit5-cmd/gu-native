@@ -834,6 +834,10 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "DetailedLog = Off\n"
     "\n"
+    "; Extra multiplayer moveset synchronization diagnostics, independent of DetailedLog.\n"
+    "; Default: Off\n"
+    "MoveSyncLog = Off\n"
+    "\n"
     "; Android: at most once a day, the app asks GitHub for the latest release of khorne-hub/gu-native (nothing else is\n"
     "; sent) and says so at the next start when there is a newer version. It never downloads or installs anything.\n"
     "; On, Off\n"
@@ -1177,6 +1181,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Application", "ThanksShown", thanks_shown, false),  // (written as the thank-you closes: settings_panel.cpp)
     {"Application", "Updates", SET_CHOICE, F(updates), 0, 0, 0, "Off|never|0,On|ask|auto|automatic|1", NULL, false, ERR_UPDATES},
     ON_OFF("Application", "DetailedLog", detailed_log, false),
+    ON_OFF("Application", "MoveSyncLog", movesync_log, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
     ON_OFF("Application", "MenuHintSeen", menu_hint_seen, false),
 #endif
