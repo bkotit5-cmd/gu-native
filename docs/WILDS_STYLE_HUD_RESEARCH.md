@@ -126,6 +126,11 @@ The first isolated slice is **Experimental thin monster bars**. Its controls are
   existing overlay pass.
 - The alternate renderer takes precedence over the existing monster-bar appearance
   while enabled.
+- Classic and Wilds-style bars share the same position and size fields in the HUD
+  layout. The touch-layout editor now recognises either toggle, so Wilds-style bars
+  remain movable/resizable even when the classic bar toggle is off.
+- The Wilds-style panel and end-cap emblem both have procedural fallbacks. The optional
+  atlas path is used only when the private atlas bundle is supplied locally.
 - No new game-memory address, image asset, texture file, mod asset or game-state write
   is introduced by this first slice.
 
@@ -182,6 +187,7 @@ related HUD components are not yet implemented.
 - APK archive and ELF inspected statically.
 - Four embedded PNG payloads extracted and visually inspected in the analysis workspace.
 - No APK code has been run.
+- Source inspection confirms that either the classic or Wilds-style bar setting activates the existing monster-data path and the shared HUD-editor rectangle.
 - The new branch code has not yet been compiled or tested on a device.
 - The user has not requested a build; no CI workflow has been triggered.
 
