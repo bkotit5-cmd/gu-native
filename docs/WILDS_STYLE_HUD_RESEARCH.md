@@ -256,3 +256,63 @@ not committed here. Deleting a public branch later does not guarantee that its a
 published commit, blob URLs, forks, clones, mirrors, or caches cease to be accessible.
 The binary atlas payloads should be added only after the working copy has moved to a
 private repository, or after the owner explicitly accepts the public distribution risk.
+
+## Atlas-backed renderer added to this branch
+
+The experimental monster-bar renderer now has an atlas texture path in addition to its
+procedural fallback.
+
+- `runtime/wilds_hud_atlas.cpp` is the shared atlas loader and sprite renderer.
+- `runtime/wilds_hud_atlas.h` defines the four atlas indices and the pixel-rectangle /
+  nine-slice drawing functions.
+- `runtime/hunt_overlay.cpp` uses atlas 1's green panel for a healthy monster bar and
+  its brown panel for a low-health or out-of-zone bar. The diamond frame is drawn as a
+  small left-end ornament.
+- The green panel is the atlas rectangle `(358,327)-(472,441)`; the brown panel is
+  `(229,329)-(339,439)`; the diamond frame is `(5,161)-(157,313)`. These are pixel
+  rectangles in atlas 1 (512 × 512), not normalized UV coordinates.
+- The nine-slice renderer preserves the panel's corners and stretches its centre so
+  the panel can fit a wide HP bar without distorting the corner ornaments.
+- If the embedded asset include is absent, the texture loader reports that once and the
+  existing procedural panel renderer remains active. No missing-file crash or game-data
+  write is introduced.
+
+### Private asset bundle build path
+
+The four original PNG files are expected at:
+
+```text
+android/app/src/main/assets/wilds_hud/
+  atlas_0_icons_numerals.png
+  atlas_1_frames_panels.png
+  atlas_2_blade_masks.png
+  atlas_3_weapon_gauges.png
+```
+
+Before native compilation, `native/build_native.sh` checks that all four files exist
+and calls `tools/embed_wilds_hud_atlases.py`. The script validates the PNG signature,
+IHDR dimensions and size bounds, then emits
+`runtime/wilds_hud_atlas_embedded.inc`. That generated include contains the exact PNG
+bytes as static C++ arrays. It is ignored by Git and is regenerated for each build from
+the private PNG inputs.
+
+The runtime loader follows the reference app's sequence: in-memory SDL stream, PNG
+surface decode, RGBA32 conversion, exact dimension validation, row-wise copy into
+`ImTextureData`, user-texture registration, and lazy reuse. The overlay's deferred
+retirement API is used when textures are released, avoiding immediate destruction
+while the render snapshot or frames in flight might still reference them.
+
+The loader currently uploads an atlas only when a renderer first requests it. The first
+atlas-backed feature uses atlas 1; the icon/numeral, blade-mask and weapon-gauge atlases
+are available to subsequent features but are not yet used by the current monster-bar
+slice. This avoids eagerly uploading all four large textures when the player only uses
+one HUD component.
+
+### Why the PNGs are not in this public branch
+
+The source repository is public. The four PNGs are therefore supplied separately in
+the atlas ZIP, not committed to this branch. Deleting a public branch later cannot
+guarantee deletion of objects already fetched, forked or cached. The PNGs should be
+copied to the private repository before they are added to its
+`android/app/src/main/assets/wilds_hud/` folder. The source and build integration in
+this branch are ready for that private asset bundle.
