@@ -162,3 +162,97 @@ user does not intend to release an app with this feature. To avoid redistributin
 third-party material, reference APK artwork and extracted atlases are intentionally
 excluded. The implementation in this branch is an original procedural renderer, not a
 copy of the reference artwork.
+
+## Confirmed asset loading and GPU upload path
+
+The ARM64 disassembly contains four separate lazy-load paths for the four embedded PNGs.
+Each loader has its own loaded/failed flags and a cached texture pointer; it does not parse
+or upload the PNG on every frame.
+
+| Atlas | Embedded address | PNG byte length | Validated dimensions | Loader call site |
+|---|---:|---:|---:|---:|
+| Icon and numeral atlas | `0x019329e4` | `0x3d536` (251,190) | 1024 × 512 | `0x1e29f2c` |
+| Frame / panel atlas | `0x019713a0` | `0x1f5af` (128,431) | 512 × 512 | `0x1e50cf8` |
+| Blade / alpha-mask atlas | `0x019909d4` | `0xb4ef` (46,319) | 512 × 1024 | `0x1e407f0` |
+| Weapon-gauge effects atlas | `0x0199c498` | `0x2095b` (133,467) | 512 × 512 | `0x1e6c634` |
+
+The call sites show this sequence:
+
+1. Pass the pointer to the PNG bytes and its exact byte length to
+   `SDL_IOFromConstMem`.
+2. Decode the in-memory stream with `SDL_LoadSurface_IO`.
+3. Convert the decoded surface to the app's 32-bit RGBA-compatible pixel format with
+   `SDL_ConvertSurface`.
+4. Destroy the original decoded surface and verify the converted width and height against
+   the atlas-specific dimensions above. A dimension mismatch marks that atlas load as
+   failed; it is not treated as a valid texture.
+5. Allocate the app's texture-data object, create its pixel buffer for the surface's
+   width and height, then copy each row from the SDL surface into the tightly packed
+   four-byte-per-pixel buffer.
+6. Destroy the temporary SDL surface, pass the ImGui texture data through the app's
+   texture-creation/registration helper, and retain the resulting texture pointer in
+   static state.
+7. The drawing path selects rectangles from the atlas and submits textured quads with
+   UV coordinates. It does not draw the whole atlas as a single picture.
+
+This matches the current port's supported texture route in
+`runtime/touch.cpp`: `SDL_LoadSurface_IO` → `SDL_ConvertSurface(...,
+SDL_PIXELFORMAT_RGBA32)` → `IM_NEW(ImTextureData)` → `Create(ImTextureFormat_RGBA32,
+w, h)` → row-wise pixel copy → `ImGui::RegisterUserTexture` → drawing through
+`ImDrawList::AddImage(t->GetTexRef(), ...)`.
+
+The port already has the matching retirement mechanism:
+`overlay_retire_texture` defers destruction until render snapshots and frames in flight
+no longer reference a user texture. A Wilds atlas implementation should use that lifecycle
+rather than directly deleting a registered texture.
+
+### Atlas content and safe sprite selection
+
+The PNGs were inspected on a dark checker/composite background so their transparent
+pixels and alpha-only portions are visible.
+
+- Atlas 0 contains the numbered glyphs and small colored game symbols. It is suitable
+  for item/gather icons and the numeral glyphs only where the original region mapping
+  confirms the intended sprite.
+- Atlas 1 contains UI framing: decorative emblems, a diamond frame, thin rules, and
+  brown/green panels. Several of its ornaments are split into separate alpha components,
+  so the sprite manifest must allow a sprite to use a rectangular region containing
+  multiple separated components.
+- Atlas 2 is predominantly white/alpha mask artwork with several blade-shaped and
+  curved variants. It is not an ordinary colored icon atlas; its intended use depends on
+  draw tint, clipping, fill direction, and the exact UV region. The reference build uses
+  it as part of animated HUD geometry, not as a full-screen image.
+- Atlas 3 contains warm red/orange curved gauge effects, a blade/weapon-gauge motif,
+  and smaller coloured orb-like parts. The reference binary has time-varying geometry
+  and thresholds around its renderer, so preserving the alpha channel and using the
+  intended atlas regions matters.
+
+The four atlas PNG payloads total 559,407 bytes. They account for only a small portion of
+the APK's size delta. The native code, shader and pipeline data, other libraries, and
+other bundled files account for the remainder.
+
+### Porting rules
+
+- Keep these four textures separate. Do not combine them into one mega-atlas; their
+  coordinate systems and transparency semantics differ.
+- Keep all source rectangles in pixel coordinates in a manifest, then derive normalized
+  UVs from the actual texture dimensions at draw time. This avoids hardcoding UV values
+  that silently become wrong after an atlas is repacked.
+- Use `GetTexRef()` plus `AddImage` / `AddImageQuad` in the overlay background draw
+  list. Use per-draw tint/alpha for mask-only or monochrome sprites.
+- For animated bars and gauges, keep state (phase, fill, damage/recovery) separate from
+  texture upload. Advance animation values per frame and render only the required quad
+  regions.
+- Load each atlas lazily once, retain it while the feature is enabled, and retire it
+  through `overlay_retire_texture` during shutdown or explicit unloading.
+- Do not attempt to read these assets from a game's RomFS path. In the reference APK
+  they are compiled into `libmain.so` as in-memory PNG byte arrays and loaded from
+  constant memory.
+
+### Public/private asset boundary
+
+The current `hud-hud` branch is in a public repository. The atlas images are therefore
+not committed here. Deleting a public branch later does not guarantee that its already
+published commit, blob URLs, forks, clones, mirrors, or caches cease to be accessible.
+The binary atlas payloads should be added only after the working copy has moved to a
+private repository, or after the owner explicitly accepts the public distribution risk.
