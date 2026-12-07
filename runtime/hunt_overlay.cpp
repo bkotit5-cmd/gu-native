@@ -356,7 +356,7 @@ bool what(HuntView *v, bool *editing) {
 uint64_t g_drawn;
 uint64_t key_of(bool any, bool editing, const HuntView &v, float w, float h) {
     if (!any || w <= 0 || h <= 0 || (!editing && touch_game_menu())) return 0;
-    if (v.nnum || editing) return ~0ull;
+    if (v.nnum || editing || (v.nbar && config_live_experimental_monster_bars())) return ~0ull;
     uint64_t k = 1469598103934665603ull;  // (FNV-1a)
     auto mix = [&k](const void *p, size_t n) {
         for (size_t i = 0; i < n; i++) k = (k ^ ((const unsigned char *)p)[i]) * 1099511628211ull;
