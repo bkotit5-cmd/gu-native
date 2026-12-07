@@ -292,7 +292,7 @@ void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w,
             dl, WHA_FRAMES,
             green_panel ? 358 : 229, green_panel ? 327 : 329,
             green_panel ? 114 : 110, green_panel ? 114 : 110,
-            p0, p1, 15.f, alpha_of(IM_COL32(255, 255, 255, 255), a));
+            p0, p1, 10.f, alpha_of(IM_COL32(255, 255, 255, 255), a));
         if (!atlas_panel) {
             const float rounding = bh * .35f;
             dl->AddRectFilled(p0, p1, alpha_of(panel, a), rounding);
