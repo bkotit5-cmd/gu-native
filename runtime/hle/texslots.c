@@ -156,7 +156,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
     if (lock_result != 0) {
         uint32_t other_fn = atomic_load(&g_inside_fn), other = atomic_load(&g_inside_thread);
         int n = atomic_fetch_add(&g_met, 1) + 1;
-        __atomic_fetch_add(&g_contended_total, 1, __ATOMIC_RELAXED);
+        if (nvn_texslot_diag_enabled()) __atomic_fetch_add(&g_contended_total, 1, __ATOMIC_RELAXED);
         if (texslot_log_powered((uint64_t)n, nvn_texslot_diag_enabled() ? 64 : 8))
             LOG("[texslots] two threads at the game's descriptor slots at once (%d so far): thread %x (%s, r1 %08x) "
                 "waits for thread %x (%s)\n", n, me, fn_name(fn), c->r[1], other, other_fn ? fn_name(other_fn) : "?");
@@ -176,7 +176,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
     if (fn == FN_TEX_ALLOC && g_keep) {
         uint64_t kept = keep_live_slots(c);
         if (kept) {
-            __atomic_fetch_add(&g_keep_total, kept, __ATOMIC_RELAXED);
+            if (nvn_texslot_diag_enabled()) __atomic_fetch_add(&g_keep_total, kept, __ATOMIC_RELAXED);
             if (detail) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
         }
     }
@@ -189,7 +189,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
         }
         texslots_check_place(c);
     }
-    if (fn == FN_TEX_FREE && c->r[1] && (g_free_stats || detail)) {  // is the texture still registered when its slot is freed?
+    if (fn == FN_TEX_FREE && c->r[1] && (g_free_stats || detail || nvn_texslot_diag_enabled())) {  // is the texture still registered when its slot is freed?
         static int live, dead;
         NvnTexture *t = nvn_texture_slot(c->r[0] + SLOT_POOL, (int)c->r[1]);
         if (t) {
@@ -263,8 +263,10 @@ static void tex_free(Cpu *c) { run_locked(c, FN_TEX_FREE); }
 static void smp_free(Cpu *c) { run_locked(c, FN_SMP_FREE); }
 
 void texslots_init(void) {
-    if (nvn_texslot_diag_enabled())
+    if (nvn_texslot_diag_enabled()) {
+        (void)nvn_texslot_uptime_ns();  // start the diagnostic session clock before the first texture registration
         LOG("[texslots] slot diagnostics enabled by default; MHGU_TEXSLOT_DIAG=0 disables diagnostics only\n");
+    }
     else
         LOG("[texslots] slot diagnostics disabled by MHGU_TEXSLOT_DIAG=0; slot protection is unchanged\n");
     const char *d = getenv("MHGU_TEXSLOT_DROP");

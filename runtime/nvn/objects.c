@@ -159,20 +159,15 @@ static bool texslot_alive_set(uint64_t id, bool live, bool create) {
 }
 
 static bool texslot_texture_is_live(uint64_t id) {
-    return texslot_alive_set(id, false, false) && ({
-        bool found = false;
-        size_t start = texslot_alive_hash(id);
-        for (size_t i = 0; i < TEXSLOT_ALIVE_CAP; i++) {
-            uint64_t state = atomic_load_explicit(&g_texslot_alive[(start + i) & (TEXSLOT_ALIVE_CAP - 1)].state,
-                                                  memory_order_acquire);
-            if ((state & TEXSLOT_ALIVE_ID) == id) {
-                found = (state & TEXSLOT_ALIVE_FLAG) != 0;
-                break;
-            }
-            if (!state) break;
-        }
-        found;
-    });
+    if (!id || (id & TEXSLOT_ALIVE_FLAG)) return false;
+    size_t start = texslot_alive_hash(id);
+    for (size_t i = 0; i < TEXSLOT_ALIVE_CAP; i++) {
+        uint64_t state = atomic_load_explicit(&g_texslot_alive[(start + i) & (TEXSLOT_ALIVE_CAP - 1)].state,
+                                              memory_order_acquire);
+        if ((state & TEXSLOT_ALIVE_ID) == id) return (state & TEXSLOT_ALIVE_FLAG) != 0;
+        if (!state) return false;
+    }
+    return false;
 }
 
 static bool texslot_history_read(const void *entry, TexSlotSnapshot *out) {
@@ -298,7 +293,7 @@ int nvn_texture_slot_liveness(uint32_t guest_pool, int id) {
     NvnDescPool *d = HOST(NvnDescPool, guest_pool);
     if (!d || !d->entries || id < 0 || id >= d->count) return -1;
     NvnTexEntry *entry = &((NvnTexEntry *)d->entries)[id];
-    NvnTexture *registered = __atomic_load_n(&entry->tex, __ATOMIC_ACQUIRE);
+    NvnTexture *registered = entry->tex;
     TexSlotSnapshot s;
     if (!texslot_history_read(entry, &s)) return registered ? -1 : 0;
     if ((uintptr_t)registered != s.texture) return -1;
@@ -636,7 +631,7 @@ _Thread_local bool g_nvn_making_screenshot;
 NVN(nvnTextureInitialize) {
     NvnTexture *t = texture_from_builder(A(1));
     t->screenshot = g_nvn_making_screenshot;
-    texslot_alive_set(t->debug_id, true, true);
+    if (nvn_texslot_diag_enabled()) texslot_alive_set(t->debug_id, true, true);
     SET_HOST(A(0), t);
     if (ENV("MHGU_TEX_LOG"))  // (debug) every texture made: format, size, flags, storage, layout
         LOG("[tex] init fmt %#x %ux%ux%u target %u flags %#x levels %u addr %llx bh %u stride %llu\n", t->format, t->width,
@@ -646,7 +641,11 @@ NVN(nvnTextureInitialize) {
 }
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { texslot_alive_set(t->debug_id, false, false); backend_texture_destroyed(t); free(t); }
+    if (t) {
+        if (nvn_texslot_diag_enabled()) texslot_alive_set(t->debug_id, false, false);
+        backend_texture_destroyed(t);
+        free(t);
+    }
     SET_HOST(A(0), 0);
 }
 NVN(nvnTextureSetDebugLabel) {
@@ -842,7 +841,7 @@ NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id) {
     if (!guest_pool) return NULL;
     NvnDescPool *d = HOST(NvnDescPool, guest_pool);
     if (!d || !d->entries || id < 0 || id >= d->count) return NULL;
-    return __atomic_load_n(&((NvnTexEntry *)d->entries)[id].tex, __ATOMIC_ACQUIRE);
+    return ((NvnTexEntry *)d->entries)[id].tex;
 }
 
 static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, int count, size_t entry, NvnDescPool **reg) {
@@ -873,7 +872,7 @@ static void register_texture(NvnArgs *na_) {
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
     NvnTexture *new_texture = HOST(NvnTexture, A(2));
-    __atomic_store_n(&e->tex, new_texture, __ATOMIC_RELEASE);
+    e->tex = new_texture;
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
     texslot_history_register(e, d, id, new_texture);
