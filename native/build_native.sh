@@ -22,7 +22,7 @@ GENFLAGS="android-$ABI -O2 -nossp -fno-strict-aliasing -ffp-contract=off -fno-ma
 cd "$SRC"
 
 # The reference HUD artwork is supplied only in the private working copy.
-HUD_ASSETS="$ROOT/android/app/src/main/assets/wilds_hud"
+HUD_ASSETS="$ROOT/private_assets/wilds_hud"
 HUD_HEADER="$ROOT/runtime/wilds_hud_atlas_embedded.inc"
 if [ -f "$HUD_ASSETS/atlas_0_icons_numerals.png" ] && \
    [ -f "$HUD_ASSETS/atlas_1_frames_panels.png" ] && \
