@@ -119,6 +119,7 @@ Graphics and performance options are exposed under **Graphics & Audio**. Availab
 - Frame-rate limit, VSync, shader prewarming and runtime performance options.
 - **ReShade does not affect the HUD**: opt-in Build 2 pre-HUD processing for colour-only and depth-dependent ReShade effects, including compatible ADOF/DOF techniques. FSR and the PS1 colour filter must be off; successful protection is confirmed by the `[reshade] pre-HUD applied` log record.
 - Low-end presets and individual controls for effects such as shadows, grass, particles, bloom and depth of field.
+- **Graphics & Audio > Advanced** also contains the retained hunting/gameplay options from removed internal pages: monsters on the map, damage numbers, classic and Wilds-style monster health bars, monster-HP multipliers, gathering, quest rewards and comfort options.
 - Colour adjustments, HDR-related display handling where supported, PS1-style filtering and smooth-gradient rendering.
 - Audio volume, background mute and reverb settings.
 
