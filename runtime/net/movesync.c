@@ -207,7 +207,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             g_pending[slot].valid = false;
             g_last_applied[slot] = 0;
         }
-        if (changed) {
+        if (changed && movesync_log_enabled()) {
             if (match) LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
             else LOG("[movesync] slot %u has different move mods; visual motion sync disabled for that peer\n", slot);
         }
