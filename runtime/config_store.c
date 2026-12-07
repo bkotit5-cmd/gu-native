@@ -43,6 +43,11 @@ static float get_float(SDL_AtomicInt *slot) {
 }
 static SDL_AtomicInt live_flex_cancel;  // [Comforts] FlexCancel (runtime/hle/flexcancel.h)
 int config_live_flex_cancel(void) { return SDL_GetAtomicInt(&live_flex_cancel); }
+static SDL_AtomicInt live_sharpen_cancel, live_rewards_no_limit, live_end_wait, live_end_wait_hold;
+int config_live_sharpen_cancel(void) { return SDL_GetAtomicInt(&live_sharpen_cancel); }
+int config_live_rewards_no_limit(void) { return SDL_GetAtomicInt(&live_rewards_no_limit); }
+int config_live_end_wait(void) { return SDL_GetAtomicInt(&live_end_wait); }
+float config_live_end_wait_hold(void) { return get_float(&live_end_wait_hold); }
 static SDL_AtomicInt live_gen, live_hud_shrink, live_hud_draft, live_hud_previewing;  // (each publish: config_live_generation)
 // [Colour] as the window image's pass reads it each frame (config_live_colour): the saved values, or the settings menu's
 // draft while it is open (config_colour_preview)
@@ -140,6 +145,10 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->upscale_sharp != saved.upscale_sharp) SDL_SetAtomicInt(&live_upscale_sharp, c->upscale_sharp);
     if (all || c->grass != saved.grass) SDL_SetAtomicInt(&live_grass, c->grass);
     if (all || c->flex_cancel != saved.flex_cancel) SDL_SetAtomicInt(&live_flex_cancel, c->flex_cancel);
+    if (all || c->sharpen_cancel != saved.sharpen_cancel) SDL_SetAtomicInt(&live_sharpen_cancel, c->sharpen_cancel);
+    if (all || c->rewards_no_limit != saved.rewards_no_limit) SDL_SetAtomicInt(&live_rewards_no_limit, c->rewards_no_limit);
+    if (all || c->end_wait != saved.end_wait) SDL_SetAtomicInt(&live_end_wait, c->end_wait);
+    if (all || c->end_wait_hold != saved.end_wait_hold) set_float(&live_end_wait_hold, c->end_wait_hold);
     if (all || c->effects != saved.effects) SDL_SetAtomicInt(&live_effects, c->effects);
     if (all || c->reverb != saved.reverb) SDL_SetAtomicInt(&live_reverb, c->reverb);
     if (all || c->online_notice != saved.online_notice) SDL_SetAtomicInt(&live_online_notice, c->online_notice);

@@ -25,11 +25,13 @@
 // after the last one. What the box can't take stays in the list, in the Send to the Item Box step: the player sees it
 // and can take it, sell it or try it, as the game lets them. Nothing else is touched: Take Items, the sale and the
 // other screens of uUIResult (its state 6, whose own list also goes through 0x58a2dc from 0x5859fc) are the game's.
+#include <math.h>
 #include <stdio.h>
 
 #include "../config.h"
 #include "../hle.h"
 
+#define FN_RESULT_UPDATE 0x584848u  // uUIResult's update (vtable slot 9)
 #define FN_RESULT_LISTS  0x588ee8u  // uUIResult's reward lists, each update of states 2..5: (result, mode)
 #define FN_SEND_ONE      0x58a2dcu  // (result, slot): an item into the item box, what didn't fit left in the slot
 #define FN_ITEM_DATA     0x394228u  // (items, item id) -> the item's data, or 0
@@ -38,6 +40,9 @@
 #define FN_MENU_SE       0x74f260u  // (0, id): a menu sound
 #define G_ITEMS          0x1a583a8u  // * the item data (0x394228's first argument: 0x589c64)
 #define G_SPECIAL        0x1a8b458u  // * 0x5c6c6c's first argument (0x589c8c)
+#define RES_STATE        0x3cu   // u32: update state
+#define RES_LEFT         0x154u  // f32: countdown seconds
+#define TIMED_STATES     (0x7cu | 0xff00u | 0x20000u)  // states 2-6, 8-15 and 17
 #define RES_STEP         0x44u   // u32: 2 the menu, 3 Take Items, 4 Send to the Item Box, 5 the sale's yes / no
 #define RES_REDRAW       0x55u   // u8: 1, the lists drawn again
 #define RES_MENU         0xa0u   // cCursor: the Quest Rewards menu
@@ -142,7 +147,34 @@ static void result_lists(Cpu *c) {
     fnhook_call_original(c, FN_RESULT_LISTS);
 }
 
+// Hold the countdown at the middle of the displayed second; the game still owns all reward/menu inputs.
+static void result_update(Cpu *c) {
+    static uint32_t held_state;
+    static float held_at;
+    uint32_t res = c->r[0];
+    uint32_t state = sane(res) ? LD32(res + RES_STATE) : 0;
+    if (state < 32 && ((TIMED_STATES >> state) & 1) && config_live_rewards_no_limit()) {
+        float left;
+        uint32_t bits = LD32(res + RES_LEFT);
+        memcpy(&left, &bits, sizeof left);
+        if (isfinite(left) && left > 0.0f && left < 1000.0f) {
+            if (state != held_state || left > held_at + 1.0f) {
+                held_at = floorf(left < 1.0f ? 1.0f : left) + 0.5f;
+                if (state != held_state)
+                    LOG("[rewards] no time limit: state %u countdown held at %.1f s\n", state, (double)held_at);
+                held_state = state;
+            }
+            memcpy(&bits, &held_at, sizeof bits);
+            ST32(res + RES_LEFT, bits);
+        }
+    } else {
+        held_state = 0;
+    }
+    fnhook_call_original(c, FN_RESULT_UPDATE);
+}
+
 void rewards_init(void) {
+    fnhook_set(FN_RESULT_UPDATE, hle_register("rewards:result_update", result_update));
     fnhook_set(FN_RESULT_LISTS, hle_register("rewards:result_lists", result_lists));
     fnhook_set(FN_MENU_SE, hle_register("rewards:menu_se", menu_se));
 }

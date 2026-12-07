@@ -221,7 +221,7 @@ int ldn_crossplay(void) {
     const XBackend *b = X_be ? X_be : xplay_backend();
     return b == &g_xroom ? XPLAY_ROOMS : b == &g_ryuldn ? XPLAY_RYUJINX : XPLAY_OFF;
 }
-bool ldn_crossplay_vanilla(void) { return ldn_crossplay() != XPLAY_OFF; }
+bool ldn_crossplay_vanilla(void) { return ldn_crossplay() != XPLAY_OFF || xpia_on(); }
 
 // Scan results: where each found network's host is (hub: on the hub server at addr, 0: the host's own address).
 #define MAX_FOUND 32
@@ -644,6 +644,7 @@ static void *station_thread(void *arg) {
             bool hit_message = hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
+            questend_aux_received(buf, (uint32_t)n);
             bool chat_relay = chat_aux_received(buf, (uint32_t)n);  // invalid signed chat is not relayed
             bool relay = ((uint8_t *)buf)[0] == 0xE7u ? hit_message : chat_relay;
             if (relay)
@@ -1243,6 +1244,7 @@ static void *uplink_thread(void *arg) {
             hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
+            questend_aux_received(buf, (uint32_t)n);
             chat_aux_received(buf, (uint32_t)n);
         }
     }
@@ -1319,9 +1321,11 @@ static void station_leave(void) {  // (caller: not holding L.mu)
 #include <ifaddrs.h>
 #include <jni.h>
 #include <net/if.h>
-// Android's Wi-Fi drops broadcasts to save battery unless an app asks otherwise: on while the local play service is up
-// (GameActivity.lanSearch)
-static void lan_wifi(bool on) {
+// Android's Wi-Fi drops broadcasts to save battery unless an app asks otherwise: hold the multicast lock while
+// either local-play discovery or MHGU <-> MHXX direct-LAN discovery / hosting is active.
+static pthread_mutex_t lw_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool lw_ldn, lw_xplay;
+static void lan_wifi_set(bool on) {
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
     if (!act) return;
@@ -1331,6 +1335,18 @@ static void lan_wifi(bool on) {
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (cls) (*env)->DeleteLocalRef(env, cls);
     (*env)->DeleteLocalRef(env, act);
+}
+static void lan_wifi(bool on) {
+    pthread_mutex_lock(&lw_mu);
+    lw_ldn = on;
+    lan_wifi_set(lw_ldn || lw_xplay);
+    pthread_mutex_unlock(&lw_mu);
+}
+void ldn_lan_wifi_xplay(bool on) {
+    pthread_mutex_lock(&lw_mu);
+    lw_xplay = on;
+    lan_wifi_set(lw_ldn || lw_xplay);
+    pthread_mutex_unlock(&lw_mu);
 }
 // The probe to each network's own broadcast address as well: 255.255.255.255 follows the default route, and on a phone
 // that can be mobile data, or nothing when it is the Wi-Fi hotspot
@@ -1352,6 +1368,7 @@ static void probe_networks(hsock u, const uint8_t *probe, size_t size, struct so
 }
 #else
 static void lan_wifi(bool on) { (void)on; }
+void ldn_lan_wifi_xplay(bool on) { (void)on; }
 #ifdef _WIN32
 // A desktop's the same way: 255.255.255.255 leaves by one adapter, which next to a VPN's or a virtual machine's can be
 // the wrong one (a PC and a phone on the same router did not find each other's hubs)

@@ -66,6 +66,7 @@ void emsync_aux_received(const void *data, uint32_t len);  // an F_AUX message f
 // hle/hpscale.c: large monster HP by the number of hunters; the host's settings go to the others
 void hpscale_tick(void);            // each frame, from the game's input polling
 void hpscale_aux_received(const void *data, uint32_t len);
+void questend_aux_received(const void *data, uint32_t len);  // end-of-quest wait vote (F_AUX)
 void hitsync_tick(void);  // each frame, from the game's input polling
 void hitsync_init(void);  // installs hit / aggro / monster-apply hooks
 
@@ -77,7 +78,13 @@ void hitsync_init(void);  // installs hit / aggro / monster-apply hooks
 // monsters synced, monster HP settings, Village quests in the Hub) stay out (ldn_crossplay_vanilla).
 enum { XPLAY_OFF, XPLAY_ROOMS, XPLAY_RYUJINX };
 int ldn_crossplay(void);           // XPLAY_*: the network's while one is up, else the setting's
-bool ldn_crossplay_vanilla(void);  // the game must play as the original (crossplay on)
+bool ldn_crossplay_vanilla(void);  // the game must play as the original (crossplay on, including MHXX)
+void xpia_init(void);             // MHGU <-> MHXX hub crossplay (runtime/net/xpia.c)
+bool xpia_on(void);
+bool xpia_server_refused(void);
+bool xpia_server_refused_default(void);
+bool xpia_mhxx_in_hub(void);
+void ldn_lan_wifi_xplay(bool on); // Android Wi-Fi broadcasts while direct MHXX LAN hosting/search is active
 #define XPLAY_GAME_VERSION "1.4.0"  // the only version of the game the port is (and plays with)
 #define XPLAY_TITLE_ID 0x0100770008DD8000ull
 #define XPLAY_GAME_NAME "Monster Hunter Generations Ultimate"

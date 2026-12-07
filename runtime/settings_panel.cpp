@@ -967,7 +967,12 @@ bool equal(const Config &a, const Config &b) {
     SAME(sync_small_monsters);
     SAME(lag_compensation);
     SAME(bonus_content);
-    SAME(flex_cancel);  // (Gameplay > Comforts)
+    SAME(flex_cancel);
+    SAME(play_with_mhxx);
+    SAME(sharpen_cancel);
+    SAME(rewards_no_limit);
+    SAME(end_wait);
+    SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
     SAME(village_in_hub);
     SAME(send_all_rewards);
     SAME(gather_all);
@@ -1798,6 +1803,22 @@ void reset_crossplay() {
     SDL_strlcpy(c.ryu_passphrase, f.ryu_passphrase, sizeof c.ryu_passphrase);
 }
 MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay);
+// Crossplay with the MHXX Android port: direct LAN on the same Wi-Fi or a crossplay-capable community hub.
+void play_with_mhxx_row(std::vector<Row> &r) {
+    add_bool(r, "xplay.mhxx", xl("Play with MHXX players", "Jugar con jugadores de MHXX"),
+             &s.draft.play_with_mhxx, ini("PlayWithMHXX"));
+    r.back().enabled = s.draft.crossplay == XPLAY_OFF;
+    r.back().help = xl("Creates and searches for hubs shared with the MHXX port. On the same Wi-Fi, discovery and data go "
+                       "directly between devices without a hub server. Across the internet, the Hub server setting below "
+                       "is used; when it is Off, only direct Wi-Fi works. Leave Play online with set to This app's hubs. "
+                       "Everyone needs compatible MHGU / MHXX game versions. Restart required.",
+                       "Crea y busca salas compartidas con el port MHXX. En la misma Wi-Fi, la búsqueda y los datos van "
+                       "directamente entre dispositivos, sin servidor de salas. Por internet se usa el Servidor de salas "
+                       "de abajo; si está en Off, solo funciona por Wi-Fi directa. Deja Jugar en línea con en Las salas "
+                       "de esta app. Todos necesitan versiones compatibles de MHGU / MHXX. Requiere reiniciar.");
+}
+MENU_ENTRY("multiplayer", 4, play_with_mhxx_row,
+           []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was
 // closed: settings_panel_online_ok) and on request (runtime/net/ldn.c); the value: the server's last known state, from
 // the check or from the game's own searches and hubs
@@ -1837,6 +1858,13 @@ void hub_check(std::vector<Row> &rows) {
         online_then(server, []() { ldn_hub_check(s.draft.ldn_server, s.draft.ldn_key); });
     };
     rows.push_back(std::move(r));
+    if (xpia_server_refused())
+        note(rows, "xplay.mhxx.refused",
+             xpia_server_refused_default()
+                 ? xl("This hub server only lists MHGU hubs and does not support MHGU-MHXX crossplay. Choose another Hub server.",
+                      "Este servidor solo publica salas de MHGU y no admite el juego cruzado MHGU-MHXX. Elige otro Servidor de salas.")
+                 : xl("This Hub server answered with an incompatible protocol and does not support MHGU-MHXX crossplay. Choose another server.",
+                      "Este Servidor de salas respondió con un protocolo incompatible y no admite el juego cruzado MHGU-MHXX. Elige otro servidor."));
 }
 // The keybinds' rows (config.h BIND_*): what each is called
 const char *const bind_titles[] = {"Move forward", "Move back", "Move left", "Move right", "Walk", "Camera up",
@@ -4689,6 +4717,48 @@ void rows_graphics_advanced_40(std::vector<Row> &r) {
 void reset_graphics_advanced_40() { s.draft.shader_prewarm = config_defaults().shader_prewarm; }
 MENU_ENTRY("graphics/advanced", 40, rows_graphics_advanced_40, reset_graphics_advanced_40);
 #endif
+
+// MH4U / MH3U / MHXX-style comforts requested under Graphics & Audio > Advanced.
+void rows_graphics_advanced_80(std::vector<Row> &r) {
+    add_choice(r, "end.wait", tr("End the wait (held)"), s.draft.end_wait,
+               {tr("ZL+ZR"), tr("L+R"), tr("Off")},
+               [](int v) { s.draft.end_wait = std::clamp(v, 0, (int)END_WAIT_OFF); }, ini("EndWait"));
+    r.back().help = tr("After a quest, hold the selected pair to end the carving wait early. Online Local Play waits "
+                       "until every MHGU recomp player in the quest has asked. Crossplay guests that cannot vote keep "
+                       "the game's normal wait.");
+    float hold = std::clamp(s.draft.end_wait_hold, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX);
+    char text[16];
+    snprintf(text, sizeof text, "%.1f s", hold);
+    Row row;
+    row.id = "end.hold";
+    row.title = tr("Hold for");
+    row.value = text;
+    row.number = true;
+    keyed(row, ini("EndWaitHold"));
+    row.enabled = s.draft.end_wait != END_WAIT_OFF;
+    row.adjust = [hold](int d) { s.draft.end_wait_hold = std::clamp(hold + d * .5f, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX); };
+    row.help = tr("How long the button pair must be held, to avoid ending the wait accidentally.");
+    r.push_back(std::move(row));
+}
+void reset_graphics_advanced_80() {
+    Config f = config_defaults();
+    s.draft.end_wait = f.end_wait;
+    s.draft.end_wait_hold = f.end_wait_hold;
+}
+MENU_ENTRY("graphics/advanced", 80, rows_graphics_advanced_80, reset_graphics_advanced_80);
+void rows_graphics_advanced_90(std::vector<Row> &r) {
+    add_bool(r, "sharpen.cancel", tr("B cancels sharpening"), &s.draft.sharpen_cancel, ini("SharpenCancel"));
+    r.back().help = tr("Press B while sharpening to roll out of the animation. The weapon gains sharpness only at the "
+                       "final stroke; rolling out before that means no sharpening.");
+}
+void reset_graphics_advanced_90() { s.draft.sharpen_cancel = config_defaults().sharpen_cancel; }
+MENU_ENTRY("graphics/advanced", 90, rows_graphics_advanced_90, reset_graphics_advanced_90);
+void rows_graphics_advanced_100(std::vector<Row> &r) {
+    add_bool(r, "rewards.no_limit", tr("No time limit on rewards"), &s.draft.rewards_no_limit, ini("RewardsNoTimeLimit"));
+    r.back().help = tr("The countdown on the post-quest reward and results screens is held. Take your time choosing rewards.");
+}
+void reset_graphics_advanced_100() { s.draft.rewards_no_limit = config_defaults().rewards_no_limit; }
+MENU_ENTRY("graphics/advanced", 100, rows_graphics_advanced_100, reset_graphics_advanced_100);
 
 // ---- Gameplay
 void rows_gameplay_40(std::vector<Row> &r) {

@@ -84,7 +84,7 @@ uint64_t input_npad_state(int32_t sticks[4]) {
         }
     }
     sticks[0] = lx, sticks[1] = ly, sticks[2] = rx, sticks[3] = ry;
-    return b;
+    return questend_pad(b);
 }
 
 // NpadFullKeyState (and the other styles: same layout): i64 sampling, u64 buttons, left stick {i32 x, y}, right

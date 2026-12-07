@@ -16,6 +16,7 @@ void input_stage_menu_only(uint64_t buttons);
 // ran: hle/mousemenu.c writes them into the menu's half of the game's pad, which no hunter reads)
 uint64_t input_menu_held_back(void);
 void input_get(uint64_t *buttons, int32_t sticks[4]);  // the controller state the game sees
+uint64_t questend_pad(uint64_t buttons);  // filters the held End-the-wait chord from the game during carving
 uint64_t input_npad_state(int32_t sticks[4]);  // what GetNpadState gives player 1: buttons (stick directions too), sticks
 extern volatile uint64_t g_a_pressed_ns;  // when A was last pressed (plat_now_ns; 0: never)
 // Rumble the game asks for (hid SendVibrationValues, runtime/services/misc.c): low / high frequency motor strength,

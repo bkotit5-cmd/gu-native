@@ -27,6 +27,7 @@
 // Standing still, the flex plays whole. The item was given in the flex's first update, before any of this. Only this
 // console's hunter (+0x13cc bit 0, the game's own test); what goes on the network is the game's own, as always.
 // `[flex]` in the log for each flex ended.
+#include "../config.h"
 #include "../hle.h"
 #include "flexcancel.h"
 
@@ -43,6 +44,7 @@
 #define PL_PRESSED       0x1404u    // u32: those pressed in this update
 #define ACT_COMMON       0x0001u
 #define ACT_FLEX         87u
+#define ACT_SHARPEN      90u        // common whetstone action (0001:090)
 #define FLEX_KIND        0u         // (0x4d5f40's kind for 0001:087)
 #define BTN_Y            0x10u
 #define BTN_X            0x20u
@@ -90,8 +92,23 @@ static void end_flex(Cpu *c, uint32_t h) {
     for (int i = 0; i < 16; i++) c->r[i] = saved[i];
 }
 
+static bool in_sharpening(uint32_t h) {
+    return LD16(h + PL_ACT_ST) == ACT_COMMON && LD16(h + PL_ACT_NO) == ACT_SHARPEN &&
+           LD8(h + PL_PHASE) == 1 && (LD32(h + PL_LOCAL) & 1);
+}
+
 static void commands(Cpu *c) {
     uint32_t h = c->r[0];
+    if (sane(h) && config_live_sharpen_cancel() && (LD32(h + PL_PRESSED) & BTN_B) && in_sharpening(h)) {
+        unsigned mode = LD8(h + PL_REST_MODE);
+        end_flex(c, h);
+        uint32_t standing = (uint32_t)LD16(h + PL_ACT_ST) << 16 | LD16(h + PL_ACT_NO);
+        fnhook_call_original(c, FN_COMMANDS);
+        LOG("[sharpen] %llu: B ended the sharpening (rest mode %u: %04x:%03u, then %04x:%03u)\n",
+            (unsigned long long)g_present_count, mode, standing >> 16, standing & 0xffff, LD16(h + PL_ACT_ST),
+            LD16(h + PL_ACT_NO));
+        return;
+    }
     if (g_flex && h == g_flex) {
         g_flex = 0;  // (noted again by the flex's next update while it goes on)
         uint32_t held = LD32(h + PL_HELD), pressed = LD32(h + PL_PRESSED);

@@ -83,6 +83,7 @@ static void boot(const char *root) {
     gather_init();   // ([Gathering] GatherAll: runtime/hle/gather.c)
     flexcancel_init();  // ([Comforts] FlexCancel: moving or another action ends the flex: runtime/hle/flexcancel.c)
     rewards_init();  // ([Quest Rewards] SendAllRewards: every reward to the item box at once: runtime/hle/rewards.c)
+    questend_init(); // held-button shortcut for the post-quest carving wait
     mashrate_init();  // (mashing out of a stun at high frame rates: runtime/hle/mashrate.c)
     atkstep_init();  // (align attack hit windows to the 30 FPS game at higher frame rates: runtime/hle/atkstep.c)
     grass_init();  // ([Performance] Grass: the game's grass unit left out while Off: runtime/hle/grass.c)
@@ -93,6 +94,7 @@ static void boot(const char *root) {
     movelog_init();  // (debug, MHGU_LOG_MOVES: runtime/hle/movelog.c)
     quickhunt_init();  // (debug, MHGU_QUICKHUNT: runtime/hle/quickhunt.c)
     hitsync_init();  // (multiplayer: locally confirmed hits and lag-compensation integrity: runtime/net/hitsync.c)
+    xpia_init();     // MHGU <-> MHXX crossplay backend
     { void texslots_init(void); texslots_init(); }  // lock NVN descriptor allocation/free and preserve live slots
     camjit_init();  // (FSR: the main camera and its jitter: runtime/hle/camera_jitter.c)
     mousecam_init();  // (mouse look on the hunt camera's angles: runtime/hle/mousecam.c)

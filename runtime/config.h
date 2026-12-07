@@ -228,7 +228,15 @@ typedef struct {
     int jit;                  // [Performance] JIT: use the Android ARM64 interpreter JIT for Forge/mod code
     int lag_compensation;      // [Multiplayer] LagCompensation: native Local Play hit reports and integrity checks
     int reshade_hud_protect;   // [Graphics] ReShadeHUDProtect: apply color-only ReShade before the first HUD draw
+    int play_with_mhxx;        // [Multiplayer] PlayWithMHXX: hubs shared with the MHXX port
+    int sharpen_cancel;        // [Advanced] SharpenCancel: B rolls out of sharpening
+    int rewards_no_limit;      // [Advanced] RewardsNoTimeLimit: no countdown on quest rewards
+    int end_wait;              // [Advanced] EndWait: the held button pair that ends the carving wait
+    float end_wait_hold;       // [Advanced] EndWaitHold: seconds the pair must be held
 } Config;
+enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
+#define END_WAIT_HOLD_MIN 0.5f
+#define END_WAIT_HOLD_MAX 5.0f
 // The crossplay settings as the network threads read them (config_live_crossplay)
 typedef struct {
     int mode;  // XPLAY_*
@@ -247,6 +255,8 @@ void config_combo_text(uint32_t mask, char *out, size_t size);  // and back
 // LDN_SERVERS: the menu's short list, the default first ("Custom..." types any other, Off is none).
 #define LDN_DEFAULT_SERVER "hunterhubid-gu-hub.duckdns.org"
 #define LDN_SERVERS {LDN_DEFAULT_SERVER}
+// Default community hub for MHGU <-> MHXX crossplay when Server is empty.
+#define XPLAY_DEFAULT_SERVER "meoli.viewdns.net"
 #define RENDER_SCALE_MIN 10  // [Display] RenderScale's least: any percent from it to 100 (the menu's 3D resolution; config.c
                              // keeps the 3D picture 320x180 at least)
 #define LOW_END_SCALE 40  // what the menu's Low-end mode sets: RenderScale, FPS
@@ -420,6 +430,10 @@ void config_live_test(const Config *c);  // (config.c: a test run's overrides of
 void config_live_ldn(char *server, size_t server_size, char *key, size_t key_size);  // [Multiplayer] Server, Key
 int config_live_online_notice(void);  // [Multiplayer] OnlineNoticeShown
 int config_live_lag_compensation(void);  // [Multiplayer] LagCompensation
+int config_live_sharpen_cancel(void);
+int config_live_rewards_no_limit(void);
+int config_live_end_wait(void);
+float config_live_end_wait_hold(void);
 void config_live_crossplay(XplayLive *out);  // [Multiplayer] Crossplay, Room, RoomPassword, Nickname, Ryujinx*
 bool config_restart_required(const Config *draft); // Raw cold fields vs this process's startup INI values.
 float config_audio_gain(void);  // atomic, safe on audio threads; 0 while muted in the background

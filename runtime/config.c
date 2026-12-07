@@ -70,8 +70,8 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
-Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1};
-Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1}; return c; }
+Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f};
+Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
 float g_fov_scale = 1.0f;
@@ -646,6 +646,11 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "LagCompensation = On\n"
     "\n"
+    "; Play in the same hub with the MHXX port. Takes effect after restarting the app.\n"
+    "; Same Wi-Fi: direct LAN without a hub server. Across the internet: use the shared community crossplay server.\n"
+    "; Default: Off\n"
+    "PlayWithMHXX = Off\n"
+    "\n"
     "; Crossplay with emulators, PC and phones: Off plays in this app's hubs (above). Rooms: the multiplayer rooms of\n"
     "; Eden, Citron, Sudachi, Suyu and yuzu (Room below). Ryujinx: Ryujinx's LDN servers (RyujinxServer below).\n"
     "; Everyone needs the game's version 1.4.0. While it is on the game plays as the original: no small monster\n"
@@ -700,6 +705,20 @@ static const char DEFAULT_INI[] =
     "; still works; standing still, the flex plays whole. Off: the whole flex, as the game does\n"
     "; Default: Off\n"
     "FlexCancel = Off\n"
+    "\n"
+    "; Press B while sharpening to roll out. Sharpness is only applied at the final stroke.\n"
+    "; Default: Off\n"
+    "SharpenCancel = Off\n"
+    "\n"
+    "; The quest reward screens no longer count down.\n"
+    "; Default: Off\n"
+    "RewardsNoTimeLimit = Off\n"
+    "\n"
+    "; Hold a button pair after the quest to end the carving wait early.\n"
+    "; ZL+ZR or L+R; Off disables it.\n"
+    "; Default: ZL+ZR, held for 1 second\n"
+    "EndWait = ZL+ZR\n"
+    "EndWaitHold = 1.0\n"
     "\n"
     "[Quest Rewards]\n"
     "; At the end of a quest, choosing Send to the Item Box in the Quest Rewards menu sends every reward at once, through\n"
@@ -1109,6 +1128,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Multiplayer", "LagCompensation", lag_compensation, false),
     ON_OFF("Multiplayer", "OnlineNoticeShown", online_notice, false),  // (written as the notice closes: settings_panel.cpp)
     // crossplay with emulators (runtime/net/net.h: XPLAY_*, xroom.c, ryuldn.c)
+    ON_OFF("Multiplayer", "PlayWithMHXX", play_with_mhxx, true),  // MHGU <-> MHXX; restart required
     {"Multiplayer", "Crossplay", SET_CHOICE, F(crossplay), 0, 0, 0,
      "Off|no|false|0,Rooms|yuzu|eden|citron|sudachi|suyu|1,Ryujinx|ryubing|ldn|2", NULL, false, ERR_XPLAY},
     {"Multiplayer", "Room", SET_TEXT, F(xroom), sizeof g_config.xroom, 0, 0, NULL, NULL, false, ERR_XPLAY},
@@ -1140,6 +1160,10 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Discord", "ShowHunter", discord_hunter, false),
     ON_OFF("Bonus Content", "BonusContent", bonus_content, true),
     ON_OFF("Comforts", "FlexCancel", flex_cancel, false),  // (runtime/hle/flexcancel.c reads it as it acts)
+    ON_OFF("Comforts", "SharpenCancel", sharpen_cancel, false),
+    ON_OFF("Comforts", "RewardsNoTimeLimit", rewards_no_limit, false),
+    {"Comforts", "EndWait", SET_CHOICE, F(end_wait), 0, 0, 0, "ZL+ZR|zlzr,L+R|lr,Off|none", NULL, false, ERR_MISC},
+    {"Comforts", "EndWaitHold", SET_FLOAT, F(end_wait_hold), 0, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX, NULL, NULL, false, ERR_MISC},
     {"Audio", "Volume", SET_INT, F(volume), 0, 0, 100, NULL, NULL, false, ERR_MISC},
     ON_OFF("Audio", "MuteInBackground", mute_in_background, false),
     ON_OFF("Audio", "Reverb", reverb, false),
