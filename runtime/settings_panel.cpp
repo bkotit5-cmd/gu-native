@@ -4656,11 +4656,6 @@ void hunt_aids_rows(std::vector<Row> &r) {
         "mismos datos validados de vida y nombre que las barras normales y no cambia el juego. Tiene prioridad sobre el "
         "aspecto clásico cuando ambos interruptores están activados. Ambos estilos comparten la posición y el tamaño en "
         "el editor del HUD. Se usa un marco procedural propio cuando no está disponible el paquete privado de atlas.");
-    add_bool(r, "hunt.hunter", en_es("Wilds-style hunter HP and stamina", "Vida y resistencia del cazador estilo Wilds"),
-             &s.draft.hunter_hud, ini("HunterHUD"));
-    r.back().help = en_es(
-        "Replaces the game's hunter health and stamina bars with the Wilds-style overlay. It reads the local hunter's current HP, recoverable red HP and stamina. A red hit-wave flares on damage, the recoverable segment stays visible, healing briefly flashes grey, and low/empty stamina changes colour. This is a visual overlay only; it does not change gameplay.",
-        "Reemplaza las barras de vida y resistencia del cazador por el HUD estilo Wilds. Lee la vida actual, la vida roja recuperable y la resistencia del cazador local. Al recibir daño aparece una onda roja, la vida recuperable permanece visible, la curación destella brevemente en gris y la resistencia baja o vacía cambia de color. Solo modifica la presentación, no la jugabilidad.");
 #undef HUNT_BARS_EDITOR_EN
 #undef HUNT_BARS_EDITOR_ES
 #ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
@@ -4680,6 +4675,11 @@ void hunt_aids_rows(std::vector<Row> &r) {
         "barras se mueven y se cambian "
         "de tamaño con " HUNT_BARS_EDITOR_ES " (Restablecer las devuelve arriba). Apagado: sin barras, como lo hace "
         "el juego.");
+    add_bool(r, "hunt.hunter", en_es("Wilds-style hunter HP and stamina", "Vida y resistencia del cazador estilo Wilds"),
+             &s.draft.hunter_hud, ini("HunterHUD"));
+    r.back().help = en_es(
+        "Replaces the game's hunter health and stamina bars with the Wilds-style overlay. It reads the local hunter's current HP, recoverable red HP and stamina. A red hit-wave flares on damage, the recoverable segment stays visible, healing briefly flashes grey, and low/empty stamina changes colour. This is a visual overlay only; it does not change gameplay.",
+        "Reemplaza las barras de vida y resistencia del cazador por el HUD estilo Wilds. Lee la vida actual, la vida roja recuperable y la resistencia del cazador local. Al recibir daño aparece una onda roja, la vida recuperable permanece visible, la curación destella brevemente en gris y la resistencia baja o vacía cambia de color. Solo modifica la presentación, no la jugabilidad.");
 #undef HUNT_BARS_EDITOR_EN
 #undef HUNT_BARS_EDITOR_ES
 }
