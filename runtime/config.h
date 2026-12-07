@@ -235,6 +235,7 @@ typedef struct {
     float end_wait_hold;       // [Advanced] EndWaitHold: seconds the pair must be held
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
     int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
+    int experimental_monster_bars; // [Hunting Aids] ExperimentalMonsterBars: alternate procedural monster HP bar renderer
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f

@@ -233,11 +233,115 @@ void bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w, float h, uin
     dl->PopClipRect();
 }
 
+
+// An original, procedural thin-wave treatment for large-monster health bars. It uses only HuntView data
+// (monster HP, maximum HP, zone and name); it does not copy the reference APK's embedded textures.
+void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w, float h, uint64_t now) {
+    float px, py, k;
+    touch_bars_place(&px, &py, &k);
+    k = std::clamp(k, .5f, 2.f);
+    const float bh = std::max(15.f, std::floor(.038f * k * p.h + .5f));
+    const float gap = std::max(5.f, std::floor(.34f * bh));
+    const float block = v.nbar * bh + std::max(0.f, (float)v.nbar - 1.f) * gap;
+    const float margin = std::max(6.f, .018f * p.h);
+    float x, y, bw;
+    if (px < 0 || py < 0) {
+        const Room r = room_of(p, w, h);
+        bw = std::min(.46f * k * p.h, r.right - std::max(r.left + margin, p.x0 + margin));
+        y = p.y0 + margin;
+        if (bw < .32f * k * p.h) {
+            bw = std::min(.46f * k * p.h, r.right - (p.x0 + margin));
+            y = std::max(y, r.under + margin);
+        }
+        x = r.right - bw;
+        float f[4];
+        if (perfstats_rect(f) && f[0] < x + bw && f[2] > x && f[1] < p.y0 + .2f * p.h && f[3] > y)
+            y = f[3] + margin * .5f;
+    } else {
+        bw = std::min(.46f * k * p.h, p.w);
+        x = std::clamp(px * w - bw * .5f, p.x0, std::max(p.x0, p.x0 + p.w - bw));
+        y = std::clamp(py * h, p.y0, std::max(p.y0, p.y0 + p.h - block));
+    }
+    y = std::floor(y);
+    g_rect[0] = x, g_rect[1] = y, g_rect[2] = x + bw, g_rect[3] = y + block, g_rect_ns = now;
+
+    ImFont *font = ImGui::GetFont();
+    const float pad = std::max(6.f, bh * .30f);
+    const float label_size = std::max(8.f, bh * .42f);
+    const float value_size = std::max(8.f, bh * .34f);
+    const float track_h = std::max(2.f, bh * .13f);
+    const float track_y_offset = bh * .69f;
+    const float amp = std::max(.7f, bh * .055f);
+    const float seconds = (float)((double)now / 1e9);
+    const ImU32 panel = IM_COL32(10, 14, 15, 220);
+    const ImU32 panel_edge = IM_COL32(185, 157, 105, 215);
+    const ImU32 track = IM_COL32(63, 70, 67, 235);
+    const ImU32 bright = IM_COL32(189, 221, 156, 255);
+    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
+    for (int i = 0; i < v.nbar; ++i, y += bh + gap) {
+        const HuntBar &b = v.bar[i];
+        const float a = b.here ? 1.f : .52f;
+        const float fill = b.max > 0 ? std::clamp((float)b.hp / (float)b.max, 0.f, 1.f) : 0.f;
+        const ImU32 hp_colour = fill > .5f ? IM_COL32(139, 207, 112, 255)
+                               : fill > .25f ? IM_COL32(225, 185, 91, 255)
+                                             : IM_COL32(222, 92, 71, 255);
+        const ImVec2 p0(x, y), p1(x + bw, y + bh);
+        const float rounding = bh * .35f;
+        dl->AddRectFilled(p0, p1, alpha_of(panel, a), rounding);
+        dl->AddRect(p0, p1, alpha_of(panel_edge, a), rounding, 0, std::max(1.f, bh * .035f));
+        // Fine upper and lower rules make the panel legible without recreating the original game's plate.
+        dl->AddLine(ImVec2(x + rounding, y + 1.f), ImVec2(x + bw - rounding, y + 1.f),
+                    alpha_of(IM_COL32(238, 224, 192, 155), a), 1.f);
+        dl->AddLine(ImVec2(x + rounding, y + bh - 1.f), ImVec2(x + bw - rounding, y + bh - 1.f),
+                    alpha_of(IM_COL32(111, 91, 62, 210), a), 1.f);
+
+        const float value_width = std::min(bw * .25f, label_size * 5.4f);
+        const float name_width = std::max(0.f, bw - 2.f * pad - value_width - pad);
+        char name[64];
+        const float nw = fit_name(font, label_size, b.name, name_width, name, sizeof name);
+        if (nw > 0.f) {
+            const ImVec2 ns = font->CalcTextSizeA(label_size, 1e9f, 0, name);
+            const ImVec2 at(x + pad, y + bh * .20f - ns.y * .5f);
+            dl->AddText(font, label_size, ImVec2(at.x + 1.f, at.y + 1.f),
+                        alpha_of(IM_COL32(0, 0, 0, 220), a), name);
+            dl->AddText(font, label_size, at, alpha_of(IM_COL32(241, 232, 210, 255), a), name);
+        }
+        char value[32];
+        std::snprintf(value, sizeof value, "%d / %d", b.hp, b.max);
+        const ImVec2 vs = font->CalcTextSizeA(value_size, 1e9f, 0, value);
+        const ImVec2 vat(x + bw - pad - vs.x, y + bh * .16f);
+        dl->AddText(font, value_size, ImVec2(vat.x + 1.f, vat.y + 1.f),
+                    alpha_of(IM_COL32(0, 0, 0, 220), a), value);
+        dl->AddText(font, value_size, vat, alpha_of(IM_COL32(225, 218, 198, 245), a), value);
+
+        const float tx0 = x + pad, tx1 = x + bw - pad;
+        const float ty = y + track_y_offset;
+        dl->AddLine(ImVec2(tx0, ty), ImVec2(tx1, ty), alpha_of(track, a), track_h + 2.f);
+        constexpr int POINTS = 48;
+        ImVec2 points[POINTS + 1];
+        const float phase = seconds * 2.1f + (float)i * 1.73f;
+        for (int j = 0; j <= POINTS; ++j) {
+            const float t = (float)j / (float)POINTS;
+            const float wave = std::sin(t * 18.f + phase) * amp +
+                               std::sin(t * 7.f - phase * .63f) * amp * .38f;
+            points[j] = ImVec2(tx0 + (tx1 - tx0) * t, ty + wave);
+        }
+        dl->AddPolyline(points, POINTS + 1, alpha_of(IM_COL32(19, 29, 24, 230), a),
+                        ImDrawFlags_None, track_h + 2.f);
+        if (fill > 0.f) {
+            int last = std::clamp((int)std::lround(fill * POINTS), 1, POINTS);
+            dl->AddPolyline(points, last + 1, alpha_of(hp_colour, a), ImDrawFlags_None, track_h);
+            dl->AddCircleFilled(points[last], std::max(2.f, bh * .095f), alpha_of(bright, a));
+        }
+    }
+    dl->PopClipRect();
+}
+
 // What there is to draw now: the game side's view, and in an editor (the touch layout editor, the HUD editor) with the
 // bars on, a stand-in bar while no monster has one (MH4U's: 1900 / 2546), so they can be placed outside a quest
 bool what(HuntView *v, bool *editing) {
     bool any = huntaids_view(v);
-    *editing = config_live_monster_bars() && touch_editor_open();
+    *editing = (config_live_monster_bars() || config_live_experimental_monster_bars()) && touch_editor_open();
     if (!*editing) return any;
     if (!any) v->nnum = 0, v->nbar = 0;
     if (!v->nbar) {
@@ -259,7 +363,9 @@ uint64_t key_of(bool any, bool editing, const HuntView &v, float w, float h) {
     };
     float place[3];
     touch_bars_place(&place[0], &place[1], &place[2]);
-    mix(&w, sizeof w), mix(&h, sizeof h), mix(place, sizeof place), mix(&v.nbar, sizeof v.nbar);
+    const bool experimental = config_live_experimental_monster_bars() != 0;
+    mix(&w, sizeof w), mix(&h, sizeof h), mix(place, sizeof place), mix(&v.nbar, sizeof v.nbar),
+        mix(&experimental, sizeof experimental);
     for (int i = 0; i < v.nbar; i++)
         mix(&v.bar[i].hp, sizeof(int)), mix(&v.bar[i].max, sizeof(int)), mix(&v.bar[i].here, 1),
             mix(v.bar[i].name, std::strlen(v.bar[i].name));
@@ -283,7 +389,10 @@ extern "C" void hunt_overlay_draw(float w, float h) {
     const Pic p = picture(w, h);
     const uint64_t now = plat_now_ns();
     ImDrawList *dl = ImGui::GetBackgroundDrawList();  // (under the touch controls and the menus, as the FPS plate)
-    if (v.nbar) bars(dl, v, p, w, h, now);
+    if (v.nbar) {
+        if (config_live_experimental_monster_bars()) experimental_bars(dl, v, p, w, h, now);
+        else bars(dl, v, p, w, h, now);
+    }
     if (v.nnum) numbers(dl, v, p, h, now);
     static int cost = -1;  // ((debug) MHGU_HUNT_COST=1: this drawing's time too, every 10 s, as huntaids.c's step)
     if (cost < 0) cost = getenv("MHGU_HUNT_COST") && atoi(getenv("MHGU_HUNT_COST")) > 0;

@@ -249,7 +249,8 @@ static bool project(const float v[16], const float pr[16], const float p[3], flo
 }
 
 static void step(uint64_t now) {
-    bool map = config_live_monsters_on_map(), numbers = config_live_damage_numbers(), bars = config_live_monster_bars();
+    bool map = config_live_monsters_on_map(), numbers = config_live_damage_numbers();
+    bool bars = config_live_monster_bars() || config_live_experimental_monster_bars();
     g_view_any = false;
     if (!map && !numbers && !bars) {
         if (g_touched) {  // (all turned off: our marks back, the rest forgotten, once)

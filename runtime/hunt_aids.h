@@ -68,6 +68,7 @@ int config_live_damage_numbers(void);   // [Hunting Aids] DamageNumbers
 int config_live_number_size(void);      // [Hunting Aids] DamageNumberSize: 0 Medium, 1 Small, 2 Large
 int config_live_number_colour(void);    // [Hunting Aids] DamageNumberColour: 0 White, 1 Yellow, 2 Red, 3 Light blue, 4 Green
 int config_live_monster_bars(void);     // [Hunting Aids] MonsterHealthBars
+int config_live_experimental_monster_bars(void); // [Hunting Aids] ExperimentalMonsterBars
 
 #ifdef __cplusplus
 }

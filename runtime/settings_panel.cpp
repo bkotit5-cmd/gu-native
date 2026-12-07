@@ -4629,6 +4629,15 @@ void hunt_aids_rows(std::vector<Row> &r) {
                           "fondo.");
     add_bool(r, "hunt.bars", en_es("Monster health bars", "Barra de vida de los monstruos"), &s.draft.monster_bars,
              ini("MonsterHealthBars"));
+    add_bool(r, "hunt.bars.experimental", en_es("Experimental thin monster bars", "Barras finas experimentales"),
+             &s.draft.experimental_monster_bars, ini("ExperimentalMonsterBars"));
+    r.back().help = en_es(
+        "Uses an alternate animated, wave-line design for large-monster health bars. It reads the same health and name "
+        "values as the existing Monster health bars option and does not change gameplay. When enabled, it takes "
+        "precedence over the original monster-bar appearance.",
+        "Usa un diseño alternativo animado de línea ondulada para las barras de vida de los monstruos grandes. Lee los "
+        "mismos valores de vida y nombre que las barras actuales y no cambia el juego. Al activarlo, sustituye el "
+        "aspecto de las barras originales.");
 #ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
 #define HUNT_BARS_EDITOR_EN "Customize controls and HUD"
 #define HUNT_BARS_EDITOR_ES "Personalizar controles y HUD"
@@ -4656,6 +4665,7 @@ void reset_hunt_aids() {
     c.number_size = f.number_size;
     c.number_colour = f.number_colour;
     c.monster_bars = f.monster_bars;
+    c.experimental_monster_bars = f.experimental_monster_bars;
 }
 MENU_ENTRY("internal/hunting", 95, hunt_aids_rows, reset_hunt_aids);
 // Graphics & Audio > Advanced
