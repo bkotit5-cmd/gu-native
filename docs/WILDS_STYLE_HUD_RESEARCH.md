@@ -115,7 +115,7 @@ the existing HUD draw data instead of assuming a player HP field offset.
 
 ## Implementation in this branch
 
-The first isolated slice is **Experimental thin monster bars**.
+The first isolated slice is **Experimental thin monster bars**. Its controls are available under **Graphics & Audio > Advanced** alongside the other settings retained from removed internal pages.
 
 - New INI setting: `[Hunting Aids] ExperimentalMonsterBars = Off`.
 - New live setting: `config_live_experimental_monster_bars()`.
