@@ -491,9 +491,8 @@ struct Layout {
     CtlBits hold;                             // controls that stay pressed: a tap presses, the next lets go (hold <key>)
     float fps_x, fps_y;                      // the FPS counter's middle, in the screen's width and height; < 0 its own
                                              // place, at the top (fps_counter in the file)
-    float bars_x, bars_y, bars_k;            // the monster health bars' (1.0.1, [Hunting Aids] MonsterHealthBars,
-                                             // runtime/hunt_overlay.cpp): their top middle, in the screen's width and
-                                             // height (< 0 their own place: the top, under the game's), their size
+    float bars_x, bars_y, bars_k;            // the classic and Wilds-style monster health bars' shared layout
+                                             // (runtime/hunt_overlay.cpp): top middle, screen fractions and size
                                              // (BARS_K_MIN..MAX) (monster_bars in the file)
     char image[C_COUNT][IMAGE_NAME];         // the player's own picture on a control: a file in the profiles' images
                                              // folder (image <key> <file>); "" none. The stick's: its base. Drawn in
@@ -1974,7 +1973,7 @@ enum { E_SMALLER, E_BIGGER, E_HIDE, E_RESET, E_HOLD, E_IMAGE, E_PROFILES, E_SET,
 const int E_ROW2 = E_PROFILES;  // (the second row's first)
 const int SEL_PANEL = -2;  // (s.sel / a finger's ctl: the editor's panel, picked by its title strip)
 const int SEL_FPS = -3;    // (...the FPS counter's plate)
-const int SEL_BARS = -4;   // (...the monster health bars, while [Hunting Aids] MonsterHealthBars is on)
+const int SEL_BARS = -4;   // (...the monster health bars, while either classic or Wilds-style bars are on)
 const uint64_t PANEL_REPEAT = 700 * MS;  // (taps on its - or + this close together: one button's, State::rep_btn)
 bool grabbed(int ctl) { return ctl >= 0 || ctl == SEL_PANEL || ctl == SEL_BARS; }  // (a finger's ctl: something it moves)
 void panel_dims(float w, float h, float k, float *pw, float *ph) { *pw = std::min(w * .94f, 1.9f * h) * k, *ph = .28f * h * k; }
@@ -2048,8 +2047,8 @@ void fps_move(State &s, float dx, float dy) {
     publish_hud(s.layout);
 }
 
-// The monster health bars as they were last drawn (runtime/hunt_overlay.cpp: in a quest, or their stand-in while an editor
-// is open), in display pixels. Both renderers share the same movable/resizable bar layout.
+// The classic or Wilds-style monster health bars as they were last drawn (runtime/hunt_overlay.cpp: in a quest, or their
+// stand-in while an editor is open), in display pixels. Both renderers share one movable/resizable layout.
 bool bars_frame(float w, float h, Rect *r) {
     float v[4];
     if ((!config_live_monster_bars() && !config_live_experimental_monster_bars()) ||
