@@ -149,8 +149,8 @@ if(MHGU_DEV)  # (test builds: files/env.txt, files/control.txt; a public build r
 endif()
 # Dear ImGui / FSR: as the Makefile's IMGUIFLAGS / FSRFLAGS
 set_source_files_properties(${IMGUI_SRC} ${S}/runtime/overlay.cpp ${S}/runtime/settings_panel.cpp ${S}/runtime/touch.cpp
-  ${S}/runtime/perfstats.cpp ${S}/runtime/hunt_overlay.cpp PROPERTIES
-  COMPILE_OPTIONS "-O2;-fvisibility=hidden;-w")
+  ${S}/runtime/perfstats.cpp ${S}/runtime/hunt_overlay.cpp ${S}/runtime/wilds_hud_atlas.cpp PROPERTIES
+  COMPILE_OPTIONS "-O2;-fvisibility=hidden;-w;-std=c++17")
 set_source_files_properties(${S}/runtime/nvn/vulkan/vma.cpp PROPERTIES COMPILE_OPTIONS "-O2;-w")
 set_source_files_properties(${S}/runtime/reshade_fx.cpp ${S}/runtime/reshade_preset.cpp ${S}/runtime/reshade_library.cpp ${RESHADEFX_SRC} PROPERTIES
   COMPILE_OPTIONS "-O2;-w;-std=c++17")
