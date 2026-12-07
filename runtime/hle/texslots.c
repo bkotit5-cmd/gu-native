@@ -51,6 +51,61 @@ static const char *fn_name(uint32_t fn) {
 #define SLOT_TEXLAST  0x50cu     // the word the last texture search ended in
 
 NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id);  // (nvn/objects.c)
+int nvn_texture_slot_liveness(uint32_t guest_pool, int id);  // 1 live, 0 empty/finalized, -1 unknown
+bool nvn_texslot_diag_enabled(void);
+uint64_t nvn_texslot_uptime_ns(void);
+
+static uint64_t g_keep_total, g_contended_total, g_live_free_total;
+static uint64_t g_audit_next_ns, g_last_place_state = UINT64_MAX;
+
+static bool texslot_log_powered(uint64_t n, uint64_t first) {
+    return n <= first || (n && (n & (n - 1)) == 0);
+}
+
+/* Called only from run_locked while g_slot_lock is already held. */
+static void texslots_audit(Cpu *c, const char *reason, uint32_t stage, uint32_t zone, uint32_t area) {
+    if (!nvn_texslot_diag_enabled()) return;
+    uint32_t obj = c->r[0], first = LD32(obj + SLOT_FIRST), pool = obj + SLOT_POOL;
+    uint64_t bits_taken = 0, pool_live = 0, live_bit_clear = 0;
+    uint64_t bit_taken_no_live = 0, bit_taken_unknown = 0;
+    uint32_t top[4] = {0, 0, 0, 0};
+    for (uint32_t w = 0; w < 256; w++) {
+        uint32_t word = LD32(obj + SLOT_TEXBITS + 4 * w);
+        bits_taken += (uint32_t)__builtin_popcount(word);
+        if (w >= 252) top[w - 252] = (uint32_t)__builtin_popcount(word);
+        for (uint32_t bit = 0; bit < 32; bit++) {
+            bool taken = (word & (1u << bit)) != 0;
+            int live = nvn_texture_slot_liveness(pool, (int)(first + w * 32 + bit));
+            if (live > 0) {
+                pool_live++;
+                if (!taken) live_bit_clear++;
+            } else if (taken && live == 0) {
+                bit_taken_no_live++;
+            } else if (taken && live < 0) {
+                bit_taken_unknown++;
+            }
+        }
+    }
+    uint32_t last_raw = LD32(obj + SLOT_TEXLAST);
+    LOG("[texslots] audit reason=%s stage=%u zone=%u area=%u bits_taken=%llu pool_live=%llu "
+        "live_bit_clear=%llu bit_taken_no_live=%llu bit_taken_unknown=%llu last_search_word=%u(raw=%#x) "
+        "top_words_252_255=%u/%u/%u/%u uptime_ms=%llu\n",
+        reason, stage, zone, area, (unsigned long long)bits_taken, (unsigned long long)pool_live,
+        (unsigned long long)live_bit_clear, (unsigned long long)bit_taken_no_live,
+        (unsigned long long)bit_taken_unknown, last_raw & 255u, last_raw,
+        top[0], top[1], top[2], top[3], (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull));
+}
+
+/* This tree has no existing "[place]" log. Use the game-control map/start-zone/area tuple as a conservative scene key. */
+static void texslots_check_place(Cpu *c) {
+    uint32_t gc = LD32(0x1a8ca48u);
+    if (!gc) return;
+    uint32_t stage = LD8(gc + 0x48), zone = LD8(gc + 0x4a), area = LD8(gc + 0x4c);
+    uint64_t state = (uint64_t)stage | ((uint64_t)zone << 8) | ((uint64_t)area << 16);
+    if (g_last_place_state != UINT64_MAX && state != g_last_place_state)
+        texslots_audit(c, "place-change", stage, zone, area);
+    g_last_place_state = state;
+}
 
 // Before the game's texture search runs (under the lock, so it finds what this finds): the slot it is about to
 // take, if a living texture is still registered there, is a bit the bitmap lost: the bit is set again (the slot
@@ -67,8 +122,9 @@ static uint64_t keep_live_slots(Cpu *c) {
         int slot = (int)(first + w * 32 + bit);
         NvnTexture *t = nvn_texture_slot(obj + SLOT_POOL, slot);
         if (!t) return kept;
-        static int nlogged;
-        if (nlogged++ < 8)
+        static uint64_t nlogged;
+        uint64_t n = ++nlogged;
+        if (texslot_log_powered(n, nvn_texslot_diag_enabled() ? 64 : 8))
             LOG("[texslots] slot %d shows free but its %ux%u texture (format %#x) is still registered: kept it, the new "
                 "texture gets another slot\n", slot, t->width, t->height, t->format);
         ST32(obj + SLOT_TEXBITS + 4 * w, word | 1u << bit);
@@ -100,7 +156,8 @@ static void run_locked(Cpu *c, uint32_t fn) {
     if (lock_result != 0) {
         uint32_t other_fn = atomic_load(&g_inside_fn), other = atomic_load(&g_inside_thread);
         int n = atomic_fetch_add(&g_met, 1) + 1;
-        if (n <= 8 || (n & (n - 1)) == 0)  // (the first few, then 16, 32, 64...)
+        __atomic_fetch_add(&g_contended_total, 1, __ATOMIC_RELAXED);
+        if (texslot_log_powered((uint64_t)n, nvn_texslot_diag_enabled() ? 64 : 8))
             LOG("[texslots] two threads at the game's descriptor slots at once (%d so far): thread %x (%s, r1 %08x) "
                 "waits for thread %x (%s)\n", n, me, fn_name(fn), c->r[1], other, other_fn ? fn_name(other_fn) : "?");
         pthread_mutex_lock(&g_slot_lock);
@@ -118,7 +175,19 @@ static void run_locked(Cpu *c, uint32_t fn) {
     atomic_store(&g_inside_thread, me);
     if (fn == FN_TEX_ALLOC && g_keep) {
         uint64_t kept = keep_live_slots(c);
-        if (detail && kept) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
+        if (kept) {
+            __atomic_fetch_add(&g_keep_total, kept, __ATOMIC_RELAXED);
+            if (detail) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
+        }
+    }
+    if (fn == FN_TEX_ALLOC && nvn_texslot_diag_enabled()) {
+        uint64_t now = plat_now_ns();
+        if (!g_audit_next_ns) g_audit_next_ns = now + 60000000000ull;
+        else if (now >= g_audit_next_ns) {
+            g_audit_next_ns = now + 60000000000ull;
+            texslots_audit(c, "periodic", 0, 0, 0);
+        }
+        texslots_check_place(c);
     }
     if (fn == FN_TEX_FREE && c->r[1] && (g_free_stats || detail)) {  // is the texture still registered when its slot is freed?
         static int live, dead;
@@ -126,6 +195,8 @@ static void run_locked(Cpu *c, uint32_t fn) {
         if (t) {
             live++;
             if (detail) __atomic_fetch_add(&g_diag_live_free, 1, __ATOMIC_RELAXED);
+            if (nvn_texture_slot_liveness(c->r[0] + SLOT_POOL, (int)c->r[1]) > 0)
+                __atomic_fetch_add(&g_live_free_total, 1, __ATOMIC_RELAXED);
         } else {
             dead++;
             if (detail) __atomic_fetch_add(&g_diag_dead_free, 1, __ATOMIC_RELAXED);
@@ -136,13 +207,21 @@ static void run_locked(Cpu *c, uint32_t fn) {
     fnhook_call_original(c, fn);
     atomic_store(&g_inside_fn, 0);
     pthread_mutex_unlock(&g_slot_lock);
-    if (detail) {
+    if (detail || nvn_texslot_diag_enabled()) {
         uint64_t now = plat_now_ns(), due = __atomic_load_n(&g_diag_next_ns, __ATOMIC_RELAXED);
         if (!due) {
-            uint64_t first = now + 10000000000ull;
+            uint64_t first = now + 60000000000ull;
             __atomic_compare_exchange_n(&g_diag_next_ns, &due, first, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-        } else if (now >= due && __atomic_compare_exchange_n(&g_diag_next_ns, &due, now + 10000000000ull,
+        } else if (now >= due && __atomic_compare_exchange_n(&g_diag_next_ns, &due, now + 60000000000ull,
                                                                false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            uint64_t total_keep = __atomic_load_n(&g_keep_total, __ATOMIC_RELAXED);
+            uint64_t total_contended = __atomic_load_n(&g_contended_total, __ATOMIC_RELAXED);
+            uint64_t total_live_free = __atomic_load_n(&g_live_free_total, __ATOMIC_RELAXED);
+            if (!detail) {
+                LOG("[texslots] 60 s cumulative: keep=%llu contended=%llu live_free=%llu\n",
+                    (unsigned long long)total_keep, (unsigned long long)total_contended,
+                    (unsigned long long)total_live_free);
+            } else {
             uint64_t ta = __atomic_exchange_n(&g_diag_calls[0], 0, __ATOMIC_RELAXED);
             uint64_t sa = __atomic_exchange_n(&g_diag_calls[1], 0, __ATOMIC_RELAXED);
             uint64_t tf = __atomic_exchange_n(&g_diag_calls[2], 0, __ATOMIC_RELAXED);
@@ -154,11 +233,14 @@ static void run_locked(Cpu *c, uint32_t fn) {
             uint64_t kept = __atomic_exchange_n(&g_diag_kept, 0, __ATOMIC_RELAXED);
             uint64_t live = __atomic_exchange_n(&g_diag_live_free, 0, __ATOMIC_RELAXED);
             uint64_t dead = __atomic_exchange_n(&g_diag_dead_free, 0, __ATOMIC_RELAXED);
-            diag_log_detail("[texslots] 10 s: texture alloc/free %llu/%llu, sampler alloc/free %llu/%llu; lock contention %llu, "
-                            "wait total/per-op avg/max %.2f/%.2f/%.2f ms; live slots preserved %llu; freed slots still registered/finalized %llu/%llu\n",
+            diag_log_detail("[texslots] 60 s: texture alloc/free %llu/%llu, sampler alloc/free %llu/%llu; lock contention %llu, "
+                            "wait total/per-op avg/max %.2f/%.2f/%.2f ms; live slots preserved %llu; freed slots still registered/finalized %llu/%llu; "
+                            "cumulative keep=%llu contended=%llu live_free=%llu\n",
                             (unsigned long long)ta, (unsigned long long)tf, (unsigned long long)sa, (unsigned long long)sf,
                             (unsigned long long)contended, waited / 1e6, total_calls ? waited / (double)total_calls / 1e6 : 0.0,
-                            max_wait / 1e6, (unsigned long long)kept, (unsigned long long)live, (unsigned long long)dead);
+                            max_wait / 1e6, (unsigned long long)kept, (unsigned long long)live, (unsigned long long)dead,
+                            (unsigned long long)total_keep, (unsigned long long)total_contended, (unsigned long long)total_live_free);
+            }
         }
     }
 }
@@ -181,6 +263,10 @@ static void tex_free(Cpu *c) { run_locked(c, FN_TEX_FREE); }
 static void smp_free(Cpu *c) { run_locked(c, FN_SMP_FREE); }
 
 void texslots_init(void) {
+    if (nvn_texslot_diag_enabled())
+        LOG("[texslots] slot diagnostics enabled by default; MHGU_TEXSLOT_DIAG=0 disables diagnostics only\n");
+    else
+        LOG("[texslots] slot diagnostics disabled by MHGU_TEXSLOT_DIAG=0; slot protection is unchanged\n");
     const char *d = getenv("MHGU_TEXSLOT_DROP");
     if (d && sscanf(d, "%d@%d", &g_drop_slot, &g_drop_at) != 2) g_drop_slot = -1;
     const char *k = getenv("MHGU_TEXSLOT_KEEP");

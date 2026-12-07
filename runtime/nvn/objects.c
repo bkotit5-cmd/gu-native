@@ -1,6 +1,7 @@
 // NVN objects, builders, and state objects (everything except command recording). Port of LAS Recomp's
 // runtime/nvn/objects.c to the 32-bit game: arguments through the adapter (nvn.h), guest pointers through G2H,
 // 64-bit results (handles, GPU addresses) in r0:r1.
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,6 +11,299 @@
 #include "nvn.h"
 
 static uint64_t next_debug_id = 1;
+
+/*
+ * Slot diagnostics use fixed tables. Texture liveness is keyed by debug_id so a
+ * descriptor whose NvnTexture was finalized is never dereferenced for its history.
+ * The descriptor-entry table is keyed by the stable NvnTexEntry address.
+ */
+#define TEXSLOT_HISTORY_CAP 16384u
+#define TEXSLOT_ALIVE_CAP   65536u
+#define TEXSLOT_ALIVE_FLAG  (1ull << 63)
+#define TEXSLOT_ALIVE_ID    (~TEXSLOT_ALIVE_FLAG)
+
+typedef struct {
+    _Atomic uintptr_t key;
+    atomic_bool writer;
+    _Atomic uint64_t version;
+    _Atomic uint64_t sequence, uptime_ns, texture_id, previous_id;
+    _Atomic uintptr_t texture, previous_texture;
+    _Atomic uint32_t thread_id;
+    _Atomic uint32_t width, height, depth, target, format;
+    _Atomic uint32_t previous_width, previous_height, previous_depth, previous_target, previous_format;
+    atomic_bool previous_live_at_replace;
+} TexSlotHistory;
+
+typedef struct {
+    _Atomic uint64_t state;  // texture debug_id; bit 63 set while live, clear after finalize
+} TexSlotAlive;
+
+typedef struct {
+    uint64_t sequence, uptime_ns, texture_id, previous_id;
+    uintptr_t texture, previous_texture;
+    uint32_t thread_id;
+    uint32_t width, height, depth, target, format;
+    uint32_t previous_width, previous_height, previous_depth, previous_target, previous_format;
+    bool current_live, previous_live_now, previous_live_at_replace;
+} TexSlotSnapshot;
+
+static TexSlotHistory g_texslot_history[TEXSLOT_HISTORY_CAP];
+static TexSlotAlive g_texslot_alive[TEXSLOT_ALIVE_CAP];
+static _Atomic uint64_t g_texslot_reg_sequence;
+static _Atomic uint64_t g_texslot_overwrite_count;
+static _Atomic uint64_t g_texslot_uptime_origin;
+static atomic_bool g_texslot_history_full_logged, g_texslot_alive_full_logged;
+static _Atomic int g_texslot_diag_mode = -1;
+
+bool nvn_texslot_diag_enabled(void) {
+    int mode = atomic_load_explicit(&g_texslot_diag_mode, memory_order_acquire);
+    if (mode < 0) {
+        const char *e = getenv("MHGU_TEXSLOT_DIAG");
+        int selected = !(e && !strcmp(e, "0"));
+        int expected = -1;
+        atomic_compare_exchange_strong_explicit(&g_texslot_diag_mode, &expected, selected,
+                                                memory_order_release, memory_order_relaxed);
+        mode = atomic_load_explicit(&g_texslot_diag_mode, memory_order_acquire);
+    }
+    return mode != 0;
+}
+
+uint64_t nvn_texslot_uptime_ns(void) {
+    uint64_t now = plat_now_ns();
+    uint64_t origin = atomic_load_explicit(&g_texslot_uptime_origin, memory_order_acquire);
+    if (!origin) {
+        uint64_t zero = 0;
+        atomic_compare_exchange_strong_explicit(&g_texslot_uptime_origin, &zero, now,
+                                                memory_order_release, memory_order_relaxed);
+        origin = atomic_load_explicit(&g_texslot_uptime_origin, memory_order_acquire);
+    }
+    return now >= origin ? now - origin : 0;
+}
+
+static size_t texslot_history_hash(const void *entry) {
+    return ((uintptr_t)entry >> 4) & (TEXSLOT_HISTORY_CAP - 1);
+}
+
+static TexSlotHistory *texslot_history_find(const void *entry, bool create) {
+    if (!entry) return NULL;
+    size_t start = texslot_history_hash(entry);
+    for (size_t i = 0; i < TEXSLOT_HISTORY_CAP; i++) {
+        TexSlotHistory *r = &g_texslot_history[(start + i) & (TEXSLOT_HISTORY_CAP - 1)];
+        uintptr_t key = atomic_load_explicit(&r->key, memory_order_acquire);
+        if (key == (uintptr_t)entry) return r;
+        if (!key) {
+            if (!create) return NULL;
+            uintptr_t empty = 0;
+            if (atomic_compare_exchange_strong_explicit(&r->key, &empty, (uintptr_t)entry,
+                                                        memory_order_acq_rel, memory_order_acquire))
+                return r;
+            if (empty == (uintptr_t)entry) return r;
+        }
+    }
+    if (create && !atomic_exchange_explicit(&g_texslot_history_full_logged, true, memory_order_relaxed))
+        LOG("[texslots] history table full; later descriptor histories may be unknown\n");
+    return NULL;
+}
+
+static size_t texslot_alive_hash(uint64_t id) {
+    id ^= id >> 33;
+    id *= 0xff51afd7ed558ccdull;
+    id ^= id >> 33;
+    id *= 0xc4ceb9fe1a85ec53ull;
+    id ^= id >> 33;
+    return (size_t)id & (TEXSLOT_ALIVE_CAP - 1);
+}
+
+static bool texslot_alive_set(uint64_t id, bool live, bool create) {
+    if (!id || (id & TEXSLOT_ALIVE_FLAG)) return false;
+    uint64_t wanted = id | (live ? TEXSLOT_ALIVE_FLAG : 0);
+    size_t start = texslot_alive_hash(id);
+    size_t reusable = (size_t)-1;
+    for (size_t i = 0; i < TEXSLOT_ALIVE_CAP; i++) {
+        size_t index = (start + i) & (TEXSLOT_ALIVE_CAP - 1);
+        uint64_t state = atomic_load_explicit(&g_texslot_alive[index].state, memory_order_acquire);
+        uint64_t key = state & TEXSLOT_ALIVE_ID;
+        if (key == id) {
+            if (live) atomic_store_explicit(&g_texslot_alive[index].state, wanted, memory_order_release);
+            else {
+                uint64_t expected = state;
+                if (state & TEXSLOT_ALIVE_FLAG)
+                    atomic_compare_exchange_strong_explicit(&g_texslot_alive[index].state, &expected, wanted,
+                                                            memory_order_acq_rel, memory_order_acquire);
+            }
+            return true;
+        }
+        if (state && !(state & TEXSLOT_ALIVE_FLAG) && reusable == (size_t)-1) reusable = index;
+        if (!state) {
+            if (!create) return false;
+            size_t target = reusable != (size_t)-1 ? reusable : index;
+            uint64_t expected = atomic_load_explicit(&g_texslot_alive[target].state, memory_order_acquire);
+            if (expected && (expected & TEXSLOT_ALIVE_FLAG)) continue;
+            if (atomic_compare_exchange_strong_explicit(&g_texslot_alive[target].state, &expected, wanted,
+                                                        memory_order_acq_rel, memory_order_acquire))
+                return true;
+            i = (size_t)-1;
+            reusable = (size_t)-1;
+        }
+    }
+    if (create && reusable != (size_t)-1) {
+        uint64_t expected = atomic_load_explicit(&g_texslot_alive[reusable].state, memory_order_acquire);
+        if (!(expected & TEXSLOT_ALIVE_FLAG) &&
+            atomic_compare_exchange_strong_explicit(&g_texslot_alive[reusable].state, &expected, wanted,
+                                                    memory_order_acq_rel, memory_order_acquire))
+            return true;
+    }
+    if (create && !atomic_exchange_explicit(&g_texslot_alive_full_logged, true, memory_order_relaxed))
+        LOG("[texslots] live-texture table full; some liveness results may be unknown\n");
+    return false;
+}
+
+static bool texslot_texture_is_live(uint64_t id) {
+    return texslot_alive_set(id, false, false) && ({
+        bool found = false;
+        size_t start = texslot_alive_hash(id);
+        for (size_t i = 0; i < TEXSLOT_ALIVE_CAP; i++) {
+            uint64_t state = atomic_load_explicit(&g_texslot_alive[(start + i) & (TEXSLOT_ALIVE_CAP - 1)].state,
+                                                  memory_order_acquire);
+            if ((state & TEXSLOT_ALIVE_ID) == id) {
+                found = (state & TEXSLOT_ALIVE_FLAG) != 0;
+                break;
+            }
+            if (!state) break;
+        }
+        found;
+    });
+}
+
+static bool texslot_history_read(const void *entry, TexSlotSnapshot *out) {
+    TexSlotHistory *r = texslot_history_find(entry, false);
+    if (!r || !out) return false;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint64_t before = atomic_load_explicit(&r->version, memory_order_acquire);
+        if (before & 1) continue;
+        TexSlotSnapshot s = {
+            .sequence = atomic_load_explicit(&r->sequence, memory_order_relaxed),
+            .uptime_ns = atomic_load_explicit(&r->uptime_ns, memory_order_relaxed),
+            .texture_id = atomic_load_explicit(&r->texture_id, memory_order_relaxed),
+            .previous_id = atomic_load_explicit(&r->previous_id, memory_order_relaxed),
+            .texture = atomic_load_explicit(&r->texture, memory_order_relaxed),
+            .previous_texture = atomic_load_explicit(&r->previous_texture, memory_order_relaxed),
+            .thread_id = atomic_load_explicit(&r->thread_id, memory_order_relaxed),
+            .width = atomic_load_explicit(&r->width, memory_order_relaxed),
+            .height = atomic_load_explicit(&r->height, memory_order_relaxed),
+            .depth = atomic_load_explicit(&r->depth, memory_order_relaxed),
+            .target = atomic_load_explicit(&r->target, memory_order_relaxed),
+            .format = atomic_load_explicit(&r->format, memory_order_relaxed),
+            .previous_width = atomic_load_explicit(&r->previous_width, memory_order_relaxed),
+            .previous_height = atomic_load_explicit(&r->previous_height, memory_order_relaxed),
+            .previous_depth = atomic_load_explicit(&r->previous_depth, memory_order_relaxed),
+            .previous_target = atomic_load_explicit(&r->previous_target, memory_order_relaxed),
+            .previous_format = atomic_load_explicit(&r->previous_format, memory_order_relaxed),
+            .previous_live_at_replace = atomic_load_explicit(&r->previous_live_at_replace, memory_order_relaxed),
+        };
+        uint64_t after = atomic_load_explicit(&r->version, memory_order_acquire);
+        if (before == after) {
+            if (!s.sequence) return false;
+            s.current_live = texslot_texture_is_live(s.texture_id);
+            s.previous_live_now = texslot_texture_is_live(s.previous_id);
+            *out = s;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void texslot_history_register(NvnTexEntry *entry, NvnDescPool *pool, int index, NvnTexture *texture) {
+    if (!nvn_texslot_diag_enabled() || !entry) return;
+    TexSlotHistory *r = texslot_history_find(entry, true);
+    if (!r) return;
+    while (atomic_exchange_explicit(&r->writer, true, memory_order_acquire)) {}
+    atomic_fetch_add_explicit(&r->version, 1, memory_order_acq_rel);
+
+    uint64_t old_id = atomic_load_explicit(&r->texture_id, memory_order_relaxed);
+    uintptr_t old_ptr = atomic_load_explicit(&r->texture, memory_order_relaxed);
+    uint32_t old_w = atomic_load_explicit(&r->width, memory_order_relaxed);
+    uint32_t old_h = atomic_load_explicit(&r->height, memory_order_relaxed);
+    uint32_t old_d = atomic_load_explicit(&r->depth, memory_order_relaxed);
+    uint32_t old_target = atomic_load_explicit(&r->target, memory_order_relaxed);
+    uint32_t old_format = atomic_load_explicit(&r->format, memory_order_relaxed);
+    bool old_live = texslot_texture_is_live(old_id);
+
+    uint64_t new_id = texture ? texture->debug_id : 0;
+    uint64_t sequence = atomic_fetch_add_explicit(&g_texslot_reg_sequence, 1, memory_order_relaxed) + 1;
+    uint64_t uptime = nvn_texslot_uptime_ns();
+    uint32_t thread = kernel_current_thread_handle();
+
+    atomic_store_explicit(&r->previous_id, old_id, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_texture, old_ptr, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_width, old_w, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_height, old_h, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_depth, old_d, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_target, old_target, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_format, old_format, memory_order_relaxed);
+    atomic_store_explicit(&r->previous_live_at_replace, old_live, memory_order_relaxed);
+
+    atomic_store_explicit(&r->sequence, sequence, memory_order_relaxed);
+    atomic_store_explicit(&r->uptime_ns, uptime, memory_order_relaxed);
+    atomic_store_explicit(&r->thread_id, thread, memory_order_relaxed);
+    atomic_store_explicit(&r->texture_id, new_id, memory_order_relaxed);
+    atomic_store_explicit(&r->texture, (uintptr_t)texture, memory_order_relaxed);
+    atomic_store_explicit(&r->width, texture ? texture->width : 0, memory_order_relaxed);
+    atomic_store_explicit(&r->height, texture ? texture->height : 0, memory_order_relaxed);
+    atomic_store_explicit(&r->depth, texture ? texture->depth : 0, memory_order_relaxed);
+    atomic_store_explicit(&r->target, texture ? texture->target : 0, memory_order_relaxed);
+    atomic_store_explicit(&r->format, texture ? texture->format : 0, memory_order_relaxed);
+
+    atomic_fetch_add_explicit(&r->version, 1, memory_order_release);
+    atomic_store_explicit(&r->writer, false, memory_order_release);
+
+    if (old_live && old_id && new_id && old_id != new_id && old_ptr != (uintptr_t)texture) {
+        uint64_t n = atomic_fetch_add_explicit(&g_texslot_overwrite_count, 1, memory_order_relaxed) + 1;
+        if (n <= 100 || (n & (n - 1)) == 0)
+            LOG("[texslots] overwrite #%llu pool=%p index=%d old_tex=%p old_id=%llu old=%ux%ux%u target=%u fmt=%#x live=1 -> "
+                "new_tex=%p new_id=%llu new=%ux%ux%u target=%u fmt=%#x thread=%x uptime_ms=%llu reg=%llu\n",
+                (unsigned long long)n, (void *)pool, index, (void *)old_ptr, (unsigned long long)old_id,
+                old_w, old_h, old_d, old_target, old_format, (void *)texture, (unsigned long long)new_id,
+                texture->width, texture->height, texture->depth, texture->target, texture->format, thread,
+                (unsigned long long)(uptime / 1000000ull), (unsigned long long)sequence);
+    }
+}
+
+bool nvn_texture_slot_diag(const void *entry, uint64_t *sequence, uint64_t *uptime_ns, uint32_t *thread_id,
+                           uint64_t *current_id, int *current_live, const void **previous_texture,
+                           uint64_t *previous_id, uint32_t *previous_width, uint32_t *previous_height,
+                           uint32_t *previous_depth, uint32_t *previous_target, uint32_t *previous_format,
+                           int *previous_live_at_replace, int *previous_live_now) {
+    TexSlotSnapshot s;
+    if (!texslot_history_read(entry, &s)) return false;
+    if (sequence) *sequence = s.sequence;
+    if (uptime_ns) *uptime_ns = s.uptime_ns;
+    if (thread_id) *thread_id = s.thread_id;
+    if (current_id) *current_id = s.texture_id;
+    if (current_live) *current_live = s.current_live;
+    if (previous_texture) *previous_texture = (const void *)s.previous_texture;
+    if (previous_id) *previous_id = s.previous_id;
+    if (previous_width) *previous_width = s.previous_width;
+    if (previous_height) *previous_height = s.previous_height;
+    if (previous_depth) *previous_depth = s.previous_depth;
+    if (previous_target) *previous_target = s.previous_target;
+    if (previous_format) *previous_format = s.previous_format;
+    if (previous_live_at_replace) *previous_live_at_replace = s.previous_live_at_replace;
+    if (previous_live_now) *previous_live_now = s.previous_live_now;
+    return true;
+}
+
+int nvn_texture_slot_liveness(uint32_t guest_pool, int id) {
+    if (!guest_pool) return -1;
+    NvnDescPool *d = HOST(NvnDescPool, guest_pool);
+    if (!d || !d->entries || id < 0 || id >= d->count) return -1;
+    NvnTexEntry *entry = &((NvnTexEntry *)d->entries)[id];
+    NvnTexture *registered = __atomic_load_n(&entry->tex, __ATOMIC_ACQUIRE);
+    TexSlotSnapshot s;
+    if (!texslot_history_read(entry, &s)) return registered ? -1 : 0;
+    if ((uintptr_t)registered != s.texture) return -1;
+    return s.current_live ? 1 : 0;
+}
 
 // ================================================================== device
 static uint32_t device_integer(uint32_t which) {
@@ -342,6 +636,7 @@ _Thread_local bool g_nvn_making_screenshot;
 NVN(nvnTextureInitialize) {
     NvnTexture *t = texture_from_builder(A(1));
     t->screenshot = g_nvn_making_screenshot;
+    texslot_alive_set(t->debug_id, true, true);
     SET_HOST(A(0), t);
     if (ENV("MHGU_TEX_LOG"))  // (debug) every texture made: format, size, flags, storage, layout
         LOG("[tex] init fmt %#x %ux%ux%u target %u flags %#x levels %u addr %llx bh %u stride %llu\n", t->format, t->width,
@@ -351,7 +646,7 @@ NVN(nvnTextureInitialize) {
 }
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { backend_texture_destroyed(t); free(t); }
+    if (t) { texslot_alive_set(t->debug_id, false, false); backend_texture_destroyed(t); free(t); }
     SET_HOST(A(0), 0);
 }
 NVN(nvnTextureSetDebugLabel) {
@@ -547,7 +842,7 @@ NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id) {
     if (!guest_pool) return NULL;
     NvnDescPool *d = HOST(NvnDescPool, guest_pool);
     if (!d || !d->entries || id < 0 || id >= d->count) return NULL;
-    return ((NvnTexEntry *)d->entries)[id].tex;
+    return __atomic_load_n(&((NvnTexEntry *)d->entries)[id].tex, __ATOMIC_ACQUIRE);
 }
 
 static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, int count, size_t entry, NvnDescPool **reg) {
@@ -577,9 +872,11 @@ static void register_texture(NvnArgs *na_) {
     int id = (int)A(1);
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
-    e->tex = HOST(NvnTexture, A(2));
+    NvnTexture *new_texture = HOST(NvnTexture, A(2));
+    __atomic_store_n(&e->tex, new_texture, __ATOMIC_RELEASE);
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
+    texslot_history_register(e, d, id, new_texture);
 }
 NVN(nvnTexturePoolRegisterTexture) { (void)c; register_texture(na_); }
 NVN(nvnTexturePoolRegisterImage) { (void)c; register_texture(na_); }

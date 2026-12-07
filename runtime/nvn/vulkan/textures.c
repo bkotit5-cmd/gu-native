@@ -1800,7 +1800,37 @@ static const VkComponentMapping IDENTITY = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_CO
 
 // render: attachment view (one level, one layer). Otherwise a sampled view of type want_textype (TEXTYPE_*),
 // with the NVN component swizzle, converting between compatible types.
+typedef struct {
+    int stage, slot;
+    uint64_t handle;
+    uint32_t pool_index, guest_thread;
+    const void *pool, *entry, *pool_texture;
+} TexViewDiagContext;
+
+extern bool nvn_texslot_diag_enabled(void);
+extern uint64_t nvn_texslot_uptime_ns(void);
+extern bool nvn_texture_slot_diag(const void *entry, uint64_t *sequence, uint64_t *uptime_ns, uint32_t *thread_id,
+                                  uint64_t *current_id, int *current_live, const void **previous_texture,
+                                  uint64_t *previous_id, uint32_t *previous_width, uint32_t *previous_height,
+                                  uint32_t *previous_depth, uint32_t *previous_target, uint32_t *previous_format,
+                                  int *previous_live_at_replace, int *previous_live_now);
+
+static VkImageView vk_view_context(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype,
+                                   const TexViewDiagContext *diag);
+
 VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype) {
+    return vk_view_context(t, v, has_view, render, want_textype, NULL);
+}
+
+VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
+                            int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
+                            const void *pool_texture, uint32_t guest_thread, const void *entry) {
+    TexViewDiagContext diag = {stage, slot, handle, pool_index, guest_thread, pool, entry, pool_texture};
+    return vk_view_context(t, v, has_view, false, want_textype, &diag);
+}
+
+static VkImageView vk_view_context(NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype,
+                                   const TexViewDiagContext *diag) {
     TexBackend *b = vk_tex(t, render);
     if (b->stand_in) return render ? VK_NULL_HANDLE : vk_dummy_view(want_textype);  // (no image of its own: stand_in)
     if (!has_view) v = NULL;
@@ -1871,9 +1901,38 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
         return vk_image_view(b, want, fmt, lv0, nlv, ly0 + 6 <= b->layers ? ly0 : 0, 6, sw, aspect);
     if (want == VK_IMAGE_VIEW_TYPE_1D_ARRAY && have == VK_IMAGE_VIEW_TYPE_1D)
         return vk_image_view(b, want, fmt, lv0, nlv, 0, 1, sw, aspect);
-    static int nlog;
-    if (nlog++ < 30) LOG("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n", want, have, t->width,
-                         t->height, t->depth, t->target, t->format, b->layers);
+    static _Atomic uint32_t mismatch_count;
+    uint32_t mismatch = atomic_fetch_add_explicit(&mismatch_count, 1, memory_order_relaxed) + 1;
+    if (nvn_texslot_diag_enabled()) {
+        if (mismatch <= 200 || (mismatch & (mismatch - 1)) == 0) {
+            uint64_t reg_sequence = 0, reg_uptime = 0, current_id = 0, previous_id = 0;
+            uint32_t reg_thread = 0, previous_w = 0, previous_h = 0, previous_d = 0;
+            uint32_t previous_target = 0, previous_format = 0;
+            const void *previous_texture = NULL;
+            int current_live = 0, previous_live_at_replace = 0, previous_live_now = 0;
+            bool history = diag && nvn_texture_slot_diag(diag->entry, &reg_sequence, &reg_uptime, &reg_thread,
+                &current_id, &current_live, &previous_texture, &previous_id, &previous_w, &previous_h, &previous_d,
+                &previous_target, &previous_format, &previous_live_at_replace, &previous_live_now);
+            uint64_t uptime = nvn_texslot_uptime_ns();
+            uint64_t age_ms = history && uptime >= reg_uptime ? (uptime - reg_uptime) / 1000000ull : 0;
+            LOG("[tex] type mismatch #%u want=%d have=%d stage=%d slot=%d handle=%016llx pool=%p tic=%u entry=%p "
+                "pool_tex=%p view_tex=%p guest_thread=%x tex=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d "
+                "gpu_owned=%u dynamic=%u history=%u reg=%llu age_ms=%llu reg_thread=%x current_id=%llu current_live=%d "
+                "prev_tex=%p prev_id=%llu prev=%ux%ux%u target=%u fmt=%#x prev_live_at_replace=%d prev_live_now=%d uptime_ms=%llu\n",
+                mismatch, want, have, diag ? diag->stage : -1, diag ? diag->slot : -1,
+                (unsigned long long)(diag ? diag->handle : 0), diag ? diag->pool : NULL,
+                diag ? diag->pool_index : 0, diag ? diag->entry : NULL, diag ? diag->pool_texture : NULL,
+                (void *)t, t->width, t->height, t->depth, t->target, t->format, b->layers, (int)b->base_type,
+                b->gpu_owned, b->dynamic, history, (unsigned long long)reg_sequence, (unsigned long long)age_ms,
+                reg_thread, (unsigned long long)current_id, current_live, previous_texture,
+                (unsigned long long)previous_id, previous_w, previous_h, previous_d, previous_target, previous_format,
+                previous_live_at_replace, previous_live_now, (unsigned long long)(uptime / 1000000ull));
+        }
+    } else {
+        static int nlog;
+        if (nlog++ < 30) LOG("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n",
+                             want, have, t->width, t->height, t->depth, t->target, t->format, b->layers);
+    }
     return vk_dummy_view(want_textype);
 }
 

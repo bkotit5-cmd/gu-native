@@ -45,6 +45,10 @@
 #include "bcn_gpu.h"
 #include "vk.h"
 #include "../../touch.h"
+
+VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
+                            int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
+                            const void *pool_texture, uint32_t guest_thread, const void *entry);
 #ifndef __ANDROID__
 #include "../../hle/mousemenu.h"
 #endif
@@ -5696,7 +5700,9 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
         if (e->tex) {
             if (ps1_level) tb = e->tex->backend;
-            view = vk_view(g_fsr_on ? vk_fsr_map(e->tex, false) : e->tex, &e->view, e->has_view, false, stx->type);  // (FSR)
+            view = vk_view_sampled(g_fsr_on ? vk_fsr_map(e->tex, false) : e->tex, &e->view, e->has_view,
+                                   stx->type, stage, slot, h, tic, st.tpool, e->tex,
+                                   kernel_current_thread_handle(), e);  // (FSR)
             for (int k = 0; k < nfeedback; k++)
                 if (e->tex == feedback_tex[k] && (stx->type == TEXTYPE_2D || stx->type == TEXTYPE_2D_ARRAY)) {
                     if (stx->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);  // (as a copy's has always been)
