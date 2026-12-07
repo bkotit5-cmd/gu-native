@@ -3744,10 +3744,10 @@ void gather_rows(std::vector<Row> &r) {
                           "demás queda. Apagado: un objeto cada vez, como lo hace el juego.");
 }
 void reset_gather() { s.draft.gather_all = config_defaults().gather_all; }
-// The qol group's places (MENU.md 3.3, 3.5, 3.6): Send all under After a quest on Gameplay; the import on DLC and event
-// quests and the shortcut on System (Android: a desktop's has no such screens, its README says where the files go)
-MENU_ENTRY("internal/gameplay", 65, gather_rows, reset_gather);
-MENU_ENTRY("internal/gameplay", 70, rewards_rows, reset_rewards);
+// The former Gameplay-page entries stay available under Graphics & Audio > Advanced. Imports remain under DLC and event
+// quests, and the shortcut remains under System (Android: a desktop has no such screens).
+MENU_ENTRY("graphics/advanced", 110, gather_rows, reset_gather);
+MENU_ENTRY("graphics/advanced", 120, rewards_rows, reset_rewards);
 #ifdef __ANDROID__
 MENU_ENTRY("mods/dlc", 10, extra_import_row);
 MENU_ENTRY("system", 75, shortcut_row);
@@ -3756,6 +3756,7 @@ MENU_ENTRY("system", 75, shortcut_row);
 // games (runtime/hle/flexcancel.c; MH4U for Android has the same option and name, on the same page: MENU.md 3.3).
 // Off: the whole flex, as the game does it.
 void flex_row(std::vector<Row> &r) {
+    header(r, "comforts.header", tr("Comforts"));
     add_bool(r, "comforts.flex", en_es("Move to skip the flex", "Moverse corta la pose"), &s.draft.flex_cancel,
              ini("FlexCancel"));
     r.back().help = en_es("After a potion, a drink or a steak, moving, rolling or any other action ends the flex at once, "
@@ -3766,7 +3767,7 @@ void flex_row(std::vector<Row> &r) {
                           "si te quedas quieto, la pose se ve entera. Apagado: la pose entera, como lo hace el juego.");
 }
 void reset_flex() { s.draft.flex_cancel = config_defaults().flex_cancel; }
-MENU_ENTRY("internal/gameplay/comforts", 20, flex_row, reset_flex);
+MENU_ENTRY("graphics/advanced", 130, flex_row, reset_flex);
 // ---------------------------------------------------------------- the pages and their entries (MENU.md)
 // Each option of the menu, as an entry on its page; the pages one level down, each with its row's place on the page
 // above. Other options join with a MENU_ENTRY of their own (MENU.md: the places kept for 1.0's)
@@ -3777,8 +3778,6 @@ MENU_PAGE("controls/keys", "Keyboard and mouse", "controls", 100);
 MENU_PAGE("graphics/picture", "Picture and sound", "graphics", 80);
 MENU_PAGE("graphics/screen", "Screen and HUD", "graphics", 90);
 MENU_PAGE("graphics/advanced", "Advanced", "graphics", 100);
-MENU_PAGE("internal/gameplay/health", "Monster health", "internal/gameplay", 50);
-MENU_PAGE("internal/gameplay/comforts", "Comforts", "internal/gameplay", 90);
 MENU_PAGE("multiplayer/chat", "Chat", "multiplayer", 40);  // (1.0: the chat group's, S32)
 MENU_PAGE("multiplayer/friends", "Friends", "multiplayer", 50);
 // (1.0: the cross group's, S36; its row's value says what online play goes through now)
@@ -4667,7 +4666,7 @@ void reset_hunt_aids() {
     c.monster_bars = f.monster_bars;
     c.experimental_monster_bars = f.experimental_monster_bars;
 }
-MENU_ENTRY("internal/hunting", 95, hunt_aids_rows, reset_hunt_aids);
+MENU_ENTRY("graphics/advanced", 160, hunt_aids_rows, reset_hunt_aids);
 // Graphics & Audio > Advanced
 #ifdef __ANDROID__
 void rows_graphics_advanced_20(std::vector<Row> &r) {  // (an Adreno on a Vulkan 1.1 driver: device.c msaa_floor)
@@ -4773,14 +4772,16 @@ void rows_graphics_advanced_100(std::vector<Row> &r) {
 void reset_graphics_advanced_100() { s.draft.rewards_no_limit = config_defaults().rewards_no_limit; }
 MENU_ENTRY("graphics/advanced", 100, rows_graphics_advanced_100, reset_graphics_advanced_100);
 
-// ---- Gameplay
+// ---- Former Gameplay-page settings (now Graphics & Audio > Advanced)
 void rows_gameplay_40(std::vector<Row> &r) {
+    header(r, "gameplay.header", tr("Gameplay"));
     add_bool(r, "bonus", "Bonus content", &s.draft.bonus_content, ini("BonusContent"));
 }
 void reset_gameplay_40() { s.draft.bonus_content = config_defaults().bonus_content; }
-MENU_ENTRY("internal/gameplay", 40, rows_gameplay_40, reset_gameplay_40);
+MENU_ENTRY("graphics/advanced", 140, rows_gameplay_40, reset_gameplay_40);
 // Gameplay > Monster health
 void rows_gameplay_health_10(std::vector<Row> &r) {
+    header(r, "hp.header", tr("Monster health"));
     Config &c = s.draft;
     for (int i = 0; i < 4; i++)
         number(r, "hp." + std::to_string(i), std::to_string(i + 1) + " " + tr(i == 0 ? "Hunter" : "Hunters"), &c.hp.scale[i],
@@ -4850,7 +4851,7 @@ void reset_gameplay_health_10() {
     s.draft.hp = config_defaults().hp;
     quest_keys();
 }
-MENU_ENTRY("internal/gameplay/health", 10, rows_gameplay_health_10, reset_gameplay_health_10);
+MENU_ENTRY("graphics/advanced", 150, rows_gameplay_health_10, reset_gameplay_health_10);
 
 // ---- Multiplayer: the internet first (a hub server, the default one already set), then the local network
 void rows_multiplayer_10(std::vector<Row> &r) {
