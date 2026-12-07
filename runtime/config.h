@@ -208,7 +208,7 @@ typedef struct {
                               // up by its nearest pixels (Sharp, 1) instead of linearly (Smooth, 0: the default, as before);
                               // FSR off only (nvn/vulkan/fsr.c scale_to_stand, exec.c vk_present_draw)
     // The hunting aids (1.0.1, the owner's; runtime/hunt_aids.h, hle/huntaids.c, hunt_overlay.cpp; Graphics & Audio >
-    // Screen and HUD), each off by default (0: nothing in CONFIG_DEFAULT_VALUES)
+    // Advanced), each off by default (0: nothing in CONFIG_DEFAULT_VALUES)
     int monsters_on_map;      // [Hunting Aids] MonstersOnMap: the large monsters on the game's maps from a quest's start, as
                               // if marked (in quests hunted alone)
     int damage_numbers;       // [Hunting Aids] DamageNumbers: each hit's damage as a number over the monster
