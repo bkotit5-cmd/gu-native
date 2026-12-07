@@ -4628,7 +4628,7 @@ void hunt_aids_rows(std::vector<Row> &r) {
                           "fondo.");
     add_bool(r, "hunt.bars", en_es("Monster health bars", "Barra de vida de los monstruos"), &s.draft.monster_bars,
              ini("MonsterHealthBars"));
-    add_bool(r, "hunt.bars.experimental", en_es("Experimental thin monster bars", "Barras finas experimentales"),
+    add_bool(r, "hunt.bars.experimental", en_es("Wilds-style monster health bars", "Barras de vida estilo Wilds"),
              &s.draft.experimental_monster_bars, ini("ExperimentalMonsterBars"));
     r.back().help = en_es(
         "Uses an alternate animated, wave-line design for large-monster health bars. It reads the same health and name "
