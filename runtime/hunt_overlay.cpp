@@ -303,11 +303,27 @@ void experimental_bars(ImDrawList *dl, const HuntView &v, const Pic &p, float w,
             dl->AddLine(ImVec2(x + rounding, y + bh - 1.f), ImVec2(x + bw - rounding, y + bh - 1.f),
                         alpha_of(IM_COL32(111, 91, 62, 210), a), 1.f);
         }
-        // Small diamond ornament from the same frame atlas, fitted into the left end-cap.
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 5, 161, 152, 152,
-                                    ImVec2(x + 2.f, y + 2.f),
-                                    ImVec2(x + bh - 2.f, y + bh - 2.f),
-                                    alpha_of(IM_COL32(255, 255, 255, 255), a));
+        // Small diamond ornament from the frame atlas. Keep a procedural equivalent so a
+        // public build without the private reference atlas still has a finished end-cap.
+        const ImVec2 emblem_min(x + 2.f, y + 2.f), emblem_max(x + bh - 2.f, y + bh - 2.f);
+        const bool atlas_emblem = wilds_hud_atlas_draw_region(
+            dl, WHA_FRAMES, 5, 161, 152, 152, emblem_min, emblem_max,
+            alpha_of(IM_COL32(255, 255, 255, 255), a));
+        if (!atlas_emblem) {
+            const ImVec2 c(x + bh * .50f, y + bh * .50f);
+            const float rx = bh * .22f, ry = bh * .29f;
+            const ImU32 gold = alpha_of(IM_COL32(218, 184, 121, 235), a);
+            const ImU32 pale = alpha_of(IM_COL32(247, 229, 186, 225), a);
+            const ImVec2 top(c.x, c.y - ry), right(c.x + rx, c.y);
+            const ImVec2 bottom(c.x, c.y + ry), left(c.x - rx, c.y);
+            dl->AddLine(top, right, gold, std::max(1.f, bh * .045f));
+            dl->AddLine(right, bottom, gold, std::max(1.f, bh * .045f));
+            dl->AddLine(bottom, left, gold, std::max(1.f, bh * .045f));
+            dl->AddLine(left, top, gold, std::max(1.f, bh * .045f));
+            dl->AddLine(ImVec2(c.x, top.y + bh * .055f), ImVec2(c.x, bottom.y - bh * .055f),
+                        pale, std::max(.8f, bh * .025f));
+            dl->AddCircleFilled(c, std::max(1.f, bh * .045f), pale);
+        }
 
         const float value_width = std::min(bw * .25f, label_size * 5.4f);
         const float name_width = std::max(0.f, bw - 2.f * pad - value_width - pad);
