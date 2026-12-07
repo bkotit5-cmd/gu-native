@@ -57,6 +57,9 @@ static uint32_t g_local_seq, g_last_sent_seq, g_session_nonce;
 static uint32_t g_peer_nonce[4];
 static uint64_t g_last_hello, g_last_motion_send, g_local_changed_at;
 static LastPlay g_last_play[4];
+static uint32_t g_wait_logged_seq[4];
+static uint8_t g_wait_logged_reason[4];
+enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION };
 
 static bool movesync_log_enabled(void) {
     return g_log_override_set ? g_log_override : config_live_movesync_log() != 0;
@@ -240,9 +243,15 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
     pthread_mutex_unlock(&g_lock);
 }
 
+// The outer hook is transparent. Capture occurs at the original-function boundary, after plugin wrappers
+// have adjusted arguments and just before the game function consumes them.
 static void motion_play(Cpu *c) {
+    fnhook_call_next(c, FN_MOTION);
+}
+
+static void motion_observe_original(Cpu *c) {
     // FN_MOTION(player, 0, motion_id, 0, 0, frame, playback_rate).
-    // Motion ID and frame/rate are sampled before calling the next hook/original.
+    // A plugin that rewrites r2 or stack arguments and calls its original trampoline is observed here.
     uint32_t pl = c->r[0], motion = c->r[2], frame_bits = 0, rate_bits = to_bits(1.0f);
     bool args_ok = stack_word(c, 1, &frame_bits) && stack_word(c, 2, &rate_bits);
     float frame = args_ok ? from_bits(frame_bits) : 0.0f;
@@ -252,8 +261,8 @@ static void motion_play(Cpu *c) {
     uint64_t now = plat_now_ns();
 
     if (slot >= 0 && (motion == 0xffffu ||
-        (motion <= 0xffffu && args_ok && finite_float(frame) && finite_float(rate) && frame >= -1.0f && frame <= 100000.0f &&
-         rate >= -8.0f && rate <= 8.0f))) {
+        (motion <= 0xffffu && args_ok && finite_float(frame) && finite_float(rate) &&
+         frame >= -1.0f && frame <= 100000.0f && rate >= -8.0f && rate <= 8.0f))) {
         LastPlay last = {true, motion, frame, rate, now};
         pthread_mutex_lock(&g_lock);
         g_last_play[slot] = last;
@@ -274,7 +283,6 @@ static void motion_play(Cpu *c) {
         }
         pthread_mutex_unlock(&g_lock);
     }
-    fnhook_call_next(c, FN_MOTION);
 }
 
 static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
@@ -314,6 +322,8 @@ void movesync_tick(Cpu *c) {
         memset(g_last_applied, 0, sizeof g_last_applied);
         memset(g_peer_nonce, 0, sizeof g_peer_nonce);
         memset(g_last_play, 0, sizeof g_last_play);
+        memset(g_wait_logged_seq, 0, sizeof g_wait_logged_seq);
+        memset(g_wait_logged_reason, 0, sizeof g_wait_logged_reason);
         g_local.valid = false;
         g_local_changed_at = 0;
         pthread_mutex_unlock(&g_lock);
@@ -335,6 +345,8 @@ void movesync_tick(Cpu *c) {
     for (int i = 0; i < 4; i++) {
         compatible[i] = g_peer_compatible[i] && g_peer_seen[i] && now - g_peer_seen[i] <= PEER_TIMEOUT_NS;
         if (g_peer_seen[i] && !compatible[i]) {
+            if (movesync_log_enabled())
+                LOG("[movesync] peer slot=%d timed out; compatibility handshake expired\n", i);
             g_peer_seen[i] = 0;
             g_peer_compatible[i] = false;
             g_pending[i].valid = false;
@@ -352,7 +364,11 @@ void movesync_tick(Cpu *c) {
     if (have_peer && local.valid && local_changed_at && now >= local_changed_at &&
         now - local_changed_at <= MOTION_RETRY_NS &&
         (local.seq != g_last_sent_seq || !g_last_motion_send || now - g_last_motion_send >= MOTION_SEND_NS)) {
+        bool new_sequence = local.seq != g_last_sent_seq;
         send_motion(me, &local);
+        if (new_sequence && movesync_log_enabled())
+            LOG("[movesync] TX slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                me, local.act_st, local.act_no, local.motion, local.frame, local.rate, local.seq);
         g_last_sent_seq = local.seq;
         g_last_motion_send = now;
     }
@@ -373,8 +389,29 @@ void movesync_tick(Cpu *c) {
         }
 
         uint32_t pl = player_for_slot(slot);
-        if (!pl) continue;
-        if (LD16(pl + PL_ACT_ST) != s.act_st || LD16(pl + PL_ACT_NO) != s.act_no) continue;
+        if (!pl) {
+            if (movesync_log_enabled() &&
+                (g_wait_logged_seq[slot] != s.seq || g_wait_logged_reason[slot] != WAIT_REMOTE_PLAYER)) {
+                LOG("[movesync] WAIT slot=%d seq=%u: remote hunter object is not ready\n", slot, s.seq);
+                g_wait_logged_seq[slot] = s.seq;
+                g_wait_logged_reason[slot] = WAIT_REMOTE_PLAYER;
+            }
+            continue;
+        }
+        uint16_t remote_act_st = LD16(pl + PL_ACT_ST);
+        uint16_t remote_act_no = LD16(pl + PL_ACT_NO);
+        if (remote_act_st != s.act_st || remote_act_no != s.act_no) {
+            if (movesync_log_enabled() &&
+                (g_wait_logged_seq[slot] != s.seq || g_wait_logged_reason[slot] != WAIT_REMOTE_ACTION)) {
+                LOG("[movesync] WAIT slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u\n",
+                    slot, s.seq, remote_act_st, remote_act_no, s.act_st, s.act_no);
+                g_wait_logged_seq[slot] = s.seq;
+                g_wait_logged_reason[slot] = WAIT_REMOTE_ACTION;
+            }
+            continue;
+        }
+        g_wait_logged_seq[slot] = 0;
+        g_wait_logged_reason[slot] = WAIT_NONE;
 
         pthread_mutex_lock(&g_lock);
         LastPlay seen = g_last_play[slot];
@@ -387,6 +424,8 @@ void movesync_tick(Cpu *c) {
                 g_pending[slot].valid = false;
             }
             pthread_mutex_unlock(&g_lock);
+            if (movesync_log_enabled())
+                LOG("[movesync] SKIP slot=%d seq=%u: remote motion already matches\n", slot, s.seq);
             continue;  // the matching mod already played this remote motion
         }
         if (apply_motion(c, pl, &s)) {
@@ -398,6 +437,8 @@ void movesync_tick(Cpu *c) {
                 g_pending[slot].valid = false;
             }
             pthread_mutex_unlock(&g_lock);
+        } else if (movesync_log_enabled()) {
+            LOG("[movesync] APPLY_FAIL slot=%d seq=%u: guest stack is not writable\n", slot, s.seq);
         }
     }
 }
@@ -431,6 +472,12 @@ void movesync_init(void) {
     uint32_t hook = hle_register("movesync:motion", motion_play);
     if (!fnhook_set_outer(FN_MOTION, hook)) {
         LOG("[movesync] could not install the motion hook at %08x; visual sync disabled\n", FN_MOTION);
+        g_has_mods = false;
+        return;
+    }
+    if (!fnhook_set_observer(FN_MOTION, motion_observe_original)) {
+        fnhook_set_outer(FN_MOTION, 0);
+        LOG("[movesync] could not install the final-motion observer at %08x; visual sync disabled\n", FN_MOTION);
         g_has_mods = false;
         return;
     }

@@ -12,7 +12,7 @@ The normal MHGU network protocol continues to own player placement, action updat
 - A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
 - The hunter's current action state and action number, used as a safety gate
 
-The receiving game applies the motion through the same game motion function to its remote hunter object. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
+The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. This also observes wrappers that call the original through the port's function-hook trampoline, rather than only seeing the wrapper's unmodified input. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
 
 The channel works over the port's virtual UDP transport, so it can use Local Play and supported crossplay transports without depending on F_AUX.
 
@@ -38,7 +38,7 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Enable **System > Your game > MoveSync log** to record the peer compatibility handshake, local and received motion events, stale packet drops, and remote motion applications. This toggle is independent of Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override.
+Enable **System > Your game > MoveSync log** to record the peer compatibility handshake, local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. This toggle is independent of Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
 
 A useful two-player test is:
 

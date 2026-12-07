@@ -309,7 +309,9 @@ uint8_t g_fnhook[HLE_BASE >> 5];
 #define MAX_HOOKS 1024
 static struct { uint32_t addr, detour, outer; } hooks[MAX_HOOKS];
 static struct { uint32_t at, addr; bool original; } tramps[MAX_HOOKS];
-static int nhooks, ntramps;
+#define MAX_HOOK_OBSERVERS 32
+static struct { uint32_t addr; HostFn fn; } hook_observers[MAX_HOOK_OBSERVERS];
+static int nhooks, ntramps, nhook_observers;
 static pthread_mutex_t hook_lock = PTHREAD_MUTEX_INITIALIZER;
 // The next entry of this function runs it (the hook's original). Kept in the Cpu's spare bytes, not in a __thread
 // variable (emulated TLS on Android 9): each guest thread has its own Cpu.
@@ -369,6 +371,39 @@ bool fnhook_set_outer(uint32_t addr, uint32_t detour) {
     return true;
 }
 
+// A plugin wrapper may change FN_MOTION's registers/stack before calling its original trampoline.
+// This observer sees the final arguments at the original function boundary.
+bool fnhook_set_observer(uint32_t addr, HostFn observer) {
+    if (!observer || addr >= HLE_BASE || !dispatch_lookup(addr)) return false;
+    pthread_mutex_lock(&hook_lock);
+    int i = 0;
+    while (i < nhook_observers && hook_observers[i].addr != addr) i++;
+    if (i == nhook_observers && nhook_observers == MAX_HOOK_OBSERVERS) {
+        pthread_mutex_unlock(&hook_lock);
+        LOG("[hook] too many original-call observers (%d): %08x is not observed\n", MAX_HOOK_OBSERVERS, addr);
+        return false;
+    }
+    if (i == nhook_observers) {
+        hook_observers[i].addr = addr;
+        __atomic_store_n(&hook_observers[i].fn, observer, __ATOMIC_RELEASE);
+        __atomic_store_n(&nhook_observers, nhook_observers + 1, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&hook_observers[i].fn, observer, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&hook_lock);
+    return true;
+}
+
+static void fnhook_observe_original(Cpu *c, uint32_t addr) {
+    int n = __atomic_load_n(&nhook_observers, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++) {
+        if (hook_observers[i].addr != addr) continue;
+        HostFn fn = __atomic_load_n(&hook_observers[i].fn, __ATOMIC_ACQUIRE);
+        if (fn) fn(c);
+        return;
+    }
+}
+
 uint32_t fnhook_get(uint32_t addr) {
     int n = __atomic_load_n(&nhooks, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++)
@@ -407,6 +442,7 @@ void fnhook_call_next(Cpu *c, uint32_t addr) {
 }
 
 void fnhook_call_original(Cpu *c, uint32_t addr) {
+    fnhook_observe_original(c, addr);  // final arguments, before the original mutates Cpu
     if (interpreted(addr)) {  // (its code was changed: dispatch_interpret)
         c->pc = addr;
         interp_run(c);
