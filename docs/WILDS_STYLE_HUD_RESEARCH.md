@@ -60,7 +60,7 @@ these components:
 
 | Component | Evidence / behaviour described in the binary | Port status |
 |---|---|---|
-| Hunter health and stamina | Wavy health and stamina strands, recoverable HP, heal fill, low-health shake, hit-wave flare, low/empty stamina colour and flash | Not ported; HP/stamina source offsets still need validation |
+| Hunter health and stamina | Wavy health and stamina strands, recoverable HP, heal fill, low-health shake, hit-wave flare, low/empty stamina colour and flash | Ported to `HunterHUD`; in-game scale validation still required |
 | Quest timer | Remaining quest time shown as digits in place of the game's clock | Not ported |
 | Party list | Larger hunter names, dark outline, animated green HP strand, health marker and full-health track | Not ported; original party HUD draw data needs analysis |
 | Status ailments | Poison/fire read from the party status icon; cold was explicitly not recognised yet | Not ported |
@@ -90,6 +90,8 @@ to redistribute the artwork or copied implementation.
 
 ## Relevant existing renderer architecture
 
+The supplied APK's `huntaids_frame` disassembly recovers three 16-bit fields read through `weapon_hunter()`: offsets `+0x13D6`, `+0x13D8`, and `+0x13DA`. The APK's `HUDTestDebug` help labels the raw values as HP, red HP, and stamina. The port uses those hunter fields—not the monster status block—and validates them against the GU 0..150 range before publishing them to the overlay.
+
 The current `gu-native` branch already has three useful foundations:
 
 1. `runtime/hle/huntaids.c` reads large-monster HP, maximum HP, current zone and
@@ -102,12 +104,7 @@ The current `gu-native` branch already has three useful foundations:
    original HUD draw pieces. This is the foundation for later work on the actual hunter
    HUD rather than placing an unrelated static picture over the screen.
 
-The existing code does **not** expose a validated hunter HP/stamina reader in the same
-way it exposes monster HP. `runtime/hle/presence.c` provides player name, HR, weapon
-type, and zone, but not the hunter's health and stamina values. The reference APK's
-debug description says its test panel reads HP, red HP, stamina and time; the actual
-field offsets and update semantics have not yet been recovered with enough confidence
-to reuse them.
+`runtime/hle/presence.c` still provides identity, HR, weapon type, and zone only. The new `HunterHUD` reader is separate: it calls the already validated `weapon_hunter()` helper, reads the three status halfwords recovered from the reference APK, and derives hit/heal timing from per-frame HP changes. The renderer is clean-room procedural; no APK artwork or native code is copied.
 
 For party health, the binary description specifically says that the wavy lines are
 derived from the game's own party bars. This points toward intercepting or reconstructing
@@ -115,7 +112,7 @@ the existing HUD draw data instead of assuming a player HP field offset.
 
 ## Implementation in this branch
 
-The first isolated slice is **Experimental thin monster bars**. Its controls are available under **Graphics & Audio > Advanced** alongside the other settings retained from removed internal pages.
+The first isolated slice is **Experimental thin monster bars**. Its controls are available under **Graphics & Audio > Advanced** alongside the other settings retained from removed internal pages. The **HunterHUD** slice now reads and renders the local hunter's HP, recoverable red HP, stamina, heal flash, and damage hit-wave.
 
 - New INI setting: `[Hunting Aids] ExperimentalMonsterBars = Off`.
 - New live setting: `config_live_experimental_monster_bars()`.
@@ -191,13 +188,21 @@ pieces. The trace is diagnostic data only; it does not modify game memory.
    and the rules for hiding the original pieces are validated.
 5. Profile the added draw work on Android, including 60/90 FPS and lower-end GPUs.
 
+## Hunter HUD port details
+
+- INI switch: `[Hunting Aids] HunterHUD = Off`; the visible control is under **Graphics & Audio > Advanced > Hunting aids**.
+- Enabling it suppresses only the original `HP_BARS` HUD group (layer 103, x >= 98, y < 36). Clock, weapon gauges, party plates, map, item bar and Hunter Arts are untouched.
+- The overlay is anchored to `HP_BARS`, so it follows the existing HUD move/size/hidden editor state. It draws a travelling green HP strand, persistent red recoverable HP, transient grey heal fill, low-health shake, a damage-proportional spiked hit-wave, and a straight orange/red stamina strand with an empty-state flash.
+- The reader is game-thread only and `HuntView` carries a snapshot to the renderer. `MHGU_HUNTER_HUD_LOG=1` logs raw values when they change for device-side validation.
+- The current normalization ceiling is 150 for HP and stamina. The exact live scales with quests, meals and other modifiers still need device-side calibration before claiming pixel-perfect parity.
+
 ## Validation status
 
 - APK archive and ELF inspected statically.
 - Four embedded PNG payloads extracted and visually inspected in the analysis workspace.
 - No APK code has been run.
-- Source inspection confirms that either the classic or Wilds-style bar setting activates the existing monster-data path and the shared HUD-editor rectangle.
-- The new branch code has not yet been compiled or tested on a device.
+- Source inspection confirms that either the classic or Wilds-style monster-bar setting activates the existing monster-data path and shared HUD-editor rectangle.
+- The HunterHUD reader, procedural renderer, Advanced-page switch, live config publish, and original HP/stamina draw suppression are implemented in this branch. The new code has not yet been compiled or tested on a device.
 - The user has not requested a build; no CI workflow has been triggered.
 
 ## Branch and asset boundary

@@ -236,6 +236,7 @@ typedef struct {
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
     int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
     int experimental_monster_bars; // [Hunting Aids] ExperimentalMonsterBars: alternate procedural monster HP bar renderer
+    int hunter_hud; // [Hunting Aids] HunterHUD: replace the game's hunter HP/stamina bars with the Wilds-style HUD
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -435,6 +436,7 @@ void config_live_test(const Config *c);  // (config.c: a test run's overrides of
 void config_live_ldn(char *server, size_t server_size, char *key, size_t key_size);  // [Multiplayer] Server, Key
 int config_live_online_notice(void);  // [Multiplayer] OnlineNoticeShown
 int config_live_lag_compensation(void);  // [Multiplayer] LagCompensation
+int config_live_hunter_hud(void);        // [Hunting Aids] HunterHUD
 int config_live_sharpen_cancel(void);
 int config_live_rewards_no_limit(void);
 int config_live_end_wait(void);

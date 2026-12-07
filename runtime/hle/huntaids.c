@@ -60,6 +60,9 @@
 #include "../hunt_aids.h"
 #include "../romfs.h"
 
+// weapon_hunter() validates the active local hunter through the game's player/vtable chain.
+extern uint32_t weapon_hunter(void);
+
 #define G_SENEMY      0x1a51fe0u  // sEnemy *: +0x1c the ten monsters
 #define G_SCAMERA     0x2326504u  // sCamera * (sFestaCamera)
 #define G_GAMECONTROL 0x1a8ca48u  // sGameControl *: +0x4c the town (0xff in a quest), +0x30 our player slot, +0xa5
@@ -105,6 +108,20 @@ static uint32_t g_next_id = 1;
 static HuntView g_view;  // this frame's (huntaids_view)
 static bool g_view_any, g_touched;  // (g_touched: something of a quest is remembered, or a timer is ours)
 static int g_log = -1;
+
+// Recovered from the supplied MHGW APK's ARM64 huntaids_frame: three 16-bit values
+// read through weapon_hunter(), separate from the monster status block.
+#define HUNTER_HP             0x13d6u
+#define HUNTER_RECOVERABLE_HP 0x13d8u
+#define HUNTER_STAMINA        0x13dau
+#define HUNTER_STATUS_MAX     150
+#define HUNTER_HEAL_FLASH_NS  650000000ull
+static uint32_t g_hunter_status_ptr;
+static int g_hunter_last_hp, g_hunter_last_red, g_hunter_last_stamina;
+static int g_hunter_hit_damage, g_hunter_heal_amount;
+static uint64_t g_hunter_hit_ns, g_hunter_heal_ns;
+static bool g_hunter_status_seen;
+static int g_hunter_status_log = -1;
 
 // ---- the names
 typedef struct { char *data; char **str; int n; } Gmd;
@@ -236,6 +253,77 @@ static void forget(void) {
     memset(g_slot, 0, sizeof g_slot);
     g_nnum = 0;
     g_touched = false;
+    g_hunter_status_ptr = 0;
+    g_hunter_status_seen = false;
+    g_hunter_hit_damage = g_hunter_heal_amount = 0;
+    g_hunter_hit_ns = g_hunter_heal_ns = 0;
+}
+
+// Read the local hunter once per game update. The APK's HUDTestDebug text identifies the
+// three fields as HP, red/recoverable HP, and stamina. Reject loading/uninitialised values.
+static void hunter_hud_read(HuntView *view, uint64_t now) {
+    if (!config_live_hunter_hud()) {
+        g_hunter_status_seen = false;
+        g_hunter_status_ptr = 0;
+        g_hunter_hit_damage = g_hunter_heal_amount = 0;
+        g_hunter_hit_ns = g_hunter_heal_ns = 0;
+        return;
+    }
+    uint32_t hunter = weapon_hunter();
+    if (!sane(hunter)) {
+        g_hunter_status_seen = false;
+        g_hunter_status_ptr = 0;
+        return;
+    }
+    const int hp = (int)LD16(hunter + HUNTER_HP);
+    const int red = (int)LD16(hunter + HUNTER_RECOVERABLE_HP);
+    const int stamina = (int)LD16(hunter + HUNTER_STAMINA);
+    if (hp > HUNTER_STATUS_MAX || red > HUNTER_STATUS_MAX || stamina > HUNTER_STATUS_MAX) {
+        g_hunter_status_seen = false;
+        g_hunter_status_ptr = 0;
+        if (g_hunter_status_log < 0)
+            g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;
+        if (g_hunter_status_log) LOG("[hunt/hud] ignored out-of-range status: hp=%d red=%d stamina=%d\n", hp, red, stamina);
+        return;
+    }
+    const bool same_hunter = g_hunter_status_seen && g_hunter_status_ptr == hunter;
+    const bool changed = !same_hunter || hp != g_hunter_last_hp || red != g_hunter_last_red || stamina != g_hunter_last_stamina;
+    if (!same_hunter) {
+        g_hunter_status_ptr = hunter;
+        g_hunter_status_seen = true;
+        g_hunter_hit_damage = g_hunter_heal_amount = 0;
+        g_hunter_hit_ns = g_hunter_heal_ns = 0;
+    } else {
+        if (hp < g_hunter_last_hp) {
+            g_hunter_hit_damage = g_hunter_last_hp - hp;
+            g_hunter_hit_ns = now;
+        } else if (hp > g_hunter_last_hp) {
+            g_hunter_heal_amount = hp - g_hunter_last_hp;
+            g_hunter_heal_ns = now;
+        }
+    }
+    g_hunter_last_hp = hp;
+    g_hunter_last_red = red;
+    g_hunter_last_stamina = stamina;
+    if (g_hunter_hit_ns && now >= g_hunter_hit_ns && now - g_hunter_hit_ns > HUNTER_HIT_WAVE_NS)
+        g_hunter_hit_damage = 0, g_hunter_hit_ns = 0;
+    if (g_hunter_heal_ns && now >= g_hunter_heal_ns && now - g_hunter_heal_ns > HUNTER_HEAL_FLASH_NS)
+        g_hunter_heal_amount = 0, g_hunter_heal_ns = 0;
+
+    view->hunter.hp = hp;
+    view->hunter.recoverable_hp = red;
+    view->hunter.stamina = stamina;
+    view->hunter.max_hp = HUNTER_STATUS_MAX;
+    view->hunter.max_stamina = HUNTER_STATUS_MAX;
+    view->hunter.hit_damage = g_hunter_hit_damage;
+    view->hunter.heal_amount = g_hunter_heal_amount;
+    view->hunter.hit_ns = g_hunter_hit_ns;
+    view->hunter.heal_ns = g_hunter_heal_ns;
+    view->hunter.valid = true;
+    if (g_hunter_status_log < 0)
+        g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;
+    if (g_hunter_status_log && changed)
+        LOG("[hunt/hud] hunter %08x: hp=%d red=%d stamina=%d\n", hunter, hp, red, stamina);
 }
 
 // p (world) on the game's picture this frame: x, y 0..1 from its left and top; false behind the camera
@@ -251,16 +339,19 @@ static bool project(const float v[16], const float pr[16], const float p[3], flo
 static void step(uint64_t now) {
     bool map = config_live_monsters_on_map(), numbers = config_live_damage_numbers();
     bool bars = config_live_monster_bars() || config_live_experimental_monster_bars();
+    bool hunter_hud = config_live_hunter_hud();
     g_view_any = false;
-    if (!map && !numbers && !bars) {
+    if (!map && !numbers && !bars && !hunter_hud) {
         if (g_touched) {  // (all turned off: our marks back, the rest forgotten, once)
             unmark_all();
             forget();
         }
+        memset(&g_view.hunter, 0, sizeof g_view.hunter);
         return;
     }
     if (!in_quest()) {
         if (g_touched) forget();
+        memset(&g_view.hunter, 0, sizeof g_view.hunter);
         return;
     }
     g_touched = true;
@@ -272,6 +363,8 @@ static void step(uint64_t now) {
     uint32_t sen = LD32(G_SENEMY);
     HuntView *v = &g_view;
     v->nnum = v->nbar = 0;
+    memset(&v->hunter, 0, sizeof v->hunter);
+    hunter_hud_read(v, now);
     for (int k = 0; sane(sen) && k < SLOTS; k++) {
         uint32_t en = LD32(sen + 0x1c + 4u * (uint32_t)k), info = sane(en) ? LD32(en + EN_INFO) : 0;
         if (!sane(info) || !large(en)) {
@@ -319,7 +412,7 @@ static void step(uint64_t now) {
         }
     }
     v->number_size = config_live_number_size(), v->number_colour = config_live_number_colour();
-    g_view_any = v->nnum || v->nbar;
+    g_view_any = v->nnum || v->nbar || v->hunter.valid;
 }
 
 void huntaids_frame(void) {

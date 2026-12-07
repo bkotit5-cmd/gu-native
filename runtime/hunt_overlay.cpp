@@ -141,6 +141,104 @@ bool part_box(int part, const Pic &p, float w, float h, float r[4]) {
     return true;
 }
 
+// Wilds-style hunter status. Game memory is sampled in huntaids.c; this is presentation-only.
+void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, float h, uint64_t now) {
+    if (!v.valid || !dl) return;
+    float box[4];
+    if (!part_box(HP_BARS, p, w, h, box)) return;
+    const float unit = p.h / 720.0f;
+    const float margin = std::max(2.0f, 3.0f * unit);
+    const float label_w = std::max(20.0f, 27.0f * unit);
+    const float x = box[0] + margin;
+    const float hp_y = box[1] + margin;
+    const float hp_h = std::max(4.0f, 5.0f * unit);
+    const float gap = std::max(2.0f, 3.0f * unit);
+    const float sta_y = hp_y + hp_h + gap;
+    const float sta_h = std::max(3.0f, 3.5f * unit);
+    const float value_w = std::max(38.0f, 48.0f * unit);
+    const float right = std::max(x + label_w + 40.0f, box[2] - margin);
+    const float track_x = x + label_w;
+    const float track_w = std::max(36.0f, std::min(p.w * .285f, right - track_x - value_w - margin));
+    const float max_hp = (float)std::max(1, v.max_hp);
+    const float max_sta = (float)std::max(1, v.max_stamina);
+    const float hp = std::clamp((float)v.hp / max_hp, 0.0f, 1.0f);
+    const float red = std::clamp((float)v.recoverable_hp / max_hp, 0.0f, 1.0f - hp);
+    const float stamina = std::clamp((float)v.stamina / max_sta, 0.0f, 1.0f);
+    const float shake = hp <= .22f && v.hp > 0 ? (float)std::sin((double)now / 14000000.0) * (1.0f - hp / .22f) * 1.8f * unit : 0.0f;
+    const float hx = track_x + shake;
+    const float pulse = (float)((now / 1000000ull) % 1000ull) / 1000.0f;
+    const ImU32 panel = IM_COL32(13, 18, 18, 205), track = IM_COL32(39, 43, 41, 242);
+    const ImU32 green = hp > .22f ? IM_COL32(112, 202, 91, 255) : IM_COL32(224, 113, 53, 255);
+    const ImU32 redc = IM_COL32(205, 55, 45, 250), pale = IM_COL32(239, 225, 191, 245);
+    ImFont *font = ImGui::GetFont();
+    const float text_size = std::max(8.0f, 8.5f * unit);
+    char hp_text[20], sta_text[20];
+    std::snprintf(hp_text, sizeof hp_text, "%d", v.hp);
+    std::snprintf(sta_text, sizeof sta_text, "%d", v.stamina);
+
+    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
+    dl->AddText(font, text_size, ImVec2(x, hp_y - unit), pale, "HP");
+    dl->AddRectFilled(ImVec2(hx - 1, hp_y - 1), ImVec2(hx + track_w + 1, hp_y + hp_h + 1), panel, hp_h * .25f);
+    dl->AddRectFilled(ImVec2(hx, hp_y), ImVec2(hx + track_w, hp_y + hp_h), track, hp_h * .22f);
+    if (red > 0) {
+        const float r0 = hx + track_w * hp, r1 = hx + track_w * (hp + red);
+        dl->AddRectFilled(ImVec2(r0, hp_y), ImVec2(r1, hp_y + hp_h), redc);
+        dl->AddRectFilled(ImVec2(r0, hp_y), ImVec2(r1, hp_y + std::max(1.0f, hp_h * .22f)), IM_COL32(255, 133, 98, 170));
+    }
+    if (hp > 0) {
+        const float fill_end = hx + track_w * hp;
+        dl->AddRectFilled(ImVec2(hx, hp_y), ImVec2(fill_end, hp_y + hp_h), green, hp_h * .22f);
+        ImVec2 wave[33];
+        const float phase = (float)((double)now / 190000000.0);
+        for (int i = 0; i <= 32; ++i) {
+            const float t = (float)i / 32.0f;
+            wave[i] = ImVec2(hx + (fill_end - hx) * t, hp_y + hp_h * (.5f + .18f * (float)std::sin(phase + t * 13.0f)));
+        }
+        dl->AddPolyline(wave, 33, IM_COL32(225, 255, 194, 235), std::max(1.0f, hp_h * .18f), ImDrawFlags_None);
+    }
+    if (v.heal_amount > 0 && v.heal_ns && now >= v.heal_ns && now - v.heal_ns < 650000000ull) {
+        const float fade = 1.0f - (float)(now - v.heal_ns) / 650000000.0f;
+        const float old = std::clamp((float)(v.hp - v.heal_amount) / max_hp, 0.0f, hp);
+        dl->AddRectFilled(ImVec2(hx + track_w * old, hp_y), ImVec2(hx + track_w * hp, hp_y + hp_h),
+                          alpha_of(IM_COL32(220, 226, 220, 220), fade), hp_h * .18f);
+    }
+    if (v.hit_damage > 0 && v.hit_ns && now >= v.hit_ns && now - v.hit_ns < HUNTER_HIT_WAVE_NS) {
+        const float t = (float)(now - v.hit_ns) / (float)HUNTER_HIT_WAVE_NS;
+        const float strength = (1.0f - t) * std::clamp((float)v.hit_damage / 24.0f, .22f, 1.0f);
+        const float start = hx + track_w * hp, span = std::max(track_w * .16f, track_w * red);
+        ImVec2 spikes[25];
+        for (int i = 0; i < 25; ++i) {
+            const float q = (float)i / 24.0f;
+            const float amp = hp_h * (1.8f + 5.0f * (float)std::sin(q * 3.14159265f) * ((i & 1) ? .26f : 1.0f)) * strength;
+            spikes[i] = ImVec2(start + span * q, hp_y + hp_h * .5f - amp);
+        }
+        dl->AddPolyline(spikes, 25, alpha_of(IM_COL32(255, 111, 54, 250), strength), std::max(1.0f, hp_h * .20f), ImDrawFlags_None);
+        dl->AddLine(ImVec2(start, hp_y - hp_h * 1.5f * strength), ImVec2(start, hp_y + hp_h * 1.5f * strength),
+                    alpha_of(IM_COL32(255, 208, 129, 245), strength), std::max(1.0f, hp_h * .16f));
+    }
+    const ImVec2 hpv(track_x + track_w + 5.0f * unit, hp_y - .5f * unit);
+    dl->AddText(font, text_size, ImVec2(hpv.x + .5f, hpv.y + .5f), IM_COL32(0, 0, 0, 220), hp_text);
+    dl->AddText(font, text_size, hpv, pale, hp_text);
+
+    dl->AddText(font, text_size, ImVec2(x, sta_y - unit), pale, "ST");
+    const float sta_w = track_w * .78f;
+    dl->AddRectFilled(ImVec2(track_x - 1, sta_y - 1), ImVec2(track_x + sta_w + 1, sta_y + sta_h + 1), panel, sta_h * .25f);
+    dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), track, sta_h * .20f);
+    if (stamina > 0) {
+        const ImU32 sc = stamina > .25f ? IM_COL32(217, 176, 82, 255) : IM_COL32(227, 86, 48, 255);
+        const float end = track_x + sta_w * stamina;
+        dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(end, sta_y + sta_h), sc, sta_h * .20f);
+        dl->AddLine(ImVec2(track_x + 1, sta_y + .5f), ImVec2(end, sta_y + .5f), IM_COL32(255, 230, 168, 135), 1.0f);
+    } else {
+        const int a = 120 + (int)(100.0f * (.5f + .5f * (float)std::sin(pulse * 6.2831853f)));
+        dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), IM_COL32(230, 53, 35, a), sta_h * .20f);
+    }
+    const ImVec2 stav(track_x + sta_w + 5.0f * unit, sta_y - .5f * unit);
+    dl->AddText(font, text_size, ImVec2(stav.x + .5f, stav.y + .5f), IM_COL32(0, 0, 0, 220), sta_text);
+    dl->AddText(font, text_size, stav, pale, sta_text);
+    dl->PopClipRect();
+}
+
 // Where the HUD leaves room for the bars at their own place (MH4U's hunt_bars_room, for MHGU's HUD): they end left of the
 // target camera, in the top right corner (MH4U's: under the parts in the corner; here the minimap sits under the camera),
 // and start after the hunter's health and stamina, or go under them
@@ -398,7 +496,7 @@ bool what(HuntView *v, bool *editing) {
 uint64_t g_drawn;
 uint64_t key_of(bool any, bool editing, const HuntView &v, float w, float h) {
     if (!any || w <= 0 || h <= 0 || (!editing && touch_game_menu())) return 0;
-    if (v.nnum || editing || (v.nbar && config_live_experimental_monster_bars())) return ~0ull;
+    if (v.nnum || editing || v.hunter.valid || (v.nbar && config_live_experimental_monster_bars())) return ~0ull;
     uint64_t k = 1469598103934665603ull;  // (FNV-1a)
     auto mix = [&k](const void *p, size_t n) {
         for (size_t i = 0; i < n; i++) k = (k ^ ((const unsigned char *)p)[i]) * 1099511628211ull;
@@ -436,6 +534,7 @@ extern "C" void hunt_overlay_draw(float w, float h) {
         else bars(dl, v, p, w, h, now);
     }
     if (v.nnum) numbers(dl, v, p, h, now);
+    if (v.hunter.valid) hunter_hud_draw(dl, v.hunter, p, w, h, now);
     static int cost = -1;  // ((debug) MHGU_HUNT_COST=1: this drawing's time too, every 10 s, as huntaids.c's step)
     if (cost < 0) cost = getenv("MHGU_HUNT_COST") && atoi(getenv("MHGU_HUNT_COST")) > 0;
     if (cost) {

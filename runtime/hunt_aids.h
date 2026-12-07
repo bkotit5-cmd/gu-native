@@ -20,6 +20,7 @@ extern "C" {
 #define HUNT_NUMBERS 24      // damage numbers kept at once (the oldest goes first)
 #define HUNT_BARS 5          // monsters with a bar at once
 #define HUNT_NUMBER_NS 1000000000ull  // how long a number shows (it rises and fades meanwhile)
+#define HUNTER_HIT_WAVE_NS 850000000ull
 
 typedef struct {
     float x, y;        // where its hit is on the game's picture this frame: 0..1 from its left and top edges
@@ -36,10 +37,19 @@ typedef struct {
 } HuntBar;
 
 typedef struct {
+    int hp, recoverable_hp, stamina;
+    int max_hp, max_stamina;
+    int hit_damage, heal_amount;
+    uint64_t hit_ns, heal_ns;
+    bool valid;
+} HunterHud;
+
+typedef struct {
     int nnum, nbar;
     HuntNumber num[HUNT_NUMBERS];
     HuntBar bar[HUNT_BARS];
     int number_size, number_colour;  // [Hunting Aids] DamageNumberSize (0 Medium, 1 Small, 2 Large), DamageNumberColour
+    HunterHud hunter;
 } HuntView;
 
 // (game's update thread, once a frame, after the game's update: runtime/overlay.cpp overlay_frame) both sides' step:
@@ -69,6 +79,7 @@ int config_live_number_size(void);      // [Hunting Aids] DamageNumberSize: 0 Me
 int config_live_number_colour(void);    // [Hunting Aids] DamageNumberColour: 0 White, 1 Yellow, 2 Red, 3 Light blue, 4 Green
 int config_live_monster_bars(void);     // [Hunting Aids] MonsterHealthBars
 int config_live_experimental_monster_bars(void); // [Hunting Aids] ExperimentalMonsterBars
+int config_live_hunter_hud(void); // [Hunting Aids] HunterHUD
 
 #ifdef __cplusplus
 }
