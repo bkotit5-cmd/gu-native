@@ -93,6 +93,7 @@ static void fill_state(Cpu *c) {
     emsync_tick();  // (multiplayer small monster sync: on the game's thread, once a frame is plenty)
     hpscale_tick();  // (the hub host's [Monster HP] settings to the others)
     hitsync_tick();  // (native Local Play hit reports and integrity checks)
+    movesync_tick(c);  // (visual motion state for peers with identical move-affecting mods)
     chat_tick(c);  // (a line typed after "/": sent as a shoutout is, runtime/hle/chat.c)
     presence_tick();  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
     uint8_t *s = ARGP(0);

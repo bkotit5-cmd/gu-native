@@ -1,0 +1,52 @@
+# Multiplayer Moveset Visual Synchronization
+
+This feature is an engine-level visual synchronization layer for moveset mods in multiplayer sessions.
+
+## What it synchronizes
+
+The normal MHGU network protocol continues to own player placement, action updates, hit detection, and damage. This feature adds a separate virtual-UDP channel for the visual motion call used by the hunter:
+
+- Motion ID
+- Starting animation frame
+- Playback rate
+- A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
+- The hunter's current action state and action number, used as a safety gate
+
+The receiving game applies the motion through the same game motion function to its remote hunter object. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
+
+The channel works over the port's virtual UDP transport, so it can use Local Play and supported crossplay transports without depending on F_AUX.
+
+## Matching mods are required
+
+A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting mod content. The fingerprint includes, in load order:
+
+- Player command, motion, quest, and weapon ARC content (including weapon ARC assets)
+- Forge plugins under nativeNX/plugins
+- ExeFS patches and code modules
+
+A content mismatch, unreadable file, or scan-limit failure disables visual motion synchronization for that peer. It does not block multiplayer or alter the normal game network protocol.
+
+The first version scans at most 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. The limits deliberately fail closed rather than accepting an incomplete fingerprint.
+
+## Automatic support and adapter boundary
+
+Moveset mods that ultimately use the game's common hunter motion function (FN_MOTION, game 1.4.0 address 0x73A1DC) can use this shared path without a mod-specific patch. This includes mods that replace the motion assets and command tables but still ask the game to play the selected motion through that function.
+
+This cannot automatically reproduce every possible mod implementation. A plugin that bypasses the common motion function, writes bones or pose data directly, maintains extra weapon/IK state, or uses its own animation runtime must provide an adapter for those extra values. The shared channel does not guess arbitrary plugin memory or execute a peer's plugin code remotely.
+
+The function address is guarded against unexpected game code. If the expected game function or a recognized Forge trampoline is not present, the feature refuses to install its hook.
+
+## Diagnostics
+
+Set MHGU_LOG_MOVESYNC=1 to log the peer compatibility handshake, local motion events, received motion state, stale packet drops, and remote motion applications.
+
+A useful two-player test is:
+
+1. Install the exact same versions of the moveset mod and its dependencies on both clients.
+2. Join the same quest or hub and confirm both clients log that the peer has matching move mods.
+3. Perform each custom move on player 1 and check the remote hunter on player 2, then reverse roles.
+4. Repeat with a changed mod file or disabled mod. The clients should report a fingerprint mismatch and leave normal multiplayer behavior unchanged.
+
+## Status
+
+Initial engine integration. It has not yet been built or verified in a two-device runtime session. Motion mods using non-standard pose paths still require adapter work.

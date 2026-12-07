@@ -24,6 +24,8 @@ void mods_make_dir(void);  // creates an empty mods/ (standalone: shows players 
 int mods_romfs_layers(const char **out, int max);  // host folders to layer over the RomFS, in order
 void mods_patch_module(struct Module *m, const uint8_t build_id[32]);  // exefs patches for a loaded module
 void mods_patch_code(void);  // then the patches of main's and sdk's code: once the dispatch tables are set up
+// Stable fingerprint of enabled player ARC assets, Forge plugins and exefs patches; false on scan/read failure.
+bool mods_movesync_fingerprint(char out[65], bool *has_mods);
 // Bytes of a mod's whole module that differ from the game's (loader.c), applied as a patch; counts: data, code, outside
 void mods_patch_bytes(struct Module *m, const char *mod, const char *file, uint32_t off, const uint8_t *bytes, uint32_t len,
                       int counts[3]);

@@ -22,6 +22,13 @@ typedef struct {
     uint16_t pad;         // (a datagram the game sends: its socket's protocol, 0 or 17 - xroom.c needs it; else 0)
 } VPacket;
 
+// Shared visual moveset channel. It carries animation state only, never hit or damage data.
+struct Cpu;
+#define MOVESYNC_PORT 49733
+void movesync_init(void);
+void movesync_tick(struct Cpu *c);  // game-thread application of queued remote motion states
+void movesync_packet_received(const VPacket *packet, const void *data, uint32_t len);
+
 // MHGU_LOG_NET=2: every nn::ldn / nn::socket call (the first 40 of each, then every 1000th), with r0-r2.
 #define NTRACE()                                                                                                   \
     do {                                                                                                           \

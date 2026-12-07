@@ -1,0 +1,434 @@
+// Multiplayer visual moveset synchronization.
+// The game's normal network packets already carry hunter action IDs and transforms. This channel carries only
+// motion-play state for peers whose move-affecting mod content matches exactly; it never changes hit or damage data.
+#include <pthread.h>
+#include <string.h>
+
+#include "../hle.h"
+#include "../mods.h"
+#include "net.h"
+
+#define FN_MOTION 0x0073a1dcu
+#define FN_MOTION_WORD 0xe92d4bf0u
+#define FN_HOOK_WORD 0xe51ff004u
+#define G_MEMBER 0x1a8ca48u
+#define G_SPLAYER 0x1a85b58u
+#define PL_ACT_ST 0x2506u
+#define PL_ACT_NO 0x250au
+#define MOTION_MAGIC "MHMS"
+#define MOTION_VERSION 1u
+#define HELLO_NS 1000000000ull
+#define PEER_TIMEOUT_NS 4000000000ull
+#define MOTION_SEND_NS 50000000ull
+#define MOTION_RETRY_NS 500000000ull
+#define MOTION_PENDING_NS 750000000ull
+#define MOTION_PORT MOVESYNC_PORT
+
+enum { M_HELLO = 1, M_MOTION = 2 };
+enum { HELLO_SIZE = 76, MOTION_SIZE = 32 };
+
+typedef struct {
+    bool valid;
+    uint32_t seq;
+    uint16_t act_st, act_no;
+    uint32_t motion;
+    float frame, rate;
+    uint64_t received_at;
+} MotionState;
+
+typedef struct {
+    bool valid;
+    uint32_t motion;
+    float frame, rate;
+    uint64_t at;
+} LastPlay;
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_initialized, g_has_mods, g_log;
+static char g_fingerprint[65];
+static bool g_peer_compatible[4];
+static uint64_t g_peer_seen[4];
+static uint32_t g_last_applied[4];
+static MotionState g_pending[4];
+static MotionState g_local;
+static int g_local_slot = -1;  // cached on the game thread; the network thread never reads game memory
+static uint32_t g_local_seq, g_last_sent_seq, g_session_nonce;
+static uint32_t g_peer_nonce[4];
+static uint64_t g_last_hello, g_last_motion_send, g_local_changed_at;
+static LastPlay g_last_play[4];
+
+static bool sane(uint32_t p) {
+    return p >= 0x08000000u && p < 0xf0000000u && !(p & 3u);
+}
+
+static int local_slot(void) {
+    uint32_t member = LD32(G_MEMBER);
+    if (!sane(member)) return -1;
+    uint32_t slot = LD32(member + 0x30);
+    return slot < 4 ? (int)slot : -1;
+}
+
+static uint32_t player_for_slot(int slot) {
+    if (slot < 0 || slot >= 4) return 0;
+    uint32_t sp = LD32(G_SPLAYER);
+    if (!sane(sp)) return 0;
+    uint32_t pl = LD32(sp + 0x1c + 4u * (uint32_t)slot);
+    return sane(pl) ? pl : 0;
+}
+
+static int slot_of(uint32_t pl) {
+    if (!sane(pl)) return -1;
+    uint32_t sp = LD32(G_SPLAYER);
+    if (!sane(sp)) return -1;
+    for (int i = 0; i < 4; i++)
+        if (LD32(sp + 0x1c + 4u * (uint32_t)i) == pl) return i;
+    return -1;
+}
+
+static bool stack_word(Cpu *c, unsigned index, uint32_t *out) {
+    uint32_t sp = c->r[13];
+    uint32_t at = sp + 4u * index;
+    if (!sane(sp) || at < sp || !kernel_mapped(at, 4)) return false;
+    *out = LD32(at);
+    return true;
+}
+
+static bool finite_float(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
+static float abs_delta(float value) { return value < 0.0f ? -value : value; }
+
+static float from_bits(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static uint32_t to_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+static void put16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint16_t get16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (uint16_t)p[1] << 8);
+}
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static bool seq_after(uint32_t a, uint32_t b) {
+    return (int32_t)(a - b) > 0;
+}
+
+static void packet_header(uint8_t *p, uint8_t kind, int slot) {
+    memcpy(p, MOTION_MAGIC, 4);
+    p[4] = MOTION_VERSION;
+    p[5] = kind;
+    p[6] = (uint8_t)slot;
+    p[7] = 1;  // move-affecting mods are present
+}
+
+static void send_packet(const void *data, uint32_t len) {
+    if (!ldn_net_up()) return;
+    VPacket p = {ldn_own_ip(), ldn_broadcast_ip(), MOTION_PORT, MOTION_PORT, VPROTO_UDP, 0, 17};
+    ldn_send(&p, data, len);
+}
+
+static void send_hello(int me) {
+    uint8_t p[HELLO_SIZE] = {0};
+    packet_header(p, M_HELLO, me);
+    put32(p + 8, g_session_nonce);
+    memcpy(p + 12, g_fingerprint, 64);
+    send_packet(p, sizeof p);
+}
+
+static void send_motion(int me, const MotionState *s) {
+    uint8_t p[MOTION_SIZE] = {0};
+    packet_header(p, M_MOTION, me);
+    put32(p + 8, g_session_nonce);
+    put32(p + 12, s->seq);
+    put16(p + 16, s->act_st);
+    put16(p + 18, s->act_no);
+    put32(p + 20, s->motion);
+    put32(p + 24, to_bits(s->frame));
+    put32(p + 28, to_bits(s->rate));
+    send_packet(p, sizeof p);
+}
+
+// Called by vsock.c from the network-delivery thread. It only validates and queues data;
+// all reads/writes to hunter objects happen later on the game's thread in movesync_tick().
+void movesync_packet_received(const VPacket *packet, const void *data, uint32_t len) {
+    if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !packet || !data || packet->proto != VPROTO_UDP ||
+        packet->dst_port != MOTION_PORT || packet->src_port != MOTION_PORT || len < 8) return;
+    const uint8_t *p = data;
+    if (memcmp(p, MOTION_MAGIC, 4) || p[4] != MOTION_VERSION) return;
+    uint8_t kind = p[5], slot = p[6];
+    if (slot >= 4) return;
+    uint64_t now = plat_now_ns();
+    pthread_mutex_lock(&g_lock);
+    if ((int)slot == g_local_slot) { pthread_mutex_unlock(&g_lock); return; }
+    if (kind == M_HELLO && len == HELLO_SIZE && (p[7] & 1)) {
+        uint32_t nonce = get32(p + 8);
+        if (!nonce) { pthread_mutex_unlock(&g_lock); return; }
+        bool new_session = g_peer_seen[slot] == 0 || g_peer_nonce[slot] != nonce;
+        bool match = g_has_mods && !memcmp(p + 12, g_fingerprint, 64);
+        bool changed = new_session || g_peer_compatible[slot] != match;
+        if (new_session) {
+            g_pending[slot].valid = false;
+            g_last_applied[slot] = 0;
+            memset(&g_last_play[slot], 0, sizeof g_last_play[slot]);
+        }
+        g_peer_nonce[slot] = nonce;
+        g_peer_seen[slot] = now;
+        g_peer_compatible[slot] = match;
+        if (!match) {
+            g_pending[slot].valid = false;
+            g_last_applied[slot] = 0;
+        }
+        if (changed) {
+            if (match) LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
+            else LOG("[movesync] slot %u has different move mods; visual motion sync disabled for that peer\n", slot);
+        }
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    if (kind == M_MOTION && len == MOTION_SIZE && g_peer_compatible[slot] &&
+        now - g_peer_seen[slot] <= PEER_TIMEOUT_NS && get32(p + 8) == g_peer_nonce[slot]) {
+        MotionState s = {0};
+        s.valid = true;
+        s.seq = get32(p + 12);
+        s.act_st = get16(p + 16);
+        s.act_no = get16(p + 18);
+        s.motion = get32(p + 20);
+        s.frame = from_bits(get32(p + 24));
+        s.rate = from_bits(get32(p + 28));
+        s.received_at = now;
+        if (s.motion > 0xffffu || !finite_float(s.frame) || !finite_float(s.rate) ||
+            s.frame < -1.0f || s.frame > 100000.0f || s.rate < -8.0f || s.rate > 8.0f) {
+            pthread_mutex_unlock(&g_lock);
+            return;
+        }
+        if (seq_after(s.seq, g_last_applied[slot]) &&
+            (!g_pending[slot].valid || seq_after(s.seq, g_pending[slot].seq))) {
+            g_pending[slot] = s;
+            if (g_log) LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+        }
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void motion_play(Cpu *c) {
+    // FN_MOTION(player, 0, motion_id, 0, 0, frame, playback_rate).
+    // Motion ID and frame/rate are sampled before calling the next hook/original.
+    uint32_t pl = c->r[0], motion = c->r[2], frame_bits = 0, rate_bits = to_bits(1.0f);
+    bool args_ok = stack_word(c, 1, &frame_bits) && stack_word(c, 2, &rate_bits);
+    float frame = args_ok ? from_bits(frame_bits) : 0.0f;
+    float rate = args_ok ? from_bits(rate_bits) : 1.0f;
+    if (motion == 0xffffu) frame = 0.0f, rate = 1.0f;
+    int slot = slot_of(pl), me = local_slot();
+    uint64_t now = plat_now_ns();
+
+    if (slot >= 0 && (motion == 0xffffu ||
+        (motion <= 0xffffu && args_ok && finite_float(frame) && finite_float(rate) && frame >= -1.0f && frame <= 100000.0f &&
+         rate >= -8.0f && rate <= 8.0f))) {
+        LastPlay last = {true, motion, frame, rate, now};
+        pthread_mutex_lock(&g_lock);
+        g_last_play[slot] = last;
+        if (slot == me && g_has_mods) {
+            MotionState s = {0};
+            s.valid = true;
+            s.seq = ++g_local_seq;
+            if (!s.seq) s.seq = ++g_local_seq;
+            s.act_st = LD16(pl + PL_ACT_ST);
+            s.act_no = LD16(pl + PL_ACT_NO);
+            s.motion = motion;
+            s.frame = frame;
+            s.rate = rate;
+            g_local = s;
+            g_local_changed_at = now;
+            if (g_log) LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+        }
+        pthread_mutex_unlock(&g_lock);
+    }
+    fnhook_call_next(c, FN_MOTION);
+}
+
+static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
+    uint32_t old_sp = c->r[13];
+    if (!sane(old_sp) || old_sp < 16) return false;
+    uint32_t new_sp = (old_sp - 16u) & ~7u;
+    if (!sane(new_sp) || !kernel_mapped(new_sp, 16)) return false;
+
+    Cpu saved;
+    memcpy(&saved, c, sizeof saved);
+    ST32(new_sp, 0);                    // 5th argument
+    ST32(new_sp + 4, to_bits(s->frame)); // 6th: starting frame
+    ST32(new_sp + 8, to_bits(s->rate));  // 7th: playback rate
+    ST32(new_sp + 12, 0);
+    c->r[0] = pl;
+    c->r[1] = 0;
+    c->r[2] = s->motion;
+    c->r[3] = 0;
+    c->r[13] = new_sp;
+    guest_call(c, FN_MOTION);
+    memcpy(c, &saved, sizeof saved);
+    return true;
+}
+
+void movesync_tick(Cpu *c) {
+    if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !c) return;
+    uint64_t now = plat_now_ns();
+    int me = local_slot();
+    pthread_mutex_lock(&g_lock);
+    g_local_slot = me;
+    pthread_mutex_unlock(&g_lock);
+    if (!ldn_net_up() || me < 0) {
+        pthread_mutex_lock(&g_lock);
+        memset(g_peer_compatible, 0, sizeof g_peer_compatible);
+        memset(g_peer_seen, 0, sizeof g_peer_seen);
+        memset(g_pending, 0, sizeof g_pending);
+        memset(g_last_applied, 0, sizeof g_last_applied);
+        memset(g_peer_nonce, 0, sizeof g_peer_nonce);
+        memset(g_last_play, 0, sizeof g_last_play);
+        g_local.valid = false;
+        g_local_changed_at = 0;
+        pthread_mutex_unlock(&g_lock);
+        g_last_hello = 0;
+        g_last_motion_send = 0;
+        g_last_sent_seq = 0;
+        return;
+    }
+
+    if (!g_last_hello || now - g_last_hello >= HELLO_NS) {
+        send_hello(me);
+        g_last_hello = now;
+    }
+
+    bool compatible[4];
+    MotionState local;
+    uint64_t local_changed_at;
+    pthread_mutex_lock(&g_lock);
+    for (int i = 0; i < 4; i++) {
+        compatible[i] = g_peer_compatible[i] && g_peer_seen[i] && now - g_peer_seen[i] <= PEER_TIMEOUT_NS;
+        if (g_peer_seen[i] && !compatible[i]) {
+            g_peer_seen[i] = 0;
+            g_peer_compatible[i] = false;
+            g_pending[i].valid = false;
+            g_last_applied[i] = 0;
+            g_peer_nonce[i] = 0;
+            memset(&g_last_play[i], 0, sizeof g_last_play[i]);
+        }
+    }
+    local = g_local;
+    local_changed_at = g_local_changed_at;
+    pthread_mutex_unlock(&g_lock);
+
+    bool have_peer = false;
+    for (int i = 0; i < 4; i++) if (i != me && compatible[i]) have_peer = true;
+    if (have_peer && local.valid && local_changed_at && now >= local_changed_at &&
+        now - local_changed_at <= MOTION_RETRY_NS &&
+        (local.seq != g_last_sent_seq || !g_last_motion_send || now - g_last_motion_send >= MOTION_SEND_NS)) {
+        send_motion(me, &local);
+        g_last_sent_seq = local.seq;
+        g_last_motion_send = now;
+    }
+
+    for (int slot = 0; slot < 4; slot++) {
+        if (slot == me || !compatible[slot]) continue;
+        MotionState s;
+        pthread_mutex_lock(&g_lock);
+        s = g_pending[slot];
+        pthread_mutex_unlock(&g_lock);
+        if (!s.valid) continue;
+        if (now - s.received_at > MOTION_PENDING_NS) {
+            if (g_log) LOG("[movesync] drop stale motion from slot=%d seq=%u\n", slot, s.seq);
+            pthread_mutex_lock(&g_lock);
+            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) g_pending[slot].valid = false;
+            pthread_mutex_unlock(&g_lock);
+            continue;
+        }
+
+        uint32_t pl = player_for_slot(slot);
+        if (!pl) continue;
+        if (LD16(pl + PL_ACT_ST) != s.act_st || LD16(pl + PL_ACT_NO) != s.act_no) continue;
+
+        pthread_mutex_lock(&g_lock);
+        LastPlay seen = g_last_play[slot];
+        pthread_mutex_unlock(&g_lock);
+        if (seen.valid && now - seen.at < 180000000ull && seen.motion == s.motion &&
+            abs_delta(seen.frame - s.frame) < 1.0f && abs_delta(seen.rate - s.rate) < 0.02f) {
+            pthread_mutex_lock(&g_lock);
+            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
+                g_last_applied[slot] = s.seq;
+                g_pending[slot].valid = false;
+            }
+            pthread_mutex_unlock(&g_lock);
+            continue;  // the matching mod already played this remote motion
+        }
+        if (apply_motion(c, pl, &s)) {
+            if (g_log) LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+            pthread_mutex_lock(&g_lock);
+            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
+                g_last_applied[slot] = s.seq;
+                g_pending[slot].valid = false;
+            }
+            pthread_mutex_unlock(&g_lock);
+        }
+    }
+}
+
+void movesync_init(void) {
+    const char *log = ENV("MHGU_LOG_MOVESYNC");
+    g_log = log && atoi(log) != 0;
+    bool has_mods = false;
+    if (!mods_movesync_fingerprint(g_fingerprint, &has_mods)) {
+        LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
+        return;
+    }
+    if (!has_mods) {
+        if (g_log) LOG("[movesync] no move-affecting mod content found; not installing hook\n");
+        return;
+    }
+    g_has_mods = true;
+
+    uint64_t seed = plat_now_ns();
+    g_session_nonce = (uint32_t)seed ^ (uint32_t)(seed >> 32) ^ (uint32_t)(uintptr_t)&g_session_nonce;
+    if (!g_session_nonce) g_session_nonce = 1;
+
+    uint32_t word = LD32(FN_MOTION);
+    if (word != FN_MOTION_WORD && word != FN_HOOK_WORD) {
+        LOG("[movesync] motion hook address %08x has unexpected instruction %08x; visual sync disabled\n",
+            FN_MOTION, word);
+        g_has_mods = false;
+        return;
+    }
+    uint32_t hook = hle_register("movesync:motion", motion_play);
+    if (!fnhook_set_outer(FN_MOTION, hook)) {
+        LOG("[movesync] could not install the motion hook at %08x; visual sync disabled\n", FN_MOTION);
+        g_has_mods = false;
+        return;
+    }
+    __atomic_store_n(&g_initialized, true, __ATOMIC_RELEASE);
+    LOG("[movesync] ready (protocol %u, UDP port %u); waiting for peers with an identical move-mod fingerprint\n",
+        MOTION_VERSION, MOTION_PORT);
+}

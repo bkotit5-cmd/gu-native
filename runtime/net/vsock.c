@@ -144,6 +144,11 @@ static void send_tcp(VSock *s, int kind, const void *data, uint32_t len) {  // (
 
 // ---- from the network
 void vsock_deliver(const VPacket *p, const void *data, uint32_t len) {
+    // Port-owned visual moveset packets are consumed before regular game sockets.
+    if (p->proto == VPROTO_UDP && p->dst_port == MOVESYNC_PORT) {
+        movesync_packet_received(p, data, len);
+        return;
+    }
     VPacket reply = {0};
     bool send_reply = false;
     pthread_mutex_lock(&mu);

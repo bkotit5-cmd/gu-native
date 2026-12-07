@@ -3,6 +3,7 @@
 #include "modorder.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include "interp.h"
 #include "rt.h"
 #include "diag.h"
+#include "../updater/updater.h"  // SHA-256 for matching move-affecting mod content between peers
 
 static bool is_dir(const char *p) {
     struct stat st;
@@ -369,4 +371,166 @@ void mods_patch_module(Module *m, const uint8_t build_id[32]) {
         }
         closedir(d);
     }
+}
+
+
+// ------------------------------------------------------------------ multiplayer moveset fingerprint
+// Hash only content that can affect a hunter's moves: player command tables, motion/quest/weapon ARC assets,
+// Forge plugins, and exefs patches. Armor/texture-only folders and shaders are deliberately excluded. The same mod folders in the same
+// load order produce the same SHA-256; a version/content/order mismatch disables visual sync safely.
+#define MOVESYNC_HASH_FILES 8192
+#define MOVESYNC_HASH_BYTES (512ull * 1024ull * 1024ull)
+#define MOVESYNC_HASH_DEPTH 24
+#define MOVESYNC_HASH_TOTAL_FILES 16384
+#define MOVESYNC_HASH_TOTAL_BYTES (768ull * 1024ull * 1024ull)
+
+static int cmp_name_ptr(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, int depth,
+                               int *files, uint64_t *bytes) {
+    if (depth > MOVESYNC_HASH_DEPTH || *files > MOVESYNC_HASH_FILES || *bytes > MOVESYNC_HASH_BYTES) return false;
+    DIR *d = opendir(dir);
+    if (!d) {
+        struct stat st;
+        return stat(dir, &st) != 0 && errno == ENOENT;  // a missing optional subtree is fine; other errors are not
+    }
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (n == cap) {
+            int next = cap ? cap * 2 : 32;
+            char **v = realloc(names, sizeof *v * (size_t)next);
+            if (!v) { ok = false; break; }
+            names = v, cap = next;
+        }
+        names[n] = strdup(e->d_name);
+        if (!names[n++]) { ok = false; break; }
+    }
+    closedir(d);
+    if (ok) qsort(names, (size_t)n, sizeof *names, cmp_name_ptr);
+
+    for (int i = 0; ok && i < n; i++) {
+        char path[1800], child[1800];
+        int pn = snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        int rn = snprintf(child, sizeof child, "%s%s%s", rel, *rel ? "/" : "", names[i]);
+        if (pn < 0 || (size_t)pn >= sizeof path || rn < 0 || (size_t)rn >= sizeof child) { ok = false; break; }
+        struct stat st;
+        if (stat(path, &st)) { ok = false; break; }
+        if (S_ISDIR(st.st_mode)) {
+            ok = movesync_hash_tree(hash, path, child, depth + 1, files, bytes);
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;
+        if (st.st_size < 0 || (uint64_t)st.st_size > MOVESYNC_HASH_BYTES - *bytes ||
+            *files >= MOVESYNC_HASH_FILES) { ok = false; break; }
+
+        // Include a type marker, normalized relative path, and size before the file bytes.
+        const uint8_t marker = 0x46;
+        uint8_t size_le[8];
+        uint64_t sz = (uint64_t)st.st_size;
+        for (int k = 0; k < 8; k++) size_le[k] = (uint8_t)(sz >> (8 * k));
+        sha256_update(hash, &marker, 1);
+        sha256_update(hash, child, strlen(child) + 1);
+        sha256_update(hash, size_le, sizeof size_le);
+
+        FILE *f = fopen(path, "rb");
+        if (!f) { ok = false; break; }
+        uint8_t buf[65536];
+        uint64_t read_total = 0;
+        while (ok) {
+            size_t got = fread(buf, 1, sizeof buf, f);
+            if (got) {
+                sha256_update(hash, buf, got);
+                read_total += got;
+            }
+            if (got < sizeof buf) {
+                if (ferror(f)) ok = false;
+                break;
+            }
+        }
+        fclose(f);
+        if (!ok || read_total != sz) { ok = false; break; }
+        (*files)++;
+        *bytes += sz;
+    }
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+    return ok;
+}
+
+bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
+    if (!out || !has_mods) return false;
+    out[0] = 0;
+    *has_mods = false;
+    list_mods();
+
+    Sha256 all;
+    sha256_init(&all);
+    int included = 0, total_files = 0;
+    uint64_t total_bytes = 0;
+    for (int i = 0; i < g_nmods; i++) {
+        char mod[1100], rom[1100], nx[1100], exefs[1100];
+        snprintf(mod, sizeof mod, "%s/%s", mods_dir(), g_names[i]);
+        Sha256 one;
+        sha256_init(&one);
+        int files = 0;
+        uint64_t bytes = 0;
+        bool ok = true;
+
+        if (mods_romfs_of(g_names[i], rom, sizeof rom) &&
+            mods_find_dir(rom, "nativeNX", 3, nx, sizeof nx)) {
+            static const char *parts[] = {"player/cmd", "player/mot", "player/quest", "player/weapon", "weapon"};
+            char p[1400], rel[256];
+            for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
+                snprintf(p, sizeof p, "%s/arc/%s", nx, parts[k]);
+                snprintf(rel, sizeof rel, "nativeNX/arc/%s", parts[k]);
+                ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
+            }
+            snprintf(p, sizeof p, "%s/plugins", nx);
+            if (ok) ok = movesync_hash_tree(&one, p, "nativeNX/plugins", 0, &files, &bytes);
+        }
+        // Some legacy mods place the same assets directly under romfs/arc/player.
+        if (ok && mods_romfs_of(g_names[i], rom, sizeof rom)) {
+            static const char *parts[] = {"player/cmd", "player/mot", "player/quest", "player/weapon", "weapon"};
+            char p[1400], rel[256];
+            for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
+                snprintf(p, sizeof p, "%s/arc/%s", rom, parts[k]);
+                snprintf(rel, sizeof rel, "arc/%s", parts[k]);
+                ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
+            }
+        }
+        if (ok && mods_find_dir(mod, "exefs", 3, exefs, sizeof exefs))
+            ok = movesync_hash_tree(&one, exefs, "exefs", 0, &files, &bytes);
+        if (!ok) {
+            LOG("[movesync] cannot fingerprint %s (scan limit, unreadable file, or path too long); visual sync disabled\n",
+                g_names[i]);
+            return false;
+        }
+        if (!files) continue;
+        if (files > MOVESYNC_HASH_TOTAL_FILES - total_files ||
+            bytes > MOVESYNC_HASH_TOTAL_BYTES - total_bytes) {
+            LOG("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
+            return false;
+        }
+        total_files += files;
+        total_bytes += bytes;
+
+        char part[65];
+        sha256_hex(&one, part);
+        uint8_t index[4] = {(uint8_t)i, (uint8_t)(i >> 8), (uint8_t)(i >> 16), (uint8_t)(i >> 24)};
+        sha256_update(&all, index, sizeof index);
+        sha256_update(&all, g_names[i], strlen(g_names[i]) + 1);
+        sha256_update(&all, part, sizeof part);
+        included++;
+    }
+    sha256_hex(&all, out);
+    *has_mods = included != 0;
+    LOG("[movesync] fingerprinted %d move-affecting mod(s)%s\n", included,
+        *has_mods ? "" : "; no move data or Forge plugins found");
+    return true;
 }
