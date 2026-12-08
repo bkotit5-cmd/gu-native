@@ -20,7 +20,6 @@ android/app/build/
 android/app/src/main/jniLibs/
 # (the on-phone builder's tools: native/build_native.sh, tools/pack_builder_tools.py)
 android/app/src/main/assets/builder/
-runtime/wilds_hud_atlas_embedded.inc
 android/local.properties
 native/build/
 deps/src/

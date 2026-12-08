@@ -720,55 +720,6 @@ static const char DEFAULT_INI[] =
     "EndWait = ZL+ZR\n"
     "EndWaitHold = 1.0\n"
     "\n"
-    "[Quest Rewards]\n"
-    "; At the end of a quest, choosing Send to the Item Box in the Quest Rewards menu sends every reward at once, through\n"
-    "; the game's own steps for each one (what doesn't fit in the box stays in the list, to take or sell). Off: one at a\n"
-    "; time, with A on each, as the game does. Alfonso's idea\n"
-    "; Default: Off\n"
-    "SendAllRewards = Off\n"
-    "\n"
-    "[Gathering]\n"
-    "; One gather at a gathering point (herbs, mushrooms, honey, bugs, bones, ore...) or one carve gives everything it had\n"
-    "; left at once, through the game's own steps for each one: the gathering and carving skills, the pickaxes and bug nets\n"
-    "; that can break. It stops when the pouch is full (the rest stays). Off: one item a gather or carve, as the game does\n"
-    "; Default: Off\n"
-    "GatherAll = Off\n"
-    "\n"
-    "[Hunting Aids]\n"
-    "; In a quest you hunt alone, the large monsters show on the game's maps from the start, as if they were marked\n"
-    "; Default: Off\n"
-    "MonstersOnMap = Off\n"
-    "\n"
-    "; Each hit on a large monster shows its damage as a number over the monster, which rises and fades in a second\n"
-    "; Default: Off\n"
-    "DamageNumbers = Off\n"
-    "\n"
-    "; How big the damage numbers are: Small, Medium or Large (4, 7.5 or 10 % of the screen's height)\n"
-    "; Default: Medium\n"
-    "DamageNumberSize = Medium\n"
-    "\n"
-    "; The damage numbers' colour, always with a dark outline: White, Yellow, Red, LightBlue or Green\n"
-    "; Default: White\n"
-    "DamageNumberColour = White\n"
-    "\n"
-    "; In a quest, a thin bar at the top of the screen for each large monster, with its name and its health\n"
-    "; Default: Off\n"
-    "MonsterHealthBars = Off\n"
-    "\n"
-    "; Experimental alternate monster health bars with a thin animated wave renderer\n"
-    "; This changes only the overlay drawing, not monster health or gameplay\n"
-    "; Default: Off\n"
-    "ExperimentalMonsterBars = Off\n"
-    "\n"
-    "; Replace hunter HP/stamina and the quest clock with the Wilds-style status HUD\n"
-    "; Default: Off\n"
-    "HunterHUD = Off\n"
-    "\n"
-    "; Use the Wilds reference-atlas frame and selected-slot frame for the item pouch bar\n"
-    "; Game item contents, counts and controls remain native\n"
-    "; Default: Off\n"
-    "WildsItemBar = Off\n"
-    "\n"
     "[Discord]\n"
     "; Show what you're doing in the game on your Discord profile (Discord must be running on this computer):\n"
     "; where you are, the quest's monsters and how many hunters are with you\n"
@@ -1005,7 +956,6 @@ static bool parse_aspect(const char *v, float *out) {
 #define KEYS(key, bind) {"Keybinds", key, SET_KEYS, F(binds[bind]), 0, 0, 0, NULL, NULL, false, ERR_KEYS}
 static const int anchor_values[] = {UI_CENTER, UI_21_9, UI_32_9, UI_EDGES}, msaa_values[] = {1, 2, 4, 8};
 static const int hud_shrink_values[] = {0, 5, 10, 15, 20, 25, 30, 35, 40};
-static const int number_size_values[] = {1, 0, 2};  // (Small, Medium, Large: Medium 0, the default of a field left 0)
 const ConfigSetting g_settings[] = {
     {"Display", "Mode", SET_CHOICE, F(display_mode), 0, 0, 0,
      "Windowed|window,Fullscreen|exclusive|exclusivefullscreen,Borderless|borderless*", NULL, true, ERR_SIZE},
@@ -1169,18 +1119,6 @@ const ConfigSetting g_settings[] = {
     {"Monster HP", "4Players|4Player", SET_FACTOR, F(hp.scale[3]), 0, HP_SCALE_MIN, HP_SCALE_MAX, NULL, NULL, true, ERR_HP},
     ON_OFF("Village Quests", "VillageQuestsInHub", village_in_hub, true),
     {"Village Quests", "HubHP", SET_FACTOR, F(hp.village), 0, HP_SCALE_MIN, HP_SCALE_MAX, NULL, NULL, true, ERR_VILLAGE},
-    ON_OFF("Quest Rewards", "SendAllRewards", send_all_rewards, false),  // (runtime/hle/rewards.c reads it as it acts)
-    ON_OFF("Gathering", "GatherAll", gather_all, false),  // (runtime/hle/gather.c reads it as it acts)
-    ON_OFF("Hunting Aids", "MonstersOnMap", monsters_on_map, false),  // (runtime/hle/huntaids.c, each frame)
-    ON_OFF("Hunting Aids", "DamageNumbers", damage_numbers, false),
-    {"Hunting Aids", "DamageNumberSize", SET_CHOICE, F(number_size), 0, 0, 0, "Small,Medium,Large", number_size_values,
-     false, ERR_MISC},
-    {"Hunting Aids", "DamageNumberColour", SET_CHOICE, F(number_colour), 0, 0, 0,
-     "White,Yellow,Red,LightBlue|light blue|blue,Green", NULL, false, ERR_MISC},
-    ON_OFF("Hunting Aids", "MonsterHealthBars", monster_bars, false),
-    ON_OFF("Hunting Aids", "ExperimentalMonsterBars", experimental_monster_bars, false),
-    ON_OFF("Hunting Aids", "HunterHUD", hunter_hud, false),
-    ON_OFF("Hunting Aids", "WildsItemBar", wilds_item_bar, false),
     ON_OFF("Discord", "RichPresence", discord, false),
     ON_OFF("Discord", "ShowHunter", discord_hunter, false),
     ON_OFF("Bonus Content", "BonusContent", bonus_content, true),

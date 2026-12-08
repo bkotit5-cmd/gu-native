@@ -21,19 +21,6 @@ m() { cygpath -m "$1"; }
 GENFLAGS="android-$ABI -O2 -nossp -fno-strict-aliasing -ffp-contract=off -fno-math-errno"
 cd "$SRC"
 
-# The reference HUD artwork is supplied only in the private working copy.
-HUD_ASSETS="$ROOT/private_assets/wilds_hud"
-HUD_HEADER="$ROOT/runtime/wilds_hud_atlas_embedded.inc"
-if [ -f "$HUD_ASSETS/atlas_0_icons_numerals.png" ] && \
-   [ -f "$HUD_ASSETS/atlas_1_frames_panels.png" ] && \
-   [ -f "$HUD_ASSETS/atlas_2_blade_masks.png" ] && \
-   [ -f "$HUD_ASSETS/atlas_3_weapon_gauges.png" ]; then
-  python "$ROOT/tools/embed_wilds_hud_atlases.py" --source-dir "$HUD_ASSETS" --output "$HUD_HEADER"
-else
-  rm -f "$HUD_HEADER"
-  echo "Wilds HUD atlases are absent; the procedural fallback will be compiled."
-fi
-
 # (sin \r: el mismo id con cualquier fin de línea; tools/build_game.py lo calcula igual)
 GAMELIB_ID=$( (cat tools/gen.py tools/lifter.py tools/neon.py tools/nso.py tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
                runtime/cpu.h runtime/vfp.h runtime/neon_rt.h runtime/gamelib.h | tr -d '\r'; echo "$GENFLAGS") | sha256sum | cut -c1-16)

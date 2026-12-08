@@ -978,15 +978,6 @@ bool equal(const Config &a, const Config &b) {
     SAME(movesync_log);
     SAME(movesync_enabled);
     SAME(village_in_hub);
-    SAME(send_all_rewards);
-    SAME(gather_all);
-    SAME(monsters_on_map);  // (Graphics & Audio > Advanced: the hunting aids)
-    SAME(damage_numbers);
-    SAME(number_size);
-    SAME(number_colour);
-    SAME(monster_bars);
-    SAME(hunter_hud);
-    SAME(wilds_item_bar);
     SAME(ps1_filter);
     SAME(reshade_hud_protect);
     SAME(text_outline);
@@ -3693,64 +3684,6 @@ void reset_effects() { s.draft.effects = config_defaults().effects; }
 // is the setting, nothing to put back); the 3D resolution (scale_row) stays where it was, at 30
 MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
-// S43, Alfonso's idea: "Send to the Item Box" on the quest's rewards sends every reward at once (runtime/hle/rewards.c;
-// MH4U for Android has the same option, name and texts). Off: one reward an A, as the game does.
-void rewards_rows(std::vector<Row> &r) {
-    header(r, "rewards.header", en_es("After a quest", "Al terminar una misión"));
-    add_bool(r, "rewards.all", en_es("Send all to the box", "Enviar todo a la caja"),
-             &s.draft.send_all_rewards, ini("SendAllRewards"));
-    r.back().help = en_es("At the end of a quest, the game's Send to the Item Box sends every reward at once, as in the newer "
-                          "games. What doesn't fit in the box stays in the list. Off: one at a time, as the game does it. "
-                          "Alfonso's idea.",
-                          "Al terminar una misión, la opción del juego de enviar a la caja de objetos manda todas las "
-                          "recompensas de una vez, como en los juegos más nuevos. Lo que no entra en la caja queda en la "
-                          "lista. Apagado: de a una, como lo hace el juego. Idea de Alfonso.");
-}
-
-// S37: the player's own DLC and event quests (Android: android/.../ExtraImportActivity.java, a save with downloads as the
-// bonus content; MH4U for Android has the same row and screen)
-void extra_import_row(std::vector<Row> &r) {
-    action(r, "save.extra", en_es("Import DLC and event quests", "Importar DLC y misiones de evento"),
-           []() { ui_request_activity("showExtraImport"); });
-    r.back().help = en_es("Brings the event quests and downloads you already have, inside a save from an emulator or a "
-                          "backup of your console. Your hunters stay. The app includes none: you bring your own, at your "
-                          "own risk.",
-                          "Trae las misiones de evento y descargas que ya tienes, dentro de una partida de un emulador o de "
-                          "una copia de tu consola. Tus cazadores quedan. La app no incluye ninguna: las traes tú, bajo tu "
-                          "responsabilidad.");
-}
-
-// S56: a shortcut on the phone's home screen with an image the player picks (android/.../ShortcutActivity.java; the
-// same row and screen in MH4U for Android)
-void shortcut_row(std::vector<Row> &r) {
-    action(r, "app.shortcut", en_es("Home screen shortcut", "Acceso directo en el inicio"),
-           []() { ui_request_activity("showShortcut"); });
-    r.back().help = en_es("Puts a shortcut to the game on your home screen, with a picture you choose from your phone and "
-                          "the name you want. The app's own icon stays as it is.",
-                          "Pone un acceso directo al juego en la pantalla de inicio, con una imagen que elijas de tu teléfono "
-                          "y el nombre que quieras. El ícono propio de la app queda como está.");
-}
-void reset_rewards() { s.draft.send_all_rewards = config_defaults().send_all_rewards; }
-// 1.0.1, the owner's idea: one gather at a gathering point gives all it had left (runtime/hle/gather.c; MH4U for Android
-// has the same option, name and texts). Off: one item a gather, as the game does.
-void gather_rows(std::vector<Row> &r) {
-    header(r, "gather.header", en_es("Gathering", "Recolección"));
-    add_bool(r, "gather.all", en_es("Gather everything in one press", "Recolectar todo de un toque"),
-             &s.draft.gather_all, ini("GatherAll"));
-    r.back().help = en_es("One gather at a gathering point (herbs, mushrooms, honey, bugs, bones, ore...) or one carve gives "
-                          "everything it had left at once, with the game's own rules: your gathering and carving skills, and "
-                          "pickaxes and bug nets that can break. It stops if the pouch fills up: the rest stays. Off: one "
-                          "item each time, as the game does it.",
-                          "Una recolección en un punto (hierbas, hongos, miel, insectos, huesos, minerales...) o un tallado "
-                          "da de una vez todo lo que le quedaba, con las reglas del juego: tus habilidades de recolección y "
-                          "de tallado, y las piquetas y redes que se pueden romper. Se detiene si la bolsa se llena: lo "
-                          "demás queda. Apagado: un objeto cada vez, como lo hace el juego.");
-}
-void reset_gather() { s.draft.gather_all = config_defaults().gather_all; }
-// The former Gameplay-page entries stay available under Graphics & Audio > Advanced. Imports remain under DLC and event
-// quests, and the shortcut remains under System (Android: a desktop has no such screens).
-MENU_ENTRY("graphics/advanced", 110, gather_rows, reset_gather);
-MENU_ENTRY("graphics/advanced", 120, rewards_rows, reset_rewards);
 #ifdef __ANDROID__
 MENU_ENTRY("mods/dlc", 10, extra_import_row);
 MENU_ENTRY("system", 75, shortcut_row);
@@ -4591,116 +4524,6 @@ void rows_graphics_screen_92(std::vector<Row> &r) {
 }
 void reset_graphics_screen_92() { s.draft.text_outline = config_defaults().text_outline; }
 MENU_ENTRY("graphics/screen", 92, rows_graphics_screen_92, reset_graphics_screen_92);
-// The hunting aids (1.0.1, the owner's: "everything off by default, so whoever wants it turns it on"; MH4U for Android has
-// the first two with the same names and texts): runtime/hunt_aids.h, hle/huntaids.c, hunt_overlay.cpp
-void hunt_aids_rows(std::vector<Row> &r) {
-    header(r, "hunt.header", en_es("Hunting aids", "Ayudas de caza"));
-    add_bool(r, "hunt.map", en_es("Monsters always on the map", "Monstruos siempre en el mapa"), &s.draft.monsters_on_map,
-             ini("MonstersOnMap"));
-    r.back().help = en_es(
-        "In a quest, the large monsters show on the game's map (whole or zoomed in) from the start, as if they were "
-        "painted, with no paintball and no skill. In quests you hunt alone; in a quest with other hunters the map is as "
-        "the game has it. Off: as the game does it.",
-        "En una misión, los monstruos grandes aparecen en el mapa del juego (entero o ampliado) desde el principio, como "
-        "si estuvieran pintados, sin bola de pintura ni habilidades. En las misiones que cazas solo; en una misión con "
-        "otros cazadores el mapa queda como lo tiene el juego. Apagado: como lo hace el juego.");
-    add_bool(r, "hunt.numbers", en_es("Damage numbers", "Números de daño"), &s.draft.damage_numbers, ini("DamageNumbers"));
-    r.back().help = en_es(
-        "Each hit on a large monster shows its damage as a number over the monster, which rises and fades in about a "
-        "second. Any damage counts: yours, your Palicos', bombs, poison and the other hunters' in your party. The numbers "
-        "are drawn over the game's picture; the game is not changed. Off: no numbers, as the game does it.",
-        "Cada golpe a un monstruo grande muestra su daño como un número sobre el monstruo, que sube y se desvanece en un "
-        "segundo, más o menos. Cuenta todo el daño: el tuyo, el de tus Felynes, bombas, veneno y el de los otros "
-        "cazadores de tu grupo. Los números se dibujan sobre la imagen del juego; el juego no cambia. Apagado: sin "
-        "números, como lo hace el juego.");
-    // (the size as the file keeps it: 0 Medium, the default, 1 Small, 2 Large; the menu lists them small to large)
-    static const int SIZE_OF_CHOICE[] = {1, 0, 2};
-    const int size = s.draft.number_size == 1 ? 0 : s.draft.number_size == 2 ? 2 : 1;
-    add_choice(r, "hunt.numbers.size", en_es("Damage number size", "Tamaño de los números de daño"), size,
-               {en_es("Small", "Chico"), en_es("Medium", "Mediano"), en_es("Large", "Grande")},
-               [](int v) { s.draft.number_size = SIZE_OF_CHOICE[std::clamp(v, 0, 2)]; }, ini("DamageNumberSize"));
-    r.back().help = en_es("How big the damage numbers are on the screen.",
-                          "Qué tan grandes se ven los números de daño en la pantalla.");
-    add_choice(r, "hunt.numbers.colour", en_es("Damage number colour", "Color de los números de daño"),
-               s.draft.number_colour,
-               {en_es("White", "Blanco"), en_es("Yellow", "Amarillo"), en_es("Red", "Rojo"), en_es("Light blue", "Celeste"),
-                en_es("Green", "Verde")},
-               [](int v) { s.draft.number_colour = v; }, ini("DamageNumberColour"));
-    r.back().help = en_es("The damage numbers' colour, always with a dark outline so they read on any ground.",
-                          "El color de los números de daño, siempre con un borde oscuro para que se lean sobre cualquier "
-                          "fondo.");
-    add_bool(r, "hunt.bars", en_es("Monster health bars", "Barra de vida de los monstruos"), &s.draft.monster_bars,
-             ini("MonsterHealthBars"));
-#ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
-#define HUNT_BARS_EDITOR_EN "Customize controls and HUD"
-#define HUNT_BARS_EDITOR_ES "Personalizar controles y HUD"
-#else
-#define HUNT_BARS_EDITOR_EN "Move the HUD"
-#define HUNT_BARS_EDITOR_ES "Mover el HUD"
-#endif
-    r.back().help = en_es(
-        "In a quest, a bar at the top of the screen for each large monster, with its name and remaining health. Monsters "
-        "outside your area are shown fainter. The bars also work in multiplayer and only read the game's existing monster "
-        "data. Move and size them with " HUNT_BARS_EDITOR_EN " (Reset restores their default position).",
-        "En una misión, una barra en la parte superior de la pantalla para cada monstruo grande, con su nombre y la vida "
-        "restante. Los monstruos fuera de tu zona aparecen más tenues. También funcionan en multijugador y solo leen los "
-        "datos existentes del juego. Muévelas y cambia su tamaño con " HUNT_BARS_EDITOR_ES " (Restablecer recupera su "
-        "posición predeterminada).");
-    add_bool(r, "hunt.bars.experimental", en_es("Wilds-style monster health bars", "Barras de vida estilo Wilds"),
-             &s.draft.experimental_monster_bars, ini("ExperimentalMonsterBars"));
-    r.back().help = en_es(
-        "Uses an alternate animated wave-line design for large-monster health bars. It reads the same validated monster "
-        "health and name data as Monster health bars and does not change gameplay. It takes precedence over the classic "
-        "appearance when both switches are on. Both styles share the same position and size in the HUD editor. The original "
-        "procedural frame is used when the optional private atlas pack is not present.",
-        "Usa un diseño alternativo animado de línea ondulada para las barras de vida de los monstruos grandes. Lee los "
-        "mismos datos validados de vida y nombre que las barras normales y no cambia el juego. Tiene prioridad sobre el "
-        "aspecto clásico cuando ambos interruptores están activados. Ambos estilos comparten la posición y el tamaño en "
-        "el editor del HUD. Se usa un marco procedural propio cuando no está disponible el paquete privado de atlas.");
-#undef HUNT_BARS_EDITOR_EN
-#undef HUNT_BARS_EDITOR_ES
-#ifdef __ANDROID__  // (where the bars are moved and sized: a phone has the touch layout editor alone)
-#define HUNT_BARS_EDITOR_EN "Customize controls and HUD"
-#define HUNT_BARS_EDITOR_ES "Personalizar controles y HUD"
-#else
-#define HUNT_BARS_EDITOR_EN "Move the HUD"
-#define HUNT_BARS_EDITOR_ES "Mover el HUD"
-#endif
-    r.back().help = en_es(
-        "In a quest, a thin bar at the top of the screen for each large monster, with its name and its health: what it "
-        "has left and its most (fainter while it is in another area). It works with other hunters too: it only reads the game. "
-        "Move and size the bars with "
-        HUNT_BARS_EDITOR_EN " (Reset puts them back at the top). Off: no bars, as the game does it.",
-        "En una misión, una barra fina arriba en la pantalla por cada monstruo grande, con su nombre y su vida: lo que "
-        "le queda y el máximo (más tenue mientras está en otra zona). Funciona también con otros cazadores: solo lee el juego. Las "
-        "barras se mueven y se cambian "
-        "de tamaño con " HUNT_BARS_EDITOR_ES " (Restablecer las devuelve arriba). Apagado: sin barras, como lo hace "
-        "el juego.");
-    add_bool(r, "hunt.hunter", en_es("Wilds-style hunter HP and stamina", "Vida y resistencia del cazador estilo Wilds"),
-             &s.draft.hunter_hud, ini("HunterHUD"));
-    r.back().help = en_es(
-        "Replaces the game's hunter HP/stamina bars and quest clock. The countdown uses the game's remaining quest ticks; no timer is fabricated. The HUD reads local HP, recoverable red HP and stamina, with the hit-wave, heal fill and low-stamina effects.",
-        "Reemplaza las barras de vida/resistencia del cazador y el reloj de la misión. La cuenta regresiva usa los ticks restantes reales de la misión. Lee HP, vida roja recuperable y resistencia local, con onda de impacto, destello de curación y aviso de resistencia baja.");
-    add_bool(r, "hunt.items.wilds", en_es("Wilds-style item pouch box", "Caja de objetos estilo Wilds"),
-             &s.draft.wilds_item_bar, ini("WildsItemBar"));
-    r.back().help = en_es(
-        "Skins the native item pouch area with the brown reference-atlas frame and a lime selected-slot frame. Item data, quantities, item-use logic and touch controls remain the game's own.",
-        "Aplica el marco marrón del atlas y el marco verde lima al espacio de la bolsa de objetos. Los objetos, cantidades, uso y controles táctiles siguen usando el sistema nativo del juego.");
-#undef HUNT_BARS_EDITOR_EN
-#undef HUNT_BARS_EDITOR_ES
-}
-void reset_hunt_aids() {
-    Config f = config_defaults(), &c = s.draft;
-    c.monsters_on_map = f.monsters_on_map;
-    c.damage_numbers = f.damage_numbers;
-    c.number_size = f.number_size;
-    c.number_colour = f.number_colour;
-    c.monster_bars = f.monster_bars;
-    c.experimental_monster_bars = f.experimental_monster_bars;
-    c.hunter_hud = f.hunter_hud;
-    c.wilds_item_bar = f.wilds_item_bar;
-}
-MENU_ENTRY("graphics/advanced", 160, hunt_aids_rows, reset_hunt_aids);
 void hud_trace_row(std::vector<Row> &r) {
     action(r, "hud.trace", tr("Capture HUD trace"), []() {
         host_input_request_hudtrace();

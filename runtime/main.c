@@ -80,7 +80,6 @@ static void boot(const char *root) {
     forge_init();  // (Forge plugins in the mods: runtime/forge.c)
     hpscale_init();  // (large monster HP by the number of hunters: runtime/hle/hpscale.c)
     villagehub_init();  // (Village quests at the Hub / Pub counter: runtime/hle/villagehub.c)
-    gather_init();   // ([Gathering] GatherAll: runtime/hle/gather.c)
     flexcancel_init();  // ([Comforts] FlexCancel: moving or another action ends the flex: runtime/hle/flexcancel.c)
     rewards_init();  // ([Quest Rewards] SendAllRewards: every reward to the item box at once: runtime/hle/rewards.c)
     questend_init(); // held-button shortcut for the post-quest carving wait

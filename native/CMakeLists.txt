@@ -64,7 +64,7 @@ set(RESHADEFX_SRC
   ${RESHADEFX_DIR}/source/effect_symbol_table.cpp
 )
 set(RT_ALL ${RT_SRC} ${S}/runtime/overlay.cpp ${S}/runtime/settings_panel.cpp ${S}/runtime/touch.cpp
-           ${S}/runtime/perfstats.cpp ${S}/runtime/hunt_overlay.cpp ${S}/runtime/wilds_hud_atlas.cpp
+           ${S}/runtime/perfstats.cpp
            ${IMGUI_SRC} ${S}/runtime/nvn/vulkan/vma.cpp
            ${S}/runtime/reshade_fx.cpp ${S}/runtime/reshade_preset.cpp ${S}/runtime/reshade_library.cpp ${RESHADEFX_SRC} ${FSR_C} ${FSR_CXX})
 # The port's chat (runtime/chat, the same files as the MH4U port's app_native/chat; runtime/chat_port.cpp is MHGU's side of
@@ -149,7 +149,7 @@ if(MHGU_DEV)  # (test builds: files/env.txt, files/control.txt; a public build r
 endif()
 # Dear ImGui / FSR: as the Makefile's IMGUIFLAGS / FSRFLAGS
 set_source_files_properties(${IMGUI_SRC} ${S}/runtime/overlay.cpp ${S}/runtime/settings_panel.cpp ${S}/runtime/touch.cpp
-  ${S}/runtime/perfstats.cpp ${S}/runtime/hunt_overlay.cpp ${S}/runtime/wilds_hud_atlas.cpp PROPERTIES
+  ${S}/runtime/perfstats.cpp PROPERTIES
   COMPILE_OPTIONS "-O2;-fvisibility=hidden;-w;-std=c++17")
 set_source_files_properties(${S}/runtime/nvn/vulkan/vma.cpp PROPERTIES COMPILE_OPTIONS "-O2;-w")
 set_source_files_properties(${S}/runtime/reshade_fx.cpp ${S}/runtime/reshade_preset.cpp ${S}/runtime/reshade_library.cpp ${RESHADEFX_SRC} PROPERTIES

@@ -178,10 +178,6 @@ typedef struct {
     char ryu_passphrase[64];  // [Multiplayer] RyujinxPassphrase: a private game's (Ryujinx-xxxxxxxx); "" public
     int xroom_host;           // [Multiplayer] RoomHost: this app hosts the room (runtime/net/xroomhost.c) and joins it
     int xroom_host_port;      // [Multiplayer] RoomHostPort: its UDP port; 0 the rooms' usual 24872
-    int send_all_rewards;     // [Quest Rewards] SendAllRewards: choosing Send to the Item Box at a quest's rewards sends
-                              // every reward that fits at once (runtime/hle/rewards.c); off, one at a time as the game does
-    int gather_all;           // [Gathering] GatherAll (1.0.1): one gather gives all a gathering point had left, through the
-                              // game's own steps (runtime/hle/gather.c); off, one item a gather as the game does
     int flex_cancel;          // [Comforts] FlexCancel (1.0.1): the stick, A, B, X or Y ends the flex after a drink or a meal
                               // (runtime/hle/flexcancel.c); off, the whole flex as the game does
     int touch_cam_smooth;     // [Touch] CameraSmoothing (1.0.1, gu-native #244): a drag's turn of the camera spread over a
@@ -207,14 +203,6 @@ typedef struct {
     int upscale_sharp;        // [Display] UpscaleFilter (1.0.1, gu-native #247): a 3D picture smaller than the screen scaled
                               // up by its nearest pixels (Sharp, 1) instead of linearly (Smooth, 0: the default, as before);
                               // FSR off only (nvn/vulkan/fsr.c scale_to_stand, exec.c vk_present_draw)
-    // The hunting aids (1.0.1, the owner's; runtime/hunt_aids.h, hle/huntaids.c, hunt_overlay.cpp; Graphics & Audio >
-    // Advanced), each off by default (0: nothing in CONFIG_DEFAULT_VALUES)
-    int monsters_on_map;      // [Hunting Aids] MonstersOnMap: the large monsters on the game's maps from a quest's start, as
-                              // if marked (in quests hunted alone)
-    int damage_numbers;       // [Hunting Aids] DamageNumbers: each hit's damage as a number over the monster
-    int number_size;          // [Hunting Aids] DamageNumberSize: 0 Medium (the default), 1 Small, 2 Large
-    int number_colour;        // [Hunting Aids] DamageNumberColour: 0 White, 1 Yellow, 2 Red, 3 Light blue, 4 Green
-    int monster_bars;         // [Hunting Aids] MonsterHealthBars: a health bar a large monster at the top in a quest
     int ps1_filter;           // [Graphics] PS1Filter (1.0.1.1, the owner's after a suggestion; off by default, 0: nothing in
                               // CONFIG_DEFAULT_VALUES; live): the look of the 3D games of the late 90s, style only (no
                               // setting changes): the 3D world's textures by their nearest texels, a mip level or two
@@ -235,9 +223,6 @@ typedef struct {
     float end_wait_hold;       // [Advanced] EndWaitHold: seconds the pair must be held
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
     int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
-    int experimental_monster_bars; // [Hunting Aids] ExperimentalMonsterBars: alternate procedural monster HP bar renderer
-    int hunter_hud; // [Hunting Aids] HunterHUD: replace the game's hunter HP/stamina bars and quest clock
-    int wilds_item_bar; // [Hunting Aids] WildsItemBar: atlas-styled item pouch frame and selected slot
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -412,8 +397,6 @@ void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1") a
 int config_live_grass(void);            // [Performance] Grass
 int config_live_effects(void);          // [Performance] Effects
 int config_live_reverb(void);           // [Audio] Reverb
-int config_live_send_all_rewards(void); // [Quest Rewards] SendAllRewards (runtime/hle/rewards.c)
-int config_live_gather_all(void);       // [Gathering] GatherAll (runtime/hle/gather.c)
 int config_live_ps1_filter(void);       // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c, fsr.c)
 int config_live_reshade_hud_protect(void); // [Graphics] ReShadeHUDProtect (nvn/vulkan/exec.c)
 void config_ps1_test(int on);
@@ -437,7 +420,6 @@ void config_live_test(const Config *c);  // (config.c: a test run's overrides of
 void config_live_ldn(char *server, size_t server_size, char *key, size_t key_size);  // [Multiplayer] Server, Key
 int config_live_online_notice(void);  // [Multiplayer] OnlineNoticeShown
 int config_live_lag_compensation(void);  // [Multiplayer] LagCompensation
-int config_live_hunter_hud(void);        // [Hunting Aids] HunterHUD
 int config_live_sharpen_cancel(void);
 int config_live_rewards_no_limit(void);
 int config_live_end_wait(void);
