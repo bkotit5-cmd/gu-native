@@ -1957,6 +1957,7 @@ enum { E_SMALLER, E_BIGGER, E_HIDE, E_RESET, E_HOLD, E_IMAGE, E_PROFILES, E_SET,
 const int E_ROW2 = E_PROFILES;  // (the second row's first)
 const int SEL_PANEL = -2;  // (s.sel / a finger's ctl: the editor's panel, picked by its title strip)
 const int SEL_FPS = -3;    // (...the FPS counter's plate)
+bool grabbed(int ctl) { return ctl >= 0 || ctl == SEL_PANEL; }  // (a finger's ctl: something it moves)
 const uint64_t PANEL_REPEAT = 700 * MS;  // (taps on its - or + this close together: one button's, State::rep_btn)
 void panel_dims(float w, float h, float k, float *pw, float *ph) { *pw = std::min(w * .94f, 1.9f * h) * k, *ph = .28f * h * k; }
 // The panel, its buttons and its title strip (grab: where a finger picks and drags it), on the screen whole; its measure
@@ -2524,7 +2525,7 @@ void edit_event(State &s, const SDL_Event *e, float x, float y) {
                     Rect p, bt[E_COUNT];
                     editor_panel(s.epanel, s.w, s.h, &p, bt);
                     panel_resize(s, s.pinch_s0 * by, (p.x0 + p.x1) * .5f, (p.y0 + p.y1) * .5f);
-                else if (c >= ZONE_SEL) part_size(s, c - ZONE_SEL, s.pinch_s0 * by);
+                } else if (c >= ZONE_SEL) part_size(s, c - ZONE_SEL, s.pinch_s0 * by);
                 else s.layout.scale[c] = s.pinch_s0 * by, clamp_place(s, c);
             }
         } else if (f->ctl == SEL_PANEL) {
@@ -5668,6 +5669,7 @@ void draw_hud_editor(ImDrawList *dl, ImFont *font, const State &s, float w, floa
     bool pad_b = g_hud_pad && overlay_last_input() == USED_PAD;
     for (int i = 0; i < H_COUNT; i++) {
         if (!btn[i].ok) continue;
+        bool off = i <= H_RESET && part < 0 && !(i == H_RESET && s.sel == SEL_FPS);
         bool lit = !off && (s.hud_btn == i || (s.hud_btn < 0 && s.hud_drag < 0 && btn[i].in(s.hud_px, s.hud_py)));
         plate(dl, btn[i], line * .8f, off ? .45f : 1.0f, lit);
         float br = i == H_CANCEL ? std::min(.022f * h, (btn[i].y1 - btn[i].y0) * .3f) : 0.0f;
