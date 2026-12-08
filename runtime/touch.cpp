@@ -2385,6 +2385,7 @@ void edit_button(State &s, int i) {
             Rect p, b[E_COUNT];
             editor_panel(s.epanel, s.w, s.h, &p, b);
             panel_resize(s, s.epanel.k + by, (b[i].x0 + b[i].x1) * .5f, (b[i].y0 + b[i].y1) * .5f);
+        }
         break;
     }
     case E_HIDE:  // (not the item bar with the touch controls: hud_hide_ok; a control of the emulator-style layout's)
