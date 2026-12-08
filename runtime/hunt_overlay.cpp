@@ -142,281 +142,191 @@ bool part_box(int part, const Pic &p, float w, float h, float r[4]) {
 }
 
 // Wilds-style hunter status. Game memory is sampled in huntaids.c; this is presentation-only.
+// The reference HUD uses two long status strands, not a boxed HP/ST panel.
+// Atlas 1 supplies the green health emblem and gold stamina diamond seen in the APK screenshot.
 void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, float h, uint64_t now) {
     if (!v.valid || !dl) return;
     float box[4];
     if (!part_box(HP_BARS, p, w, h, box)) return;
-    const float unit = p.h / 720.0f;
-    const float margin = std::max(2.0f, 3.0f * unit);
-    const float badge = std::max(11.0f, 15.0f * unit);
-    const float label_w = std::max(37.0f, badge + 23.0f * unit);
-    const float x = box[0] + margin;
-    const float hp_y = box[1] + margin;
-    const float hp_h = std::max(4.0f, 5.0f * unit);
-    const float gap = std::max(2.0f, 3.0f * unit);
-    const float sta_y = hp_y + hp_h + gap;
-    const float sta_h = std::max(3.0f, 3.5f * unit);
-    const float value_w = std::max(38.0f, 48.0f * unit);
-    const float right = std::max(x + label_w + 40.0f, box[2] - margin);
-    const float track_x = x + label_w;
-    const float track_w = std::max(36.0f, std::min(p.w * .285f, right - track_x - value_w - margin));
-    const float max_hp = (float)std::max(1, v.max_hp);
-    const float max_sta = (float)std::max(1, v.max_stamina);
-    const float hp = std::clamp((float)v.hp / max_hp, 0.0f, 1.0f);
-    const float red = std::clamp((float)v.recoverable_hp / max_hp, 0.0f, 1.0f - hp);
-    const float stamina = std::clamp((float)v.stamina / max_sta, 0.0f, 1.0f);
-    const float shake = hp <= .22f && v.hp > 0 ? (float)std::sin((double)now / 14000000.0) * (1.0f - hp / .22f) * 1.8f * unit : 0.0f;
-    const float hx = track_x + shake;
-    const float pulse = (float)((now / 1000000ull) % 1000ull) / 1000.0f;
-    const ImU32 panel_base = hp > .22f ? IM_COL32(8, 15, 12, 205) : IM_COL32(22, 12, 10, 218);
-    const ImU32 track = IM_COL32(39, 43, 41, 242);
-    const ImU32 green = hp > .22f ? IM_COL32(112, 202, 91, 255) : IM_COL32(224, 113, 53, 255);
-    const ImU32 redc = IM_COL32(205, 55, 45, 250), pale = IM_COL32(239, 225, 191, 245);
-    ImFont *font = ImGui::GetFont();
-    const float text_size = std::max(8.0f, 8.5f * unit);
-    char hp_text[20], sta_text[20];
-    std::snprintf(hp_text, sizeof hp_text, "%d", v.hp);
-    std::snprintf(sta_text, sizeof sta_text, "%d", v.stamina);
 
-    const float panel_l = std::max(p.x0, box[0] - margin * .55f);
-    const float panel_t = std::max(p.y0, box[1] - margin * .3f);
-    const float panel_r = std::min(p.x0 + p.w, std::max(box[2] + margin * .35f,
-                                                       track_x + track_w + value_w + margin));
-    const float panel_b = std::min(p.y0 + p.h, std::max(box[3], sta_y + sta_h + margin));
-    const ImVec2 panel_min(panel_l, panel_t), panel_max(panel_r, panel_b);
-    const float panel_w = std::max(1.0f, panel_r - panel_l);
-    const float panel_h = std::max(1.0f, panel_b - panel_t);
+    const float unit = p.h / 720.0f;
+    const float icon = 29.0f * unit;
+    const float left = box[0] + 1.0f * unit;
+    const float top = box[1] + 1.0f * unit;
+    const float row_gap = 28.0f * unit;
+    const float health_y = top + icon * .50f;
+    const float stamina_y = top + row_gap + icon * .50f;
+    const float line_x = left + icon + 7.0f * unit;
+    const float line_right = std::min(p.x0 + p.w - 9.0f * unit, box[2] - 1.0f * unit);
+    const float line_w = std::max(48.0f * unit, line_right - line_x);
+    const float health = std::clamp((float)v.hp / (float)std::max(1, v.max_hp), 0.0f, 1.0f);
+    const float recoverable = std::clamp((float)v.recoverable_hp / (float)std::max(1, v.max_hp),
+                                          0.0f, 1.0f - health);
+    const float stamina = std::clamp((float)v.stamina / (float)std::max(1, v.max_stamina), 0.0f, 1.0f);
+    const float wave_amp = 2.0f * unit;
+    const float track_thickness = std::max(1.15f, 1.35f * unit);
+    const float fill_thickness = std::max(1.65f, 2.0f * unit);
+    const ImU32 track = IM_COL32(29, 31, 28, 205);
+    const ImU32 green = health > .22f ? IM_COL32(75, 222, 92, 255) : IM_COL32(229, 79, 56, 255);
+    const ImU32 red = IM_COL32(234, 66, 58, 245);
+    const ImU32 gold = IM_COL32(224, 175, 64, 255);
+    const float low_shake = health <= .20f && v.hp > 0
+        ? (float)std::sin((double)now / 12500000.0) * (1.0f - health / .20f) * 1.3f * unit
+        : 0.0f;
+    const float hx = line_x + low_shake;
 
     dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
-    dl->AddRectFilled(panel_min, panel_max, panel_base, panel_h * .18f);
+    // Exact atlas emblems: circular green status emblem and gold diamond stamina emblem.
+    wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 0, 0, 128, 128,
+        ImVec2(left, health_y - icon * .5f), ImVec2(left + icon, health_y + icon * .5f),
+        IM_COL32(255, 255, 255, 255));
+    wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 128, 0, 128, 128,
+        ImVec2(left, stamina_y - icon * .5f), ImVec2(left + icon, stamina_y + icon * .5f),
+        IM_COL32(255, 255, 255, 255));
 
-    // Atlas 1: Wilds-style brown/green nine-slice frame around the hunter's status panel.
-    const bool healthy_frame = hp > .22f;
-    const bool atlas_panel = healthy_frame
-        ? wilds_hud_atlas_draw_nine_slice(dl, WHA_FRAMES, 357, 326, 116, 116,
-              panel_min, panel_max, 10.0f * unit, IM_COL32(255, 255, 255, 248))
-        : wilds_hud_atlas_draw_nine_slice(dl, WHA_FRAMES, 229, 329, 110, 110,
-              panel_min, panel_max, 10.0f * unit, IM_COL32(255, 255, 255, 248));
-    if (!atlas_panel) {
-        dl->AddRect(panel_min, panel_max, IM_COL32(186, 156, 105, 225),
-                    panel_h * .18f, 0, std::max(1.0f, unit));
-        dl->AddLine(ImVec2(panel_l + margin, panel_t + 1.0f),
-                    ImVec2(panel_r - margin, panel_t + 1.0f),
-                    IM_COL32(238, 224, 192, 120), std::max(1.0f, unit * .45f));
-    }
-
-    // Atlas 2: a low-alpha blade mask is swept over the HP strand when a hit is detected.
-    // Keep the underlying panel art subtle; the actual animated slash is drawn below.
-    const float blade_w = std::min(panel_w * .48f, 142.0f * unit);
-    const float blade_h = blade_w * (96.0f / 450.0f);
-    if (blade_w > 8.0f && blade_h < panel_h * 1.5f) {
-        wilds_hud_atlas_draw_region(dl, WHA_BLADE_MASKS, 26, 29, 450, 96,
-            ImVec2(panel_r - blade_w - margin, panel_t + margin * .35f),
-            ImVec2(panel_r - margin, panel_t + margin * .35f + blade_h),
-            alpha_of(IM_COL32(224, 205, 157, 255), .16f));
-    }
-
-    // Atlas 0: reference hunter/status emblems, kept small beside the readable HP/ST labels.
-    const ImVec2 hp_icon_min(x, hp_y + (hp_h - badge) * .5f);
-    const ImVec2 hp_icon_max(x + badge, hp_icon_min.y + badge);
-    const ImVec2 st_icon_min(x, sta_y + (sta_h - badge) * .5f);
-    const ImVec2 st_icon_max(x + badge, st_icon_min.y + badge);
-    const bool hp_icon = wilds_hud_atlas_draw_region(dl, WHA_ICONS, 4, 135, 94, 92,
-        hp_icon_min, hp_icon_max, IM_COL32(255, 255, 255, 245));
-    const bool st_icon = wilds_hud_atlas_draw_region(dl, WHA_ICONS, 150, 136, 100, 108,
-        st_icon_min, st_icon_max, IM_COL32(255, 255, 255, 245));
-    if (!hp_icon) dl->AddCircle(ImVec2(x + badge * .5f, hp_y + hp_h * .5f), badge * .36f, pale, 12, 1.2f * unit);
-    if (!st_icon) dl->AddCircle(ImVec2(x + badge * .5f, sta_y + sta_h * .5f), badge * .36f, IM_COL32(217, 176, 82, 230), 12, 1.2f * unit);
-
-    dl->AddText(font, text_size, ImVec2(x + badge + 2.0f * unit, hp_y - unit), pale, "HP");
-    dl->AddRectFilled(ImVec2(hx - 1, hp_y - 1), ImVec2(hx + track_w + 1, hp_y + hp_h + 1), panel_base, hp_h * .25f);
-    dl->AddRectFilled(ImVec2(hx, hp_y), ImVec2(hx + track_w, hp_y + hp_h), track, hp_h * .22f);
-    if (red > 0) {
-        const float r0 = hx + track_w * hp, r1 = hx + track_w * (hp + red);
-        dl->AddRectFilled(ImVec2(r0, hp_y), ImVec2(r1, hp_y + hp_h), redc);
-        dl->AddRectFilled(ImVec2(r0, hp_y), ImVec2(r1, hp_y + std::max(1.0f, hp_h * .22f)), IM_COL32(255, 133, 98, 170));
-    }
-    if (hp > 0) {
-        const float fill_end = hx + track_w * hp;
-        dl->AddRectFilled(ImVec2(hx, hp_y), ImVec2(fill_end, hp_y + hp_h), green, hp_h * .22f);
-        ImVec2 wave[33];
-        const float phase = (float)((double)now / 190000000.0);
-        for (int i = 0; i <= 32; ++i) {
-            const float t = (float)i / 32.0f;
-            wave[i] = ImVec2(hx + (fill_end - hx) * t, hp_y + hp_h * (.5f + .18f * (float)std::sin(phase + t * 13.0f)));
+    // Health strand: dark hairline track, travelling green wave, then recoverable red HP.
+    dl->AddLine(ImVec2(hx, health_y), ImVec2(line_right, health_y), track, track_thickness);
+    const float health_end = hx + line_w * health;
+    const float red_end = std::min(line_right, health_end + line_w * recoverable);
+    auto draw_wave = [&](float x0, float x1, ImU32 colour, float phase, float thickness) {
+        if (x1 <= x0 + .5f) return;
+        constexpr int N = 64;
+        ImVec2 points[N + 1];
+        for (int i = 0; i <= N; ++i) {
+            const float t = (float)i / (float)N;
+            const float x = x0 + (x1 - x0) * t;
+            const float envelope = .60f + .40f * std::sin(t * 3.14159265f);
+            const float y = health_y + wave_amp * envelope *
+                (.72f * std::sin(phase + t * 15.0f) + .28f * std::sin(phase * .63f - t * 8.0f));
+            points[i] = ImVec2(x, y);
         }
-        dl->AddPolyline(wave, 33, IM_COL32(225, 255, 194, 235), std::max(1.0f, hp_h * .18f), ImDrawFlags_None);
+        dl->AddPolyline(points, N + 1, colour, thickness, ImDrawFlags_None);
+    };
+    const float phase = (float)((double)now / 165000000.0);
+    if (health > 0.f) draw_wave(hx, health_end, green, phase, fill_thickness);
+    if (recoverable > 0.f) draw_wave(health_end, red_end, red, phase + 1.8f, fill_thickness);
+
+    // A fine gold blade at the live HP edge matches the reference's small vertical terminal.
+    if (health > 0.f) {
+        const float cap_w = 7.0f * unit, cap_h = 25.0f * unit;
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 321, 0, 28, 128,
+            ImVec2(health_end - cap_w * .5f, health_y - cap_h * .5f),
+            ImVec2(health_end + cap_w * .5f, health_y + cap_h * .5f),
+            alpha_of(IM_COL32(224, 190, 95, 255), .90f));
     }
-    if (v.heal_amount > 0 && v.heal_ns && now >= v.heal_ns && now - v.heal_ns < 650000000ull) {
-        const float fade = 1.0f - (float)(now - v.heal_ns) / 650000000.0f;
-        const float old = std::clamp((float)(v.hp - v.heal_amount) / max_hp, 0.0f, hp);
-        dl->AddRectFilled(ImVec2(hx + track_w * old, hp_y), ImVec2(hx + track_w * hp, hp_y + hp_h),
-                          alpha_of(IM_COL32(220, 226, 220, 220), fade), hp_h * .18f);
-    }
+
+    // Damage wave: the APK's hit spike is a brief crest on the health strand, not a card effect.
     if (v.hit_damage > 0 && v.hit_ns && now >= v.hit_ns && now - v.hit_ns < HUNTER_HIT_WAVE_NS) {
         const float t = (float)(now - v.hit_ns) / (float)HUNTER_HIT_WAVE_NS;
-        const float strength = (1.0f - t) * std::clamp((float)v.hit_damage / 24.0f, .22f, 1.0f);
-        const float start = hx + track_w * hp, span = std::max(track_w * .16f, track_w * red);
-        // Atlas 2: the white blade silhouette is tinted and translated as a short hit slash.
-        const float slash_w = std::min(track_w * .42f, 138.0f * unit);
+        const float strength = (1.0f - t) * std::clamp((float)v.hit_damage / 24.0f, .18f, 1.0f);
+        const float start = std::clamp(health_end, hx, line_right);
+        const float span = std::max(22.0f * unit, std::min(line_w * .18f, 92.0f * unit));
+        ImVec2 spikes[33];
+        for (int i = 0; i < 33; ++i) {
+            const float q = (float)i / 32.0f;
+            const float crest = std::sin(q * 3.14159265f);
+            const float tooth = (i & 1) ? .22f : 1.0f;
+            spikes[i] = ImVec2(start + span * q,
+                health_y - wave_amp * (1.0f + 5.0f * crest * tooth) * strength);
+        }
+        dl->AddPolyline(spikes, 33, alpha_of(IM_COL32(250, 86, 53, 255), strength),
+                        std::max(1.2f, fill_thickness * .8f), ImDrawFlags_None);
+        const float slash_w = std::min(span * .92f, 138.0f * unit);
         const float slash_h = slash_w * (96.0f / 450.0f);
-        const float slide = (t - .5f) * track_w * .12f;
-        if (slash_w > 8.0f) {
-            const float sx = std::clamp(start - slash_w * .5f - slide, hx, std::max(hx, hx + track_w - slash_w));
-            wilds_hud_atlas_draw_region(dl, WHA_BLADE_MASKS, 26, 29, 450, 96,
-                ImVec2(sx, hp_y + (hp_h - slash_h) * .5f),
-                ImVec2(sx + slash_w, hp_y + (hp_h + slash_h) * .5f),
-                alpha_of(IM_COL32(255, 194, 110, 255), strength * .60f));
-        }
-        ImVec2 spikes[25];
-        for (int i = 0; i < 25; ++i) {
-            const float q = (float)i / 24.0f;
-            const float amp = hp_h * (1.8f + 5.0f * (float)std::sin(q * 3.14159265f) * ((i & 1) ? .26f : 1.0f)) * strength;
-            spikes[i] = ImVec2(start + span * q, hp_y + hp_h * .5f - amp);
-        }
-        dl->AddPolyline(spikes, 25, alpha_of(IM_COL32(255, 111, 54, 250), strength), std::max(1.0f, hp_h * .20f), ImDrawFlags_None);
-
-        // Atlas 3: two warm impact-gauge variants scale with hit severity and fade with the hit-wave.
-        const bool heavy_hit = v.hit_damage >= 18;
-        const float flare_w = std::max(20.0f * unit, std::min(track_w * .15f, 42.0f * unit));
-        const float flare_h = flare_w * (heavy_hit ? 96.0f / 153.0f : 90.0f / 120.0f);
-        const float flare_x = std::clamp(start - flare_w * .42f, panel_l, std::max(panel_l, panel_r - flare_w));
-        const float flare_y = hp_y - flare_h * .52f;
-        if (heavy_hit) {
-            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 189, 5, 153, 96,
-                ImVec2(flare_x, flare_y), ImVec2(flare_x + flare_w, flare_y + flare_h),
-                alpha_of(IM_COL32(255, 255, 255, 255), strength));
-        } else {
-            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 22, 13, 120, 90,
-                ImVec2(flare_x, flare_y), ImVec2(flare_x + flare_w, flare_y + flare_h),
-                alpha_of(IM_COL32(255, 255, 255, 255), strength));
-        }
-        dl->AddLine(ImVec2(start, hp_y - hp_h * 1.5f * strength), ImVec2(start, hp_y + hp_h * 1.5f * strength),
-                    alpha_of(IM_COL32(255, 208, 129, 245), strength), std::max(1.0f, hp_h * .16f));
+        wilds_hud_atlas_draw_region(dl, WHA_BLADE_MASKS, 26, 29, 450, 96,
+            ImVec2(start, health_y - slash_h * .5f),
+            ImVec2(start + slash_w, health_y + slash_h * .5f),
+            alpha_of(IM_COL32(255, 185, 112, 255), strength * .55f));
     }
-    const ImVec2 hpv(track_x + track_w + 5.0f * unit, hp_y - .5f * unit);
-    dl->AddText(font, text_size, ImVec2(hpv.x + .5f, hpv.y + .5f), IM_COL32(0, 0, 0, 220), hp_text);
-    dl->AddText(font, text_size, hpv, pale, hp_text);
 
-    dl->AddText(font, text_size, ImVec2(x + badge + 2.0f * unit, sta_y - unit), pale, "ST");
-    const float sta_w = track_w * .78f;
-    dl->AddRectFilled(ImVec2(track_x - 1, sta_y - 1), ImVec2(track_x + sta_w + 1, sta_y + sta_h + 1), panel_base, sta_h * .25f);
-    dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), track, sta_h * .20f);
-    if (stamina > 0) {
-        const ImU32 sc = stamina > .25f ? IM_COL32(217, 176, 82, 255) : IM_COL32(227, 86, 48, 255);
-        const float end = track_x + sta_w * stamina;
-        dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(end, sta_y + sta_h), sc, sta_h * .20f);
-        dl->AddLine(ImVec2(track_x + 1, sta_y + .5f), ImVec2(end, sta_y + .5f), IM_COL32(255, 230, 168, 135), 1.0f);
-        // The lower warm arc in atlas 3 flashes at the low-stamina endpoint.
-        if (stamina <= .25f) {
-            const float glow_w = 26.0f * unit, glow_h = glow_w * (84.0f / 126.0f);
-            const float glow_x = std::clamp(end - glow_w * .45f, panel_l, std::max(panel_l, panel_r - glow_w));
-            const float glow_y = sta_y - glow_h * .42f;
-            const float glow_a = .38f + .32f * (.5f + .5f * (float)std::sin(pulse * 6.2831853f));
-            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 22, 120, 126, 84,
-                ImVec2(glow_x, glow_y), ImVec2(glow_x + glow_w, glow_y + glow_h),
-                alpha_of(IM_COL32(255, 255, 255, 255), glow_a));
-        }
+    // Stamina strand: straight and gold; turns orange then red near empty, with a short red-out flash.
+    const float sx = line_x;
+    const float stamina_end = sx + line_w * stamina;
+    dl->AddLine(ImVec2(sx, stamina_y), ImVec2(line_right, stamina_y), track, track_thickness);
+    if (stamina > 0.f) {
+        const ImU32 stamina_colour = stamina <= .12f ? IM_COL32(232, 76, 49, 255)
+                                      : stamina <= .25f ? IM_COL32(232, 128, 43, 255) : gold;
+        dl->AddLine(ImVec2(sx, stamina_y), ImVec2(stamina_end, stamina_y), stamina_colour, fill_thickness);
+        // Atlas 1's narrow gold terminal, scaled to the thin Wilds strand.
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 321, 0, 28, 128,
+            ImVec2(stamina_end - 3.2f * unit, stamina_y - 11.0f * unit),
+            ImVec2(stamina_end + 3.2f * unit, stamina_y + 11.0f * unit),
+            IM_COL32(230, 190, 100, 235));
     } else {
-        const int a = 120 + (int)(100.0f * (.5f + .5f * (float)std::sin(pulse * 6.2831853f)));
-        dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), IM_COL32(230, 53, 35, a), sta_h * .20f);
+        const float flash = .40f + .60f * (.5f + .5f * std::sin((double)now / 78000000.0));
+        dl->AddLine(ImVec2(sx, stamina_y), ImVec2(line_right, stamina_y),
+                    alpha_of(IM_COL32(240, 54, 42, 255), flash), fill_thickness);
     }
-    const ImVec2 stav(track_x + sta_w + 5.0f * unit, sta_y - .5f * unit);
-    dl->AddText(font, text_size, ImVec2(stav.x + .5f, stav.y + .5f), IM_COL32(0, 0, 0, 220), sta_text);
-    dl->AddText(font, text_size, stav, pale, sta_text);
+
+    // Heal fill: grey travels from the former HP edge to the new value and fades out.
+    if (v.heal_amount > 0 && v.heal_ns && now >= v.heal_ns && now - v.heal_ns < 650000000ull) {
+        const float fade = 1.0f - (float)(now - v.heal_ns) / 650000000.0f;
+        const float old_health = std::clamp((float)(v.hp - v.heal_amount) / (float)std::max(1, v.max_hp), 0.f, health);
+        const float x0 = hx + line_w * old_health, x1 = hx + line_w * health;
+        if (x1 > x0) dl->AddLine(ImVec2(x0, health_y), ImVec2(x1, health_y),
+            alpha_of(IM_COL32(214, 218, 216, 255), fade), fill_thickness + 1.0f);
+    }
     dl->PopClipRect();
 }
 
-// Wilds' status HUD replaces the original quest clock with the real sQuest countdown.
+// The reference clock is a small plain time readout at the left of the two status strands.
 void quest_timer_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, float h) {
     if (!v.quest_timer_valid || !dl) return;
     float box[4];
     if (!part_box(HP_CLOCK, p, w, h, box)) return;
-    const float unit = p.h / 720.0f;
-    const float pad = std::max(3.0f, 5.0f * unit);
-    const ImVec2 p0(box[0] + pad, box[1] + pad);
-    const ImVec2 p1(box[2] - pad, box[3] - pad);
-    const ImU32 ink = IM_COL32(245, 233, 205, 255);
     const int ticks = std::clamp(v.quest_ticks, 0, 24 * 60 * 60 * 60);
-    const int total_seconds = (ticks + 59) / 60; // ceiling: do not show 49:59 at a new 50:00
-    const int minutes = total_seconds / 60;
-    const int seconds = total_seconds % 60;
+    const int total_seconds = (ticks + 59) / 60;
     char text[24];
-    std::snprintf(text, sizeof text, "%02d:%02d", minutes, seconds);
-
-    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
-    dl->AddRectFilled(p0, p1, IM_COL32(22, 15, 10, 145), 3.0f * unit);
-    const bool framed = wilds_hud_atlas_draw_nine_slice(
-        dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
-        std::max(4.0f, 9.0f * unit), IM_COL32(255, 255, 255, 242));
-    if (!framed)
-        dl->AddRect(p0, p1, IM_COL32(222, 194, 145, 245), 3.0f * unit, 0, std::max(1.0f, unit));
+    std::snprintf(text, sizeof text, "%02d:%02d", total_seconds / 60, total_seconds % 60);
     ImFont *font = ImGui::GetFont();
-    const float size = std::max(11.0f, std::min((p1.y - p0.y) * .36f, (p1.x - p0.x) * .26f));
-    const ImVec2 text_size = font->CalcTextSizeA(size, 1e6f, 0.0f, text);
-    const ImVec2 at((p0.x + p1.x - text_size.x) * .5f, (p0.y + p1.y - text_size.y) * .5f);
-    outlined(dl, font, size, at, ink, 255, text, std::max(1.0f, size * .075f));
+    const float unit = p.h / 720.0f;
+    const float size = std::max(9.0f, 11.0f * unit);
+    const ImVec2 at(box[0] + 5.0f * unit, box[1] + 18.0f * unit);
+    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
+    outlined(dl, font, size, at, IM_COL32(238, 236, 222, 245), 245, text, std::max(.8f, .9f * unit));
     dl->PopClipRect();
 }
 
+// The item pouch is a single small framed slot at the right end of HP_ITEMS, not a frame
+// around the entire wide touch/input region. Native button prompts and the item name remain visible.
 void wilds_itembar_draw(ImDrawList *dl, const ItemBarHud &v, const Pic &p, float w, float h, uint64_t now) {
     if (!v.valid || !dl) return;
     float box[4];
     if (!part_box(HP_ITEMS, p, w, h, box)) return;
     const float unit = p.h / 720.0f;
-    const ImVec2 p0(box[0], box[1]), p1(box[2], box[3]);
+    const float size = std::min(43.0f * unit, (box[3] - box[1]) * .42f);
+    // In the reference image the pouch tile sits near the right edge, above the item-name text.
+    const float x = box[0] + (box[2] - box[0]) * .70f;
+    const float y = box[1] + (box[3] - box[1]) * .20f;
+    const ImVec2 p0(x, y), p1(x + size, y + size);
     dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
-    // Atlas 1's brown frame has a transparent centre, keeping native icons, names and counts visible.
-    const bool frame = wilds_hud_atlas_draw_nine_slice(
-        dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
-        std::max(5.0f, 10.0f * unit), IM_COL32(255, 255, 255, 238));
-    if (!frame)
-        dl->AddRect(p0, p1, IM_COL32(215, 184, 133, 220), 4.0f * unit, 0, std::max(1.0f, unit));
-    if (v.selected_slot >= 0 && v.selected_slot < 0x28) {
-        const float side = std::min((p1.y - p0.y) * .68f, (p1.x - p0.x) * .28f);
-        const float pulse = v.turn_flags ? .86f + .14f * (float)std::sin((double)now / 95000000.0) : 1.0f;
-        const ImVec2 center((p0.x + p1.x) * .5f, (p0.y + p1.y) * .5f);
-        const ImVec2 s0(center.x - side * .5f, center.y - side * .5f);
-        const ImVec2 s1(center.x + side * .5f, center.y + side * .5f);
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 358, 327, 114, 114, s0, s1,
-                                    alpha_of(IM_COL32(255, 255, 255, 255), pulse));
-    }
-    if (v.expanded) {
-        // Wilds item pouch v2: dark band below the native row, with the reference cream rule
-        // and its two small knot ornaments. The band sits at the box edge to keep item art readable.
-        const float ornament_h = std::max(7.0f, 13.0f * unit);
-        const float knot_w = ornament_h * (30.0f / 21.0f);
-        const float band_h = ornament_h + 4.0f * unit;
-        const float band_y = p1.y - band_h - 2.0f * unit;
-        const float side_pad = std::max(5.0f, 8.0f * unit);
-        dl->AddRectFilled(ImVec2(p0.x + side_pad, band_y), ImVec2(p1.x - side_pad, band_y + band_h),
-                          IM_COL32(12, 9, 7, 190), band_h * .16f);
 
-        const float rule_h = ornament_h * .76f;
-        const float available = std::max(0.0f, p1.x - p0.x - 2.0f * (knot_w + side_pad));
-        const float rule_w = std::min(available, rule_h * (212.0f / 18.0f));
-        const float group_w = knot_w * 2.0f + rule_w;
-        const float gx = (p0.x + p1.x - group_w) * .5f;
-        const float gy = band_y + (band_h - ornament_h) * .5f;
-        const bool left_knot = wilds_hud_atlas_draw_region(
-            dl, WHA_FRAMES, 1, 452, 30, 21,
-            ImVec2(gx, gy), ImVec2(gx + knot_w, gy + ornament_h),
-            IM_COL32(255, 255, 255, 240));
-        const float line_x = gx + knot_w;
-        const float line_y = band_y + (band_h - rule_h) * .5f;
-        const bool cream_rule = wilds_hud_atlas_draw_region(
-            dl, WHA_FRAMES, 1, 329, 212, 18,
-            ImVec2(line_x, line_y), ImVec2(line_x + rule_w, line_y + rule_h),
-            IM_COL32(255, 255, 255, 242));
-        const float right_x = line_x + rule_w;
-        const bool right_knot = wilds_hud_atlas_draw_region(
-            dl, WHA_FRAMES, 34, 452, 30, 21,
-            ImVec2(right_x, gy), ImVec2(right_x + knot_w, gy + ornament_h),
-            IM_COL32(255, 255, 255, 240));
-        if (!left_knot || !cream_rule || !right_knot)
-            dl->AddLine(ImVec2(p0.x + side_pad, band_y + band_h * .5f),
-                        ImVec2(p1.x - side_pad, band_y + band_h * .5f),
-                        IM_COL32(244, 224, 186, 175), std::max(1.0f, unit));
+    const bool has_item = v.selected_slot >= 0 && v.selected_slot < 0x28;
+    if (has_item) {
+        const float pulse = v.turn_flags ? .84f + .16f * (float)std::sin((double)now / 92000000.0) : 1.0f;
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 358, 327, 114, 114, p0, p1,
+                                    alpha_of(IM_COL32(255, 255, 255, 255), pulse));
+    } else {
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
+                                    IM_COL32(255, 255, 255, 248));
+    }
+
+    // The open pouch v2 adds the cream rule and knot tips below the selected tile.
+    if (v.expanded) {
+        const float ornament_h = std::max(6.5f, 10.0f * unit);
+        const float knot_w = ornament_h * (30.0f / 21.0f);
+        const float line_w = std::min(size * 2.0f, 212.0f * unit);
+        const float whole = knot_w * 2.0f + line_w;
+        const float gx = p0.x + (size - whole) * .5f;
+        const float gy = p1.y + 2.0f * unit;
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 1, 452, 30, 21,
+            ImVec2(gx, gy), ImVec2(gx + knot_w, gy + ornament_h), IM_COL32(255, 255, 255, 238));
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 1, 329, 212, 18,
+            ImVec2(gx + knot_w, gy + ornament_h * .18f),
+            ImVec2(gx + knot_w + line_w, gy + ornament_h * .82f), IM_COL32(255, 255, 255, 238));
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 34, 452, 30, 21,
+            ImVec2(gx + knot_w + line_w, gy), ImVec2(gx + whole, gy + ornament_h),
+            IM_COL32(255, 255, 255, 238));
     }
     dl->PopClipRect();
 }
