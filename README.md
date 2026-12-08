@@ -27,6 +27,8 @@ This repository is a fork of [KHORNE's gu-native](https://github.com/khorne-hub/
 - [Multiplayer and lag compensation](#multiplayer-and-lag-compensation)
 - [Saves, verification and the on-device builder](#saves-verification-and-the-on-device-builder)
 - [Detailed Log and diagnostics](#detailed-log-and-diagnostics)
+  - [Normal vs Detailed Log guide](docs/LOGGING_GUIDE.md)
+  - [Log prefix reference](docs/LOG_PREFIX_REFERENCE.md)
 - [Build and download](#build-and-download)
 - [Known limitations](#known-limitations)
 - [Credits & licenses](#credits--licenses)
@@ -570,38 +572,41 @@ Keep separate backups of important saves before importing or replacing them.
 
 ## Detailed Log and diagnostics
 
-The shared `log.txt` includes the app/runtime version, session-relative timestamps, relevant startup information, settings that differ from defaults and configuration changes made during the session. Frame-interval summaries report p50, p90 and p99 intervals, the longest interval and the count of intervals over 100 ms.
+The shared \`log.txt\` contains the normal app/runtime log and, when enabled, additional Detailed Log diagnostics. **Detailed Log is off by default; the normal log is always active.** Disabling Detailed Log does not hide startup information, effective settings, important load/network/device state, warnings, errors or fatal messages.
 
-**Detailed Log is off by default, but the standard log is not disabled.** With it off, normal startup, device/Android information, Vulkan initialization, effective configuration, loader/module and mod/plugin load results, write-watch fallback notices, warnings, errors and crash/fatal messages remain available in `log.txt` and Android Logcat. Detailed Log adds event-driven records and sampled subsystem summaries; it does not replace the standard log.
+### Normal log
 
-| Subsystem | What the log records |
-| --- | --- |
-| **Vulkan and textures** | Vulkan interval counters, GPU wait time, draw/dispatch activity, upload/hash work, BC1–BC5 compute decoding, CPU fallback reasons, BC GPU timestamp timings when supported, CPU decode timings, decoded-cache hit/miss/eviction totals and format capability probing |
-| **Asset-level profiling** | Top eight main-RomFS files by combined open/read time every 10 seconds, with virtual asset path, base-game or mod source label, read count, bytes, open time, read time and longest read |
-| **NVN texture slots** | Texture/sampler allocations and frees, lock contention and wait time, live slots preserved, and texture registration state at slot release |
-| **Android write-watch** | Active backend, renderer queries, changed pages and protection faults. If `userfaultfd` is unavailable, the log records the failure reason and `errno`/system error before falling back to `mprotect`; Detailed Log adds a structured diagnostic |
-| **JIT** | Effective JIT state, generated blocks/instructions/bytes, 32 MiB arena size per guest thread, arena resets and interpreter fallbacks. The larger arena is intended to reduce cache resets; its memory impact still needs device testing |
-| **Dispatch** | Dispatch v2 is enabled by default on this development branch. Its two-way guest-function cache, HLE cache and page-indexed lookup are profiled separately, including second-way hits, HLE lookups and function-table lookups. Set `MHGU_PERF_DISPATCH=0` to compare with the legacy path |
-| **Forge plugins** | Per-plugin execution wall/CPU timing and per-plugin filesystem call counts, errors, bytes and timing |
-| **High-FPS attack windows** | Hunter/monster attack-window alignment counts and adjustment categories |
-| **Hitch profiler** | Long frame intervals by thread; intentional pauses while the in-game menu is held reset the profiler baseline, and the input polling thread is excluded from frame-hitch reports |
-| **Loader and file-open diagnostics** | Loader summaries distinguish imports successfully bound to host functions; failed filesystem opens report the guest-visible path, open mode and preserved error code |
-| **Native Local Play lag compensation** | Reports queued/applied/discarded, damage totals, queue pressure, malformed reports, trust checks and owner/peer readiness decisions |
-| **Audio** | Android sample-frame hint, actual device period, output queue target and existing periodic mix/queue statistics |
-| **Input and display** | HID state changes are aggregated into approximately one-second summaries instead of one line per button transition; Android input-loop summary, controller dispatch setup, accessibility setup, frame-cap and frame-generation display requests |
-| **Imports and files** | Android import picker requests, save-journal commits/recovery/discards, and detailed `OpenFile` failures with the guest-visible virtual path, mode and `errno` (not the host-private app path) |
+The normal log covers:
 
-Most new subsystem summaries use approximately 10-second windows. Vulkan's existing interval report runs approximately every 2 seconds; the Android input-loop summary runs every 60 seconds; HID state-change aggregation uses an approximately one-second window and emits only when transitions occurred. Event-based records are emitted when a relevant state change or failure occurs. Some statistics only appear when the corresponding subsystem is active. Dispatch v2 statistics should be read as a breakdown: second-way cache hits can still be included in the aggregate slow-path counter, so compare the sub-counters and actual frame/CPU measurements rather than interpreting that aggregate as pure table misses.
+- App/runtime version, session timestamps, Android/device information and startup milestones.
+- Vulkan/device initialization, selected renderer/device and important capability or initialization failures.
+- Effective configuration, non-default settings and configuration changes.
+- Game-file verification, loader/module status, mod/plugin load results and important file errors.
+- Important renderer, shader, texture, audio and Android input failures.
+- Controller connection/selection and important control-state changes.
+- Multiplayer room/hub/crossplay state changes, join/leave/refusal and network failures.
+- Import/save/system-operation results, warnings and crash/fatal information.
 
-Detailed Log does not enable every experimental feature or force a GPU format. Its image-format capability probe is probe-only and does not change the game's selected texture format. For BC texture diagnostics, DetailedLog records which mip levels use compute or CPU fallback, the reason a level falls back, compressed and decoded byte totals, CPU preparation/decode timings, and Vulkan compute timestamp averages and maxima where queue timestamps are supported. GPU timestamp results are polled after their submission completes; reading them does not force a queue-wide wait. If the device does not expose compute timestamps, CPU-side timings and path counts remain available.
+### Detailed Log
 
-The asset profiler adds a 10-second summary of the eight main-RomFS files with the highest combined open/read time. Each entry reports the game's virtual asset path, the actual provider label (base, mod folder or merged-mods), read count, bytes, accumulated open/read time and maximum individual read time. It reports file/archive assets as they are read; it does not unpack .arc containers to name textures embedded inside them.
+Detailed Log adds sampled or event-driven diagnostics for:
 
-The decoded-texture cache is an LRU of CPU-decoded BCn/ASTC pixel data, not a shared Vulkan-image cache. Its default host-memory budget is 64 MiB, with a 16 MiB per-entry limit. Set MHGU_TEX_DECODE_CACHE_MB=0 to disable it, or 1–256 to set the budget in MiB. It only helps when identical compressed content is decoded again through the CPU fallback; it does not cache BC1–BC5 compute-decoder output or avoid the normal GPU upload. Detailed Log reports cache hits, misses, bytes reused, estimated CPU decode time saved, evictions and resident memory. These diagnostics are intended for diagnosis, not as a benchmark guarantee or an optimization by themselves.
+- RAM, memory maps, thermal/performance-hint and Android performance monitoring.
+- Renderer summaries, frame-time distributions, Vulkan draw/dispatch and supported GPU profiling.
+- Texture upload/hash/write-watch, BC compute vs CPU fallback, decode timings and decoded-texture cache statistics.
+- NVN texture/sampler slot summaries and per-slot allocation/registration/finalization/free lifecycle traces.
+- FSR/upscaler and ReShade internals, including depth, pass/technique, motion-vector and resource diagnostics.
+- Audio device periods, queue/mix/renderer traces, detailed controller/touch/HID activity and input-loop profiling.
+- Multiplayer LDN packet/room telemetry and crossplay RPC/chat diagnostics.
+- Asset/file profiling, JIT/dispatch/Forge profiling, hitch/attack-window and lag-compensation diagnostics when their corresponding subsystem is active.
 
-Sensitive information is intentionally limited: Detailed Log summaries do not include raw lag-compensation payloads, credentials or private IP values. Forge filesystem profiling reports operation names and aggregated timings rather than file contents; a failed guest `OpenFile` diagnostic may include the sanitized guest-visible virtual path, mode and error code, but not the host-private app path. Ordinary error messages remain available even when Detailed Log is off.
+The subsystem producing data depends on the current device, renderer, game scene and enabled features. Most periodic summaries use roughly 10-second windows; the Vulkan interval summary is about 2 seconds, the Android input-loop summary about 60 seconds, and HID state changes are aggregated over about 1 second. Event-based records appear when a relevant action or failure occurs.
 
-When reporting a problem, reproduce it with Detailed Log enabled and use **Share log** from the System page. Include the steps that caused the issue and the approximate time in the log.
+**Important for texture-slot diagnosis:** enable Detailed Log before loading the game resources, preferably before entering the hunt. Lifecycle history cannot reconstruct registrations or resource events that happened before capture began. When investigating \`type mismatch: want=3 have=1\`, correlate the same guest pool and exact slot index across \`[texslot-life]\` records; a prior-live flag or descriptor overwrite alone is not proof of a collision.
+
+Detailed Log is observational and is not a performance benchmark. It does not force a GPU format or enable FSR/ReShade. Review the log before sharing it publicly because device details, file paths, room/player names, network addresses and outgoing crossplay chat text may appear in applicable records.
+
+For the full category-by-category explanation and collection instructions, read the [Normal vs Detailed Log guide](docs/LOGGING_GUIDE.md) and the [Log prefix reference](docs/LOG_PREFIX_REFERENCE.md). When reporting an issue, use **Share log** from the System page and include the reproduction steps and approximate session time.
 
 ## Build and download
 
