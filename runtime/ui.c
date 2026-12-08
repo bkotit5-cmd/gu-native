@@ -55,6 +55,9 @@ void ui_request_save_export(void) { request(7); }
 void ui_request_import(int kind) { request(9 + kind); }  // (0 cheats, 1 a mod, 2 DLC)
 void ui_request_save_folder(void) { request(12); }
 void ui_request_pictures(void) { request(20); }  // (the layout editor's Add pictures)
+#ifndef __ANDROID__
+void ui_request_shader_import(void) { request(21); }  // (the Shader page's native desktop file dialog)
+#endif
 static void *requested_activity;  // (a string literal: ui_request_activity; SDL_SetAtomicPointer)
 void ui_request_activity(const char *method) { SDL_SetAtomicPointer(&requested_activity, (void *)method), ui_loop_wake(); }
 void ui_request_builder(void) { request(13); }  // (Android: the on-phone builder, BuilderActivity; a desktop: its own, after a restart)
@@ -442,6 +445,7 @@ int ui_run(void) {
         if (action == 9) pc_import_cheats();
         if (action == 10) pc_import_mod();
         if (action == 20) pc_import_pictures();
+        if (action == 21) pc_import_shader();
         if (action == 13) pcb_request_open(), action = 2;  // (Build the game code: the next start opens the builder)
 #endif
         if (action == 2) {
