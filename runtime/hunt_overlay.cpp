@@ -327,6 +327,68 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
     dl->PopClipRect();
 }
 
+// Wilds' status HUD replaces the original quest clock with the real sQuest countdown.
+void quest_timer_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, float h) {
+    if (!v.quest_timer_valid || !dl) return;
+    float box[4];
+    if (!part_box(HP_CLOCK, p, w, h, box)) return;
+    const float unit = p.h / 720.0f;
+    const float pad = std::max(3.0f, 5.0f * unit);
+    const ImVec2 p0(box[0] + pad, box[1] + pad);
+    const ImVec2 p1(box[2] - pad, box[3] - pad);
+    const ImU32 ink = IM_COL32(245, 233, 205, 255);
+    const int ticks = std::clamp(v.quest_ticks, 0, 24 * 60 * 60 * 60);
+    const int total_seconds = (ticks + 59) / 60; // ceiling: do not show 49:59 at a new 50:00
+    const int minutes = total_seconds / 60;
+    const int seconds = total_seconds % 60;
+    char text[24];
+    std::snprintf(text, sizeof text, "%02d:%02d", minutes, seconds);
+
+    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
+    dl->AddRectFilled(p0, p1, IM_COL32(22, 15, 10, 145), 3.0f * unit);
+    const bool framed = wilds_hud_atlas_draw_nine_slice(
+        dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
+        std::max(4.0f, 9.0f * unit), IM_COL32(255, 255, 255, 242));
+    if (!framed)
+        dl->AddRect(p0, p1, IM_COL32(222, 194, 145, 245), 3.0f * unit, 0, std::max(1.0f, unit));
+    ImFont *font = ImGui::GetFont();
+    const float size = std::max(11.0f, std::min((p1.y - p0.y) * .36f, (p1.x - p0.x) * .26f));
+    const ImVec2 text_size = font->CalcTextSizeA(size, 1e6f, 0.0f, text);
+    const ImVec2 at((p0.x + p1.x - text_size.x) * .5f, (p0.y + p1.y - text_size.y) * .5f);
+    outlined(dl, font, size, at, ink, 255, text, std::max(1.0f, size * .075f));
+    dl->PopClipRect();
+}
+
+void wilds_itembar_draw(ImDrawList *dl, const ItemBarHud &v, const Pic &p, float w, float h, uint64_t now) {
+    if (!v.valid || !dl) return;
+    float box[4];
+    if (!part_box(HP_ITEMS, p, w, h, box)) return;
+    const float unit = p.h / 720.0f;
+    const ImVec2 p0(box[0], box[1]), p1(box[2], box[3]);
+    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
+    // Atlas 1's brown frame has a transparent centre, keeping native icons, names and counts visible.
+    const bool frame = wilds_hud_atlas_draw_nine_slice(
+        dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
+        std::max(5.0f, 10.0f * unit), IM_COL32(255, 255, 255, 238));
+    if (!frame)
+        dl->AddRect(p0, p1, IM_COL32(215, 184, 133, 220), 4.0f * unit, 0, std::max(1.0f, unit));
+    if (v.selected_slot >= 0 && v.selected_slot < 0x28) {
+        const float side = std::min((p1.y - p0.y) * .68f, (p1.x - p0.x) * .28f);
+        const float pulse = v.turn_flags ? .86f + .14f * (float)std::sin((double)now / 95000000.0) : 1.0f;
+        const ImVec2 center((p0.x + p1.x) * .5f, (p0.y + p1.y) * .5f);
+        const ImVec2 s0(center.x - side * .5f, center.y - side * .5f);
+        const ImVec2 s1(center.x + side * .5f, center.y + side * .5f);
+        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 358, 327, 114, 114, s0, s1,
+                                    alpha_of(IM_COL32(255, 255, 255, 255), pulse));
+    }
+    if (v.expanded) {
+        const float y = p1.y - 4.0f * unit;
+        dl->AddLine(ImVec2(p0.x + 14.0f * unit, y), ImVec2(p1.x - 14.0f * unit, y),
+                    IM_COL32(244, 224, 186, 145), std::max(1.0f, unit));
+    }
+    dl->PopClipRect();
+}
+
 // Where the HUD leaves room for the bars at their own place (MH4U's hunt_bars_room, for MHGU's HUD): they end left of the
 // target camera, in the top right corner (MH4U's: under the parts in the corner; here the minimap sits under the camera),
 // and start after the hunter's health and stamina, or go under them
@@ -584,7 +646,7 @@ bool what(HuntView *v, bool *editing) {
 uint64_t g_drawn;
 uint64_t key_of(bool any, bool editing, const HuntView &v, float w, float h) {
     if (!any || w <= 0 || h <= 0 || (!editing && touch_game_menu())) return 0;
-    if (v.nnum || editing || v.hunter.valid || (v.nbar && config_live_experimental_monster_bars())) return ~0ull;
+    if (v.nnum || editing || v.hunter.valid || v.itembar.valid || (v.nbar && config_live_experimental_monster_bars())) return ~0ull;
     uint64_t k = 1469598103934665603ull;  // (FNV-1a)
     auto mix = [&k](const void *p, size_t n) {
         for (size_t i = 0; i < n; i++) k = (k ^ ((const unsigned char *)p)[i]) * 1099511628211ull;
@@ -622,7 +684,11 @@ extern "C" void hunt_overlay_draw(float w, float h) {
         else bars(dl, v, p, w, h, now);
     }
     if (v.nnum) numbers(dl, v, p, h, now);
-    if (v.hunter.valid) hunter_hud_draw(dl, v.hunter, p, w, h, now);
+    if (v.hunter.valid) {
+        hunter_hud_draw(dl, v.hunter, p, w, h, now);
+        quest_timer_draw(dl, v.hunter, p, w, h);
+    }
+    if (v.itembar.valid) wilds_itembar_draw(dl, v.itembar, p, w, h, now);
     static int cost = -1;  // ((debug) MHGU_HUNT_COST=1: this drawing's time too, every 10 s, as huntaids.c's step)
     if (cost < 0) cost = getenv("MHGU_HUNT_COST") && atoi(getenv("MHGU_HUNT_COST")) > 0;
     if (cost) {

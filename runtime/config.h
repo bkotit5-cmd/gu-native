@@ -236,7 +236,8 @@ typedef struct {
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
     int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
     int experimental_monster_bars; // [Hunting Aids] ExperimentalMonsterBars: alternate procedural monster HP bar renderer
-    int hunter_hud; // [Hunting Aids] HunterHUD: replace the game's hunter HP/stamina bars with the Wilds-style HUD
+    int hunter_hud; // [Hunting Aids] HunterHUD: replace the game's hunter HP/stamina bars and quest clock
+    int wilds_item_bar; // [Hunting Aids] WildsItemBar: atlas-styled item pouch frame and selected slot
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f

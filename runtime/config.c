@@ -760,9 +760,14 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "ExperimentalMonsterBars = Off\n"
     "\n"
-    "; Replace the hunter's health and stamina bars with the Wilds-style overlay (including recoverable red HP and hit-wave)\n"
+    "; Replace hunter HP/stamina and the quest clock with the Wilds-style status HUD\n"
     "; Default: Off\n"
     "HunterHUD = Off\n"
+    "\n"
+    "; Use the Wilds reference-atlas frame and selected-slot frame for the item pouch bar\n"
+    "; Game item contents, counts and controls remain native\n"
+    "; Default: Off\n"
+    "WildsItemBar = Off\n"
     "\n"
     "[Discord]\n"
     "; Show what you're doing in the game on your Discord profile (Discord must be running on this computer):\n"
@@ -1175,6 +1180,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Hunting Aids", "MonsterHealthBars", monster_bars, false),
     ON_OFF("Hunting Aids", "ExperimentalMonsterBars", experimental_monster_bars, false),
     ON_OFF("Hunting Aids", "HunterHUD", hunter_hud, false),
+    ON_OFF("Hunting Aids", "WildsItemBar", wilds_item_bar, false),
     ON_OFF("Discord", "RichPresence", discord, false),
     ON_OFF("Discord", "ShowHunter", discord_hunter, false),
     ON_OFF("Bonus Content", "BonusContent", bonus_content, true),

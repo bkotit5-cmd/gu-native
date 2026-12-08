@@ -51,6 +51,7 @@
 //   MHGU_HUNT_LOG=1   (debug) a line per number (the damage, from where, the hit's place or the body's) and per mark
 //   MHGU_HUNT_COST=1  (debug) every 10 s: the average and the longest time of this step a frame
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,12 +117,26 @@ static int g_log = -1;
 #define HUNTER_STAMINA        0x13dau
 #define HUNTER_STATUS_MAX     150
 #define HUNTER_HEAL_FLASH_NS  650000000ull
+#define QUEST_PHASE_OFFSET     0x50u
+#define QUEST_PHASE_HUNT       2u
+#define QUEST_REMAINING_OFFSET 0x1cu
+#define QUEST_REMAINING_MAX    (24u * 60u * 60u * 60u)
+#define HUNTER_ITEM_SLOT       0x3298u
+#define HUNTER_ITEM_FLAGS      0x253cu
+#define HUNTER_BAR_BITS        0x2770u
+#define HUNTER_BAR_OPEN        0x1u
+#define HUNTER_ITEM_EMPTY      0x28u
+static atomic_int g_wilds_timer_valid;
 static uint32_t g_hunter_status_ptr;
 static int g_hunter_last_hp, g_hunter_last_red, g_hunter_last_stamina;
 static int g_hunter_hit_damage, g_hunter_heal_amount;
 static uint64_t g_hunter_hit_ns, g_hunter_heal_ns;
 static bool g_hunter_status_seen;
 static int g_hunter_status_log = -1;
+
+int hunt_wilds_timer_valid(void) {
+    return atomic_load_explicit(&g_wilds_timer_valid, memory_order_relaxed);
+}
 
 // ---- the names
 typedef struct { char *data; char **str; int n; } Gmd;
@@ -255,6 +270,7 @@ static void forget(void) {
     g_touched = false;
     g_hunter_status_ptr = 0;
     g_hunter_status_seen = false;
+    atomic_store_explicit(&g_wilds_timer_valid, 0, memory_order_relaxed);
     g_hunter_hit_damage = g_hunter_heal_amount = 0;
     g_hunter_hit_ns = g_hunter_heal_ns = 0;
 }
@@ -262,6 +278,7 @@ static void forget(void) {
 // Read the local hunter once per game update. The APK's HUDTestDebug text identifies the
 // three fields as HP, red/recoverable HP, and stamina. Reject loading/uninitialised values.
 static void hunter_hud_read(HuntView *view, uint64_t now) {
+    atomic_store_explicit(&g_wilds_timer_valid, 0, memory_order_relaxed);
     if (!config_live_hunter_hud()) {
         g_hunter_status_seen = false;
         g_hunter_status_ptr = 0;
@@ -285,6 +302,16 @@ static void hunter_hud_read(HuntView *view, uint64_t now) {
             g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;
         if (g_hunter_status_log) LOG("[hunt/hud] ignored out-of-range status: hp=%d red=%d stamina=%d\n", hp, red, stamina);
         return;
+    }
+    // Main 1.4.0 quest countdown: phase 2 is the active hunt and +0x1c stores 1/60-second ticks.
+    const uint32_t quest = LD32(G_SQUEST);
+    if (sane(quest) && LD8(quest + QUEST_PHASE_OFFSET) == QUEST_PHASE_HUNT) {
+        const uint32_t ticks = LD32(quest + QUEST_REMAINING_OFFSET);
+        if (ticks <= QUEST_REMAINING_MAX) {
+            view->hunter.quest_ticks = (int)ticks;
+            view->hunter.quest_timer_valid = true;
+            atomic_store_explicit(&g_wilds_timer_valid, 1, memory_order_relaxed);
+        }
     }
     const bool same_hunter = g_hunter_status_seen && g_hunter_status_ptr == hunter;
     const bool changed = !same_hunter || hp != g_hunter_last_hp || red != g_hunter_last_red || stamina != g_hunter_last_stamina;
@@ -336,22 +363,41 @@ static bool project(const float v[16], const float pr[16], const float p[3], flo
     return isfinite(*x) && isfinite(*y);
 }
 
+static void wilds_itembar_read(ItemBarHud *view) {
+    if (!config_live_wilds_item_bar()) return;
+    const uint32_t hunter = weapon_hunter();
+    if (!sane(hunter)) return;
+    const uint16_t slot = LD16(hunter + HUNTER_ITEM_SLOT);
+    if (slot > HUNTER_ITEM_EMPTY) return;
+    const uint32_t flags = LD32(hunter + HUNTER_ITEM_FLAGS);
+    const uint32_t bits = LD32(hunter + HUNTER_BAR_BITS);
+    view->selected_slot = slot;
+    view->turn_flags = flags & 0x6u;
+    view->expanded = (bits & HUNTER_BAR_OPEN) != 0;
+    view->valid = true;
+}
+
 static void step(uint64_t now) {
     bool map = config_live_monsters_on_map(), numbers = config_live_damage_numbers();
     bool bars = config_live_monster_bars() || config_live_experimental_monster_bars();
     bool hunter_hud = config_live_hunter_hud();
+    bool wilds_itembar = config_live_wilds_item_bar();
     g_view_any = false;
-    if (!map && !numbers && !bars && !hunter_hud) {
+    if (!map && !numbers && !bars && !hunter_hud && !wilds_itembar) {
         if (g_touched) {  // (all turned off: our marks back, the rest forgotten, once)
             unmark_all();
             forget();
         }
         memset(&g_view.hunter, 0, sizeof g_view.hunter);
+        memset(&g_view.itembar, 0, sizeof g_view.itembar);
+        atomic_store_explicit(&g_wilds_timer_valid, 0, memory_order_relaxed);
         return;
     }
     if (!in_quest()) {
         if (g_touched) forget();
         memset(&g_view.hunter, 0, sizeof g_view.hunter);
+        memset(&g_view.itembar, 0, sizeof g_view.itembar);
+        atomic_store_explicit(&g_wilds_timer_valid, 0, memory_order_relaxed);
         return;
     }
     g_touched = true;
@@ -364,7 +410,9 @@ static void step(uint64_t now) {
     HuntView *v = &g_view;
     v->nnum = v->nbar = 0;
     memset(&v->hunter, 0, sizeof v->hunter);
+    memset(&v->itembar, 0, sizeof v->itembar);
     hunter_hud_read(v, now);
+    wilds_itembar_read(&v->itembar);
     for (int k = 0; sane(sen) && k < SLOTS; k++) {
         uint32_t en = LD32(sen + 0x1c + 4u * (uint32_t)k), info = sane(en) ? LD32(en + EN_INFO) : 0;
         if (!sane(info) || !large(en)) {
@@ -412,7 +460,7 @@ static void step(uint64_t now) {
         }
     }
     v->number_size = config_live_number_size(), v->number_colour = config_live_number_colour();
-    g_view_any = v->nnum || v->nbar || v->hunter.valid;
+    g_view_any = v->nnum || v->nbar || v->hunter.valid || v->itembar.valid;
 }
 
 void huntaids_frame(void) {

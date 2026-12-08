@@ -48,6 +48,7 @@
 
 bool nvn_texslot_diag_enabled(void);
 int config_live_hunter_hud(void);
+int hunt_wilds_timer_valid(void);
 VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
                             int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
                             const void *pool_texture, uint32_t guest_thread, const void *entry);
@@ -5397,8 +5398,10 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         }
                     }
                     if (window_piece) hud_window_piece(new_pos_x, new_pos_y);
-                    // Replace the game's hunter HP/stamina group only; keep clock/gauges/party untouched.
-                    if (hunt_hud && !town && part == HP_BARS && config_live_hunter_hud()) hud_hidden = true, part_custom = true;
+                    // Replace hunter HP/stamina and the quest clock only when a valid countdown is available.
+                    if (hunt_hud && !town && config_live_hunter_hud() &&
+                        (part == HP_BARS || (part == HP_CLOCK && hunt_wilds_timer_valid())))
+                        hud_hidden = true, part_custom = true;
                     {  // (a part moved from the game's place: where it went, and not drawn while it lies on a menu's window)
                         // (the touch arrangement moves all but the minimap)
                         int p = part >= 0 && ((prof == HUD_TOUCH && part != HP_MAP) || part_custom) ? part : -1;

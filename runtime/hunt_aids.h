@@ -40,9 +40,18 @@ typedef struct {
     int hp, recoverable_hp, stamina;
     int max_hp, max_stamina;
     int hit_damage, heal_amount;
+    int quest_ticks;
     uint64_t hit_ns, heal_ns;
+    bool quest_timer_valid;
     bool valid;
 } HunterHud;
+
+typedef struct {
+    int selected_slot;
+    uint32_t turn_flags;
+    bool expanded;
+    bool valid;
+} ItemBarHud;
 
 typedef struct {
     int nnum, nbar;
@@ -50,6 +59,7 @@ typedef struct {
     HuntBar bar[HUNT_BARS];
     int number_size, number_colour;  // [Hunting Aids] DamageNumberSize (0 Medium, 1 Small, 2 Large), DamageNumberColour
     HunterHud hunter;
+    ItemBarHud itembar;
 } HuntView;
 
 // (game's update thread, once a frame, after the game's update: runtime/overlay.cpp overlay_frame) both sides' step:
@@ -80,6 +90,8 @@ int config_live_number_colour(void);    // [Hunting Aids] DamageNumberColour: 0 
 int config_live_monster_bars(void);     // [Hunting Aids] MonsterHealthBars
 int config_live_experimental_monster_bars(void); // [Hunting Aids] ExperimentalMonsterBars
 int config_live_hunter_hud(void); // [Hunting Aids] HunterHUD
+int config_live_wilds_item_bar(void); // [Hunting Aids] WildsItemBar
+int hunt_wilds_timer_valid(void);
 
 #ifdef __cplusplus
 }

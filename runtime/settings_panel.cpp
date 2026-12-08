@@ -986,6 +986,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(number_colour);
     SAME(monster_bars);
     SAME(hunter_hud);
+    SAME(wilds_item_bar);
     SAME(ps1_filter);
     SAME(reshade_hud_protect);
     SAME(text_outline);
@@ -4678,8 +4679,13 @@ void hunt_aids_rows(std::vector<Row> &r) {
     add_bool(r, "hunt.hunter", en_es("Wilds-style hunter HP and stamina", "Vida y resistencia del cazador estilo Wilds"),
              &s.draft.hunter_hud, ini("HunterHUD"));
     r.back().help = en_es(
-        "Replaces the game's hunter health and stamina bars with the Wilds-style overlay. It reads the local hunter's current HP, recoverable red HP and stamina. A red hit-wave flares on damage, the recoverable segment stays visible, healing briefly flashes grey, and low/empty stamina changes colour. This is a visual overlay only; it does not change gameplay.",
-        "Reemplaza las barras de vida y resistencia del cazador por el HUD estilo Wilds. Lee la vida actual, la vida roja recuperable y la resistencia del cazador local. Al recibir daño aparece una onda roja, la vida recuperable permanece visible, la curación destella brevemente en gris y la resistencia baja o vacía cambia de color. Solo modifica la presentación, no la jugabilidad.");
+        "Replaces the game's hunter HP/stamina bars and quest clock. The countdown uses the game's remaining quest ticks; no timer is fabricated. The HUD reads local HP, recoverable red HP and stamina, with the hit-wave, heal fill and low-stamina effects.",
+        "Reemplaza las barras de vida/resistencia del cazador y el reloj de la misión. La cuenta regresiva usa los ticks restantes reales de la misión. Lee HP, vida roja recuperable y resistencia local, con onda de impacto, destello de curación y aviso de resistencia baja.");
+    add_bool(r, "hunt.items.wilds", en_es("Wilds-style item pouch box", "Caja de objetos estilo Wilds"),
+             &s.draft.wilds_item_bar, ini("WildsItemBar"));
+    r.back().help = en_es(
+        "Skins the native item pouch area with the brown reference-atlas frame and a lime selected-slot frame. Item data, quantities, item-use logic and touch controls remain the game's own.",
+        "Aplica el marco marrón del atlas y el marco verde lima al espacio de la bolsa de objetos. Los objetos, cantidades, uso y controles táctiles siguen usando el sistema nativo del juego.");
 #undef HUNT_BARS_EDITOR_EN
 #undef HUNT_BARS_EDITOR_ES
 }
@@ -4692,6 +4698,7 @@ void reset_hunt_aids() {
     c.monster_bars = f.monster_bars;
     c.experimental_monster_bars = f.experimental_monster_bars;
     c.hunter_hud = f.hunter_hud;
+    c.wilds_item_bar = f.wilds_item_bar;
 }
 MENU_ENTRY("graphics/advanced", 160, hunt_aids_rows, reset_hunt_aids);
 void hud_trace_row(std::vector<Row> &r) {
