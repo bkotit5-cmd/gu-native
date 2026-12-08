@@ -50,8 +50,7 @@ and image-surface loading functions. This is evidence of embedded runtime textur
 a loose texture directory. The four PNG payloads total roughly 559 KiB; they explain
 only a small portion of the APK's size increase.
 
-**No extracted image or atlas from the reference APK is copied into this branch.**
-The Hunter HUD uses the supplied atlas textures through the branch's own ImGui/SDL texture path; procedural drawing remains the fallback when a private build omits those PNGs.
+The four extracted atlas PNGs are present in `private_assets/wilds_hud/` on `hud-hud`. `native/build_native.sh` embeds them into `runtime/wilds_hud_atlas_embedded.inc` before compilation. The Hunter HUD uses these atlas textures through the branch's ImGui/SDL texture path; procedural fallbacks remain for a build without the atlas bundle.
 
 ## HUD features identified from native strings and code paths
 
@@ -61,14 +60,14 @@ these components:
 | Component | Evidence / behaviour described in the binary | Port status |
 |---|---|---|
 | Hunter health and stamina | Wavy health and stamina strands, recoverable HP, heal fill, low-health shake, hit-wave flare, low/empty stamina colour and flash | Ported to `HunterHUD`; in-game scale validation still required |
-| Quest timer | Remaining quest time shown as digits in place of the game's clock | Not ported |
+| Quest timer | Remaining quest time shown as digits in place of the game's clock | Ported in HunterHUD from live sQuest ticks |
 | Party list | Larger hunter names, dark outline, animated green HP strand, health marker and full-health track | Not ported; original party HUD draw data needs analysis |
 | Status ailments | Poison/fire read from the party status icon; cold was explicitly not recognised yet | Not ported |
 | Sharpness | Blade-like gauge, coloured moving fill, drop marker/chevrons, sharpening flash | Not ported |
 | Weapon gauges | Long Sword spirit and Dual Blades demon gauge | Not ported |
 | Valor gauges | Separate Great Sword / Dual Blades treatment | Not ported |
 | Hunter Arts | Art name and thin gauge that glows when ready | Not ported |
-| Item bar | Dark brown panel, cream rules and curls, selected-item highlight, animated lime selection treatment | Not ported |
+| Item bar | Dark brown panel, cream rules and curls, selected-item highlight, animated lime selection treatment | Pouch frame and selected-slot atlas frame ported; native item data/text/input retained |
 | Overhead item icon | Hexagonal rim and soft yellow/green glow while holding the item button | Not ported |
 | Gathering notices | Item icon frame, name/quantity layout, animated yellow/lime entrance | Not ported |
 | Centre notices | Dark strip, gold rules and diamond emblem; red treatment for fainting | Not ported |
@@ -191,8 +190,8 @@ pieces. The trace is diagnostic data only; it does not modify game memory.
 ## Hunter HUD port details
 
 - INI switch: `[Hunting Aids] HunterHUD = Off`; the visible control is under **Graphics & Audio > Advanced > Hunting aids**.
-- Enabling it suppresses only the original `HP_BARS` HUD group (layer 103, x >= 98, y < 36). Clock, weapon gauges, party plates, map, item bar and Hunter Arts are untouched.
-- The overlay is anchored to `HP_BARS`, so it follows the existing HUD move/size/hidden editor state. It draws atlas-framed HP/stamina rows, atlas emblems, a travelling green HP strand, persistent red recoverable HP, transient grey heal fill, low-health shake, a damage-proportional hit-wave with a moving tinted blade mask and atlas impact arc, and an orange/red stamina strand with atlas low-stamina glow and an empty-state flash.
+- Enabling it suppresses the original `HP_BARS` group and suppresses `HP_CLOCK` only while a validated live quest countdown is available. Weapon gauges, party plates, map, item bar and Hunter Arts remain native.
+- The Hunter status overlay is anchored to `HP_BARS`, so it follows the existing HUD move/size/hidden editor state. It draws atlas-framed HP/stamina rows, atlas emblems, a travelling green HP strand, persistent red recoverable HP, transient grey heal fill, low-health shake, a damage-proportional hit-wave with a moving tinted blade mask and atlas impact arc, and an orange/red stamina strand with atlas low-stamina glow and an empty-state flash. When a valid in-quest countdown is available, the original `HP_CLOCK` group is hidden and an atlas-framed `MM:SS` timer is drawn in its existing HUD layout region.
 - The reader is game-thread only and `HuntView` carries a snapshot to the renderer. `MHGU_HUNTER_HUD_LOG=1` logs raw values when they change for device-side validation.
 - The current normalization ceiling is 150 for HP and stamina. The exact live scales with quests, meals and other modifiers still need device-side calibration before claiming pixel-perfect parity.
 
@@ -202,7 +201,7 @@ pieces. The trace is diagnostic data only; it does not modify game memory.
 - Four embedded PNG payloads extracted and visually inspected in the analysis workspace.
 - No APK code has been run.
 - Source inspection confirms that either the classic or Wilds-style monster-bar setting activates the existing monster-data path and shared HUD-editor rectangle.
-- The HunterHUD reader, procedural renderer, Advanced-page switch, live config publish, and original HP/stamina draw suppression are implemented in this branch. The new code has not yet been compiled or tested on a device.
+- The HunterHUD reader, atlas renderer, quest countdown, Advanced-page switch, live config publish, and original HP/stamina plus valid-clock draw suppression are implemented in this branch. The item-pouch atlas frame/selected-slot overlay is independently toggleable as `WildsItemBar`; native item icons, text, quantities and controls remain native. The additions have not yet been compiled or tested on a device.
 - The user has not requested a build; no CI workflow has been triggered.
 
 ## Branch and asset boundary
@@ -304,11 +303,7 @@ other bundled files account for the remainder.
 
 ### Public/private asset boundary
 
-The current `hud-hud` branch is in a public repository. The atlas images are therefore
-not committed here. Deleting a public branch later does not guarantee that its already
-published commit, blob URLs, forks, clones, mirrors, or caches cease to be accessible.
-The binary atlas payloads should be added only after the working copy has moved to a
-private repository, or after the owner explicitly accepts the public distribution risk.
+The four source atlas PNGs are present under `private_assets/wilds_hud/` on `hud-hud`. The native build script reads that folder and generates the ignored `runtime/wilds_hud_atlas_embedded.inc` before compilation. The MoveSync branch is not modified.
 
 ## Atlas-backed renderer added to this branch
 
@@ -380,4 +375,12 @@ The Hunter HUD renderer now consumes all four atlas textures when the relevant s
 - **Atlas 2 — blade masks:** a tinted blade-shaped slash that travels across the HP strand during the hit-wave window.
 - **Atlas 3 — weapon gauges:** severity-selected orange/red impact arcs during a hit and a pulsing warm arc at low stamina.
 
-The source PNGs remain external to this public repository. The existing private build path embeds them into `runtime/wilds_hud_atlas_embedded.inc`; when they are absent, the renderer falls back to its procedural panels, emblems, hit-wave line and stamina flash. Atlas loading remains lazy and cached. This source update was not compiled or run by the assistant; device-side visual fit and GPU cost still require the user's build/test pass.
+The four source PNGs are present in `private_assets/wilds_hud/` on this branch. The build script embeds them into `runtime/wilds_hud_atlas_embedded.inc`; the texture loader uploads each atlas lazily and caches it. This source update was not compiled or run here; device-side visual fit and GPU cost still require the user's build/test pass.
+
+
+## Quest timer and item pouch box port
+
+- The quest timer reads the active `sQuest` pointer at `main + 0x0188AD90`, validates phase `+0x50 == 2`, and reads remaining ticks at `+0x1C`. Ticks are 1/60-second units; the display rounds up to the next second. The original `HP_CLOCK` group is suppressed only while HunterHUD is enabled and the timer snapshot is valid; otherwise the game's clock remains visible.
+- The item pouch reads the local hunter's selected slot at `+0x3298`, turn animation flags at `+0x253C`, and expanded-bar bit at `+0x2770`. Atlas 1 supplies the dark brown pouch frame and lime selected-slot frame. The game's item icons, names, quantities, selection logic, item-use logic and touch controls remain in the native draw/input path.
+- New setting: `[Hunting Aids] WildsItemBar = Off`. The pouch frame can be enabled independently of HunterHUD. `HunterHUD = On` also replaces the in-quest clock when its live countdown is valid.
+- This source update has not been compiled or tested on a device in this session.
