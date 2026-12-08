@@ -345,6 +345,11 @@ static bool low_memory_textures(void) {
     if (on < 0) {
         uint64_t ram = vk_ram_mb() << 20;
         on = ram < 5ull << 30;
+        if (on && g_config.full_textures) {
+            LOG("[vk] %llu MB of memory, Full-size textures on: 3D textures keep their largest levels (at the player's own risk)\n",
+                (unsigned long long)(ram >> 20));
+            on = 0;
+        }
         if (on) LOG("[vk] %llu MB of memory: 3D textures without their largest level\n", (unsigned long long)(ram >> 20));
     }
     return on;
@@ -357,12 +362,13 @@ static bool very_low_memory_textures(void) {
 #ifdef _WIN32
         on = 0;
 #else
-        on = vk_ram_mb() < 3584;
+        on = vk_ram_mb() < 3584 && !g_config.full_textures;
         if (on) LOG("[vk] 3.5 GB or less: big 3D textures without their two largest levels\n");
 #endif
     }
     return on;
 }
+bool vk_low_memory_device(void) { return vk_ram_mb() < 5 * 1024; }  // (Full-size textures menu visibility)
 
 // ---- (MHGU_PERF_FMTLIST, a test until measured) Every colour image is made with VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT and no
 // list of the formats its views may have, which some drivers take as a reason not to compress it (a Mali's AFBC, an
@@ -1273,7 +1279,7 @@ static uint64_t plan(NvnTexture *t, TexBackend *b, const uint8_t *mem, int mode,
                 j.bpb = b->bcn ? bcn_block_bytes(b->bcn) : 16, j.d = 1;
                 j.bcn = b->bcn, j.tb = b->bcn_tb, j.abw = b->astc_bw, j.abh = b->astc_bh, j.srgb = b->astc_srgb;
                 if (cb) {
-                    if (b->bcn && l.d == 1) {
+                    if (b->bcn && l.d == 1 && g_config.bcn_gpu_decode) {
                         uint32_t row_length = 0;
                         VkSpan decoded = {0};
                         gpu_bcn = vk_bcn_gpu_decode(cb, b->bcn, src, l.w, l.h, l.wb, l.hb, b->bcn_tb,
@@ -1290,7 +1296,8 @@ static uint64_t plan(NvnTexture *t, TexBackend *b, const uint8_t *mem, int mode,
                             };
                         }
                     } else if (b->bcn) {
-                        gpu_fallback_reason = "3D texture mip level has depth > 1";
+                        gpu_fallback_reason = g_config.bcn_gpu_decode ? "3D texture mip level has depth > 1" :
+                                              "GPU BC decoder disabled; CPU fallback selected";
                     }
                     if (!gpu_bcn) {
                         s = vk_transient((uint64_t)l.w * l.h * (b->bcn ? b->bcn_tb : 4), 64);

@@ -950,6 +950,9 @@ bool equal(const Config &a, const Config &b) {
     SAME(fsr_upscaler);
     SAME(fsr_quality);
     SAME(fsr_sharpness);
+    SAME(fsr1_sharpness);
+    SAME(full_textures);
+    SAME(bcn_gpu_decode);
     SAME(fsr_objmotion);
     SAME(fsr_reactive);
     SAME(fsr_animsurf);
@@ -4073,7 +4076,7 @@ MENU_ENTRY("graphics", 30, rows_graphics_30, reset_graphics_30);
 // exec.c vk_present_draw: a picture with its HUD in it). FSR rebuilds the picture itself: none there
 void rows_graphics_35(std::vector<Row> &r) {
     add_choice(r, "upscale", en_es("Upscale filter", "Filtro de escalado"), s.draft.upscale_sharp,
-               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)")},
+               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)"), "FSR 1"},
                [](int v) { s.draft.upscale_sharp = v; }, ini("UpscaleFilter"));
     Row &row = r.back();
     // (the 3D resolution's row isn't there either: FSRQuality sets the size. Where FSR can't run, g_fsr_unavailable, its
@@ -4082,6 +4085,10 @@ void rows_graphics_35(std::vector<Row> &r) {
         row.enabled = false;
         row.value = "FSR";
     }
+#ifdef __ANDROID__
+    if (!s.draft.low_end && !s.draft.fsr)
+        row.cold = s.draft.upscale_sharp == UPSCALE_FSR1 || s.saved.upscale_sharp == UPSCALE_FSR1;
+#endif
 #ifdef __ANDROID__
     row.help = en_es(
         "How the 3D picture is scaled up to the screen when the 3D resolution is below 100%. Smooth blends its pixels: "
@@ -4116,8 +4123,22 @@ void rows_graphics_35(std::vector<Row> &r) {
         "se usa con FSR, que reconstruye la imagen él mismo. Casi no cuesta nada y funciona con MSAA, FXAA, la "
         "página Color, HDR y la generación de cuadros.");
 #endif
+    if (s.draft.upscale_sharp == UPSCALE_FSR1) {
+        row.help = en_es("AMD FSR 1 (EASU + RCAS) reconstructs the smaller 3D image before displaying it at full size. Use the separate FSR 1 sharpness control below. This is a spatial upscaler, not FSR 3.1 frame reconstruction.",
+                         "AMD FSR 1 (EASU + RCAS) reconstruye la imagen 3D más pequeña antes de mostrarla a tamaño completo. Usa el control de nitidez de FSR 1 de abajo. Es un escalador espacial, no la reconstrucción temporal de FSR 3.1.");
+    }
+    if (s.draft.upscale_sharp == UPSCALE_FSR1 && row.enabled) {
+        number(r, "upscale.fsr1sharp", en_es("FSR 1 sharpness", "Nitidez de FSR 1"), &s.draft.fsr1_sharpness,
+               lo("FSR1Sharpness"), hi("FSR1Sharpness"), .05f, ini("FSR1Sharpness"));
+        r.back().value = std::to_string((int)std::lround(s.draft.fsr1_sharpness * 100)) + " %";
+        r.back().help = en_es("How much FSR 1 sharpens the 3D picture after scaling it up: 0% not at all, 100% the most. Live.",
+                              "Cuánto afila FSR 1 la imagen 3D después de agrandarla: 0% nada, 100% lo máximo. En vivo.");
+    }
 }
-void reset_graphics_35() { s.draft.upscale_sharp = config_defaults().upscale_sharp; }
+void reset_graphics_35() {
+    s.draft.upscale_sharp = config_defaults().upscale_sharp;
+    s.draft.fsr1_sharpness = config_defaults().fsr1_sharpness;
+}
 MENU_ENTRY("graphics", 35, rows_graphics_35, reset_graphics_35);
 // The PS1 filter (1.0.1.1, the owner's, from a suggestion on Discord; MH4U for Android has the same row): the look of the
 // 3D games of the late 90s, style only - no setting changes with it, and Brick (Low-end mode) is the one for speed. Live
@@ -4559,6 +4580,20 @@ void rows_graphics_advanced_70(std::vector<Row> &r) {  // [Graphics] FrameGen (n
 }
 void reset_graphics_advanced_70() { s.draft.frame_gen = config_defaults().frame_gen; }
 MENU_ENTRY("graphics/advanced", 70, rows_graphics_advanced_70, reset_graphics_advanced_70);
+extern "C" bool vk_low_memory_device(void);
+void rows_graphics_advanced_80(std::vector<Row> &r) {
+    add_bool(r, "fulltex", "Full-size textures", &s.draft.full_textures, ini("FullTextures"));
+    r.back().help = tr("On phones with under 5 GB RAM, keep the largest 3D texture mip levels instead of dropping them to save memory. Textures look sharper up close, but memory use rises and the game may close from out-of-memory. Off by default; use at your own risk. Low-end mode can still reduce texture sizes. Restart required.");
+}
+void reset_graphics_advanced_80() { s.draft.full_textures = config_defaults().full_textures; }
+bool shown_graphics_advanced_80() { return vk_low_memory_device(); }
+MENU_ENTRY("graphics/advanced", 80, rows_graphics_advanced_80, reset_graphics_advanced_80, shown_graphics_advanced_80);
+void rows_graphics_advanced_90(std::vector<Row> &r) {
+    add_bool(r, "bcgpu", "BC texture GPU decoder", &s.draft.bcn_gpu_decode, ini("BCGPUDecode"));
+    r.back().help = tr("Use the Vulkan compute-shader decoder for BC1-BC5 textures. Off forces CPU decoding instead. BC textures remain supported either way; BC6H and BC7 continue to use the CPU fallback. Restart required.");
+}
+void reset_graphics_advanced_90() { s.draft.bcn_gpu_decode = config_defaults().bcn_gpu_decode; }
+MENU_ENTRY("graphics/advanced", 90, rows_graphics_advanced_90, reset_graphics_advanced_90);
 #else
 void rows_graphics_advanced_30(std::vector<Row> &r) {  // [Display] GPU: Automatic, or a device by its name
     const Config &c = s.draft;                                  // (nvn/vulkan/device.c pick_device), at the next start

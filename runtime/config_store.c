@@ -31,7 +31,7 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
-                     live_reshade_hud_protect, live_movesync_log, live_movesync_enabled = {1};
+                     live_reshade_hud_protect, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -40,6 +40,7 @@ static float get_float(SDL_AtomicInt *slot) {
     int bits = SDL_GetAtomicInt(slot); float value; memcpy(&value, &bits, sizeof value); return value;
 }
 static SDL_AtomicInt live_flex_cancel;  // [Comforts] FlexCancel (runtime/hle/flexcancel.h)
+float config_live_fsr1_sharpness(void) { return get_float(&live_fsr1_sharp); }
 int config_live_flex_cancel(void) { return SDL_GetAtomicInt(&live_flex_cancel); }
 static SDL_AtomicInt live_sharpen_cancel, live_rewards_no_limit, live_end_wait, live_end_wait_hold;
 int config_live_sharpen_cancel(void) { return SDL_GetAtomicInt(&live_sharpen_cancel); }
@@ -144,6 +145,7 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->bloom != saved.bloom) SDL_SetAtomicInt(&live_bloom, c->bloom);
     if (all || c->frame_gen != saved.frame_gen) SDL_SetAtomicInt(&live_frame_gen, c->frame_gen);
     if (all || c->upscale_sharp != saved.upscale_sharp) SDL_SetAtomicInt(&live_upscale_sharp, c->upscale_sharp);
+    if (all || c->fsr1_sharpness != saved.fsr1_sharpness) set_float(&live_fsr1_sharp, c->fsr1_sharpness);
     if (all || c->grass != saved.grass) SDL_SetAtomicInt(&live_grass, c->grass);
     if (all || c->flex_cancel != saved.flex_cancel) SDL_SetAtomicInt(&live_flex_cancel, c->flex_cancel);
     if (all || c->sharpen_cancel != saved.sharpen_cancel) SDL_SetAtomicInt(&live_sharpen_cancel, c->sharpen_cancel);
@@ -280,7 +282,7 @@ int config_live_shadows(void) { return SDL_GetAtomicInt(&live_shadows); }
 int config_live_bloom(void) { return SDL_GetAtomicInt(&live_bloom); }
 int config_live_frame_gen(void) { return SDL_GetAtomicInt(&live_frame_gen); }
 int config_live_upscale_sharp(void) { return SDL_GetAtomicInt(&live_upscale_sharp); }
-void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp ? 1 : 0); }
+void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_FSR1 ? sharp : UPSCALE_SMOOTH); }
 int config_live_grass(void) { return SDL_GetAtomicInt(&live_grass); }
 int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }
 int config_live_reverb(void) { return SDL_GetAtomicInt(&live_reverb); }
@@ -332,6 +334,9 @@ void config_window_focus(bool focused) { SDL_SetAtomicInt(&window_focused, focus
 bool config_confirm_exit(void) { return SDL_GetAtomicInt(&confirm_exit) != 0; }
 bool config_restart_required(const Config *c) {
     if (!runtime_ready) return false;
+#ifdef __ANDROID__
+    if (!c->low_end && !c->fsr && (c->upscale_sharp == UPSCALE_FSR1) != (startup.upscale_sharp == UPSCALE_FSR1)) return true;
+#endif
     if (c->hp.quests < 0 || c->hp.quests > HP_QUESTS_MAX) return true;
     for (int i = 0; i < g_nsettings; i++) {
         const ConfigSetting *s = &g_settings[i];

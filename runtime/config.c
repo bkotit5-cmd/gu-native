@@ -70,8 +70,10 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
-Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1};
-Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1}; return c; }
+Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+                   .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1};
+Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+                                            .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
 float g_fov_scale = 1.0f;
@@ -111,9 +113,13 @@ static const char DEFAULT_INI[] =
     "RenderScale = 100\n"
     "\n"
     "; How a 3D picture smaller than the screen (RenderScale below 100, a smaller RenderResolution) is scaled up to it:\n"
-    "; Smooth (blended, softer) or Sharp (nearest: each of its pixels a sharp block). Not used with FSR\n"
+    "; Smooth (blended, softer), Sharp (nearest: each of its pixels a sharp block) or FSR1 (AMD FidelityFX Super\n"
+    "; Resolution 1: reconstructs edges and sharpens the 3D picture; the HUD stays crisp above it. Not used with FSR\n"
     "; Default: Smooth\n"
     "UpscaleFilter = Smooth\n"
+    "; With UpscaleFilter FSR1: sharpening strength, from 0.0 to 1.0\n"
+    "; Default: 0.8\n"
+    "FSR1Sharpness = 0.8\n"
     "\n"
     "; Set to 16:9 to preserve the game's native aspect ratio\n"
     "; Default: Auto\n"
@@ -227,6 +233,14 @@ static const char DEFAULT_INI[] =
     "; movement can show artifacts, and it costs GPU time. The HUD is never warped\n"
     "; Default: Off\n"
     "FrameGen = Off\n"
+    "; Keep the largest 3D texture mip levels on phones with under 5 GB RAM. More detail up close, but substantially\n"
+    "; more memory use and possible out-of-memory crashes. Off by default, use at your own risk; restart required.\n"
+    "; Low-end mode can still reduce texture sizes.\n"
+    "FullTextures = Off\n"
+    "; Use the Vulkan compute-shader BC1-BC5 texture decoder instead of the CPU decoder. Off forces CPU decoding.\n"
+    "; BC textures remain supported either way; restart required.\n"
+    "; Default: On\n"
+    "BCGPUDecode = On\n"
     "\n"
     "; PS1 filter: the look of the 3D games of the late 90s, style only (no other setting changes): the 3D world's\n"
     "; textures in sharp blocks, the 3D picture at about 240 lines with a TV of then's stronger colours, in 15-bit colour\n"
@@ -962,8 +976,9 @@ const ConfigSetting g_settings[] = {
     {"Display", "Resolution", SET_SIZE, F(width), F(height), 0, 0, "Desktop|auto", NULL, true, ERR_SIZE},
     {"Display", "RenderResolution", SET_SIZE, F(render_w), F(render_h), 0, 0, "Auto", NULL, true, ERR_SIZE},
     {"Display", "RenderScale", SET_INT, F(render_scale), 0, RENDER_SCALE_MIN, 100, NULL, NULL, true, ERR_SIZE},
-    {"Display", "UpscaleFilter", SET_CHOICE, F(upscale_sharp), 0, 0, 0, "Smooth|linear|bilinear,Sharp|nearest|point", NULL,
-     false, ERR_MISC},
+    {"Display", "UpscaleFilter", SET_CHOICE, F(upscale_sharp), 0, 0, 0,
+     "Smooth|linear|bilinear,Sharp|nearest|point,FSR1|easu", NULL, false, ERR_MISC},
+    {"Display", "FSR1Sharpness", SET_FLOAT, F(fsr1_sharpness), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_MISC},
     {"Display", "AspectRatio", SET_ASPECT, F(aspect_ratio), 0, 0.5f, 10.0f, NULL, NULL, true, ERR_ASPECT},
     {"Display", "FOV", SET_FLOAT, F(fov), 0, 0.5f, 2.0f, NULL, NULL, false, ERR_VIEW},
     {"Display", "UIAnchor", SET_CHOICE, F(ui_anchor), 0, 0, 0, "Center|1|16:9,21:9|2,32:9|3,Edges", anchor_values, true,
@@ -985,6 +1000,8 @@ const ConfigSetting g_settings[] = {
     {"Graphics", "DrawDistance", SET_FLOAT, F(draw_distance), 0, 0.0f, 10.0f, NULL, NULL, false, ERR_DRAW},
     ON_OFF("Graphics", "SmoothGradients", smooth_gradients, false),
     ON_OFF("Graphics", "FrameGen", frame_gen, false),
+    ON_OFF("Graphics", "FullTextures", full_textures, true),
+    ON_OFF("Graphics", "BCGPUDecode", bcn_gpu_decode, true),
     ON_OFF("Graphics", "PS1Filter", ps1_filter, false),
     ON_OFF("Graphics", "ReShadeHUDProtect", reshade_hud_protect, false),
     ON_OFF("Graphics", "TextOutline", text_outline, false),
@@ -1581,6 +1598,14 @@ static void lowend_hud(int h, int tw, int th, float aspect) {
     else fit_aspect(tw, th, aspect, &ow, &oh);
     g_fsr_output[0] = (uint32_t)ow, g_fsr_output[1] = (uint32_t)oh;
 }
+// FSR 1 draws a sharp HUD over the lower-resolution 3D image. The HUD buffer is set up at startup.
+static void fsr1_hud(int w, int h, int tw, int th, float aspect) {
+    int ow, oh;
+    fit_aspect(tw, th, aspect, &ow, &oh);
+    if (ow <= w && oh <= h) return;
+    g_fsr_output[0] = (uint32_t)ow, g_fsr_output[1] = (uint32_t)oh;
+    LOG("[config] UpscaleFilter FSR1: the HUD at %dx%d over the %dx%d 3D picture\n", ow, oh, w, h);
+}
 #endif
 
 #ifndef __ANDROID__
@@ -1820,6 +1845,7 @@ void config_load(void) {
         if (s < 100) LOG("[config] RenderScale %d%%: the 3D picture at %dx%d (screen %dx%d)\n", s, w, h, tw, th);
 #ifdef __ANDROID__
         if (g_config.low_end && !g_config.fsr && s < 100) lowend_hud(h, tw, th, aspect);
+        else if (g_config.upscale_sharp == UPSCALE_FSR1 && !g_config.fsr && s < 100) fsr1_hud(w, h, tw, th, aspect);
 #else
         // (a desktop, any RenderScale below 100 with or without Low-end mode: the HUD and the text stay sharp over the
         // smaller 3D picture, drawn at the screen's whole size (fsr.c's plain scaling, vk_fsr_init). A PC's GPU affords
@@ -1851,6 +1877,7 @@ void config_load(void) {
 #ifdef __ANDROID__
         LOG("[config] RenderResolution: the 3D picture at %dx%d (screen %dx%d)\n", w, h, tw, th);
         if (g_config.low_end && !g_config.fsr && h < th) lowend_hud(h, tw, th, aspect);  // (as a percent's)
+        else if (g_config.upscale_sharp == UPSCALE_FSR1 && !g_config.fsr && h < th) fsr1_hud(w, h, tw, th, aspect);
 #endif
     }
     {   // ([Display] UpscaleFilter's: FSR off and a 3D picture smaller than at 100%, what the filter scales up; the HUD at
@@ -1859,8 +1886,11 @@ void config_load(void) {
         int fw, fh;
         fit_aspect(tw, th, aspect, &fw, &fh);
         g_scaled_3d = !g_config.fsr && (w < fw || h < fh);
-        if (g_scaled_3d && g_config.upscale_sharp)
+        if (g_scaled_3d && g_config.upscale_sharp == UPSCALE_SHARP)
             LOG("[config] UpscaleFilter Sharp: the %dx%d 3D picture scaled up by its nearest pixels\n", w, h);
+        if (g_scaled_3d && g_config.upscale_sharp == UPSCALE_FSR1)
+            LOG("[config] UpscaleFilter FSR1: the %dx%d 3D picture scaled up by EASU + RCAS at %.2f\n", w, h,
+                g_config.fsr1_sharpness);
     }
     if (render_auto && g_config.fsr && g_config.render_scale < 100)
         LOG("[config] RenderScale %d%% not used: FSR is on (FSRQuality sets the 3D size)\n", g_config.render_scale);

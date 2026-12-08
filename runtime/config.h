@@ -14,6 +14,7 @@ enum { COMBO_LENIENT, COMBO_STRICT };
 enum { TOUCH_AUTO, TOUCH_ON, TOUCH_OFF };  // [Touch] Controls (runtime/touch.cpp)  // [Controls] ComboInputWindow (runtime/hle/combowin.c)
 enum { MENU_CONFIRM_ORIGINAL, MENU_CONFIRM_SOUTH, MENU_CONFIRM_EAST };
 enum { FXAA_ORIGINAL, FXAA_311 };  // [Anti-aliasing] FXAAMode (runtime/nvn/vulkan/exec.c)
+enum { UPSCALE_SMOOTH, UPSCALE_SHARP, UPSCALE_FSR1 };  // [Display] UpscaleFilter
 
 // [Keybinds]: the keyboard and mouse controls (runtime/host_input.c), in the file's order. Each takes up to two keys
 // or mouse buttons: an SDL scancode, KEY_MOUSE + SDL_BUTTON_*, or the wheel's KEY_WHEEL_UP / KEY_WHEEL_DOWN (0: none).
@@ -223,6 +224,9 @@ typedef struct {
     float end_wait_hold;       // [Advanced] EndWaitHold: seconds the pair must be held
     int movesync_log;          // [Application] MoveSyncLog: opt-in MoveSync diagnostic logging
     int movesync_enabled;      // [Application] MoveSync: live master switch for visual moveset synchronization
+    float fsr1_sharpness;      // [Display] FSR1Sharpness: FSR 1 RCAS sharpness, 0..1
+    int full_textures;         // [Graphics] FullTextures: retain largest 3D texture mip levels on low-RAM Android devices
+    int bcn_gpu_decode;        // [Graphics] BCGPUDecode: use Vulkan compute for BC1-BC5, CPU fallback when off
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -392,8 +396,9 @@ int config_live_pause_menu(void);       // [Application] PauseInMenu
 int config_live_shadows(void);          // [Performance] Shadows
 int config_live_bloom(void);            // [Performance] Bloom
 int config_live_frame_gen(void);        // [Graphics] FrameGen (nvn/vulkan/framegen.c)
-int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: 1 Sharp (nvn/vulkan/fsr.c, exec.c)
-void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1") as if saved, until the next save
+int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: UPSCALE_* (nvn/vulkan/fsr.c, exec.c)
+float config_live_fsr1_sharpness(void); // [Display] FSR1Sharpness (nvn/vulkan/exec.c)
+void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1|2") as if saved, until the next save
 int config_live_grass(void);            // [Performance] Grass
 int config_live_effects(void);          // [Performance] Effects
 int config_live_reverb(void);           // [Audio] Reverb
