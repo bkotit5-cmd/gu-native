@@ -381,6 +381,6 @@ The four source PNGs are present in `private_assets/wilds_hud/` on this branch. 
 ## Quest timer and item pouch box port
 
 - The quest timer reads the active `sQuest` pointer at `main + 0x0188AD90`, validates phase `+0x50 == 2`, and reads remaining ticks at `+0x1C`. Ticks are 1/60-second units; the display rounds up to the next second. The original `HP_CLOCK` group is suppressed only while HunterHUD is enabled and the timer snapshot is valid; otherwise the game's clock remains visible.
-- The item pouch reads the local hunter's selected slot at `+0x3298`, turn animation flags at `+0x253C`, and expanded-bar bit at `+0x2770`. Atlas 1 supplies the dark brown pouch frame and lime selected-slot frame. The game's item icons, names, quantities, selection logic, item-use logic and touch controls remain in the native draw/input path.
+- The item pouch reads the local hunter's selected slot at `+0x3298`, turn animation flags at `+0x253C`, and expanded-bar bit at `+0x2770`. Atlas 1 supplies the dark brown pouch frame, lime selected-slot frame, and (when expanded) a dark lower band with the cream rule and two knot ornaments. The game's item icons, names, quantities, selection logic, item-use logic and touch controls remain in the native draw/input path.
 - New setting: `[Hunting Aids] WildsItemBar = Off`. The pouch frame can be enabled independently of HunterHUD. `HunterHUD = On` also replaces the in-quest clock when its live countdown is valid.
 - This source update has not been compiled or tested on a device in this session.
