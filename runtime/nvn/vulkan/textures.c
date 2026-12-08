@@ -741,7 +741,7 @@ static bool pt_init(void) {
     uint64_t pg = PT_PAGE, one;
     int n = plat_written_pages((uint64_t)(uintptr_t)G2H(HEAP_BASE), PT_PAGE, &one, 1, &pg);
     pt_state = n >= 0 && pg == PT_PAGE;
-    if (!pt_state) { LOG("[vk] no page write tracking (%d): textures are checked by hashing\n", n); return false; }
+    if (!pt_state) { diag_log_detail("[vk] no page write tracking (%d): textures are checked by hashing\n", n); return false; }
     pt_gen = calloc(HEAP_MAX / PT_PAGE, sizeof *pt_gen);
     pt_gen[0] = ++pt_cur;
     return true;
@@ -1201,7 +1201,7 @@ void vk_upload_jobs_guard(uint64_t addr, uint64_t size, const char *what) {
     if (i == U.nr) return;
     static int nlog;
     if (nlog++ < 8)
-        LOG("[tex] %s writes %llx (%llu bytes) in a command list, over a texture queued for upload earlier in it: the "
+        diag_log_detail("[tex] %s writes %llx (%llu bytes) in a command list, over a texture queued for upload earlier in it: the "
             "queued bands done first\n", what, (unsigned long long)addr, (unsigned long long)size);
     uint64_t t0 = HITCH_ON ? plat_now_ns() : 0;
     vk_upload_jobs_finish();
@@ -1421,13 +1421,13 @@ static void tex_net_init(void) {
 #else
     tex_net_ns = 4000000000ull;
 #endif
-    if (tex_net) LOG("[tex] safety net: a texture hashed whole %llu s after the last time, %llu MB a second (MHGU_PERF_TEXNET)\n",
+    if (tex_net) diag_log_detail("[tex] safety net: a texture hashed whole %llu s after the last time, %llu MB a second (MHGU_PERF_TEXNET)\n",
                      (unsigned long long)(tex_net_ns / 1000000000ull), (unsigned long long)(TEX_NET_RATE >> 20));
-    if (tex_sample_once) LOG("[tex] the sampling hash only where it is compared (MHGU_PERF_TEXSAMPLE)\n");
-    if (tex_stream) LOG("[tex] a texture changed at each of its last %d checks copied at once, hashed as it is copied "
+    if (tex_sample_once) diag_log_detail("[tex] the sampling hash only where it is compared (MHGU_PERF_TEXSAMPLE)\n");
+    if (tex_stream) diag_log_detail("[tex] a texture changed at each of its last %d checks copied at once, hashed as it is copied "
                         "(MHGU_PERF_TEXSTREAM)\n", TEX_STREAM_RUN);
     if (tex_check)
-        LOG("[tex] check: every texture hashed whole every %llu s, and changes no write explains logged (MHGU_TEX_NET_CHECK)\n",
+        diag_log_detail("[tex] check: every texture hashed whole every %llu s, and changes no write explains logged (MHGU_TEX_NET_CHECK)\n",
             (unsigned long long)(TEX_CHECK_NS / 1000000000ull));
 }
 
@@ -1446,13 +1446,13 @@ static void tex_check_note(NvnTexture *t, TexBackend *b, uint64_t total, bool ch
             sampled++, who = "the sampling hash (a write reported, the samples the same)";
         else missed++, who = "the write tracking";
         if (who && missed + sampled <= 20)
-            LOG("[tex] check: fmt %#x %ux%u, %llu KB at %llx (%s), changed with no write reported since its last check: "
+            diag_log_detail("[tex] check: fmt %#x %ux%u, %llu KB at %llx (%s), changed with no write reported since its last check: "
                 "missed by %s\n", t->format, t->width, t->height, (unsigned long long)(total >> 10), (unsigned long long)t->addr,
                 b->dynamic ? "dynamic" : "static", who);
     }
     if (compared % 5000 == 0 || tex_t - said_t >= 60000000000ull) {
         said_t = tex_t;
-        LOG("[tex] check: %llu whole hashes with no write reported, %llu changed: %llu missed by the write tracking, %llu by the "
+        diag_log_detail("[tex] check: %llu whole hashes with no write reported, %llu changed: %llu missed by the write tracking, %llu by the "
             "sampling hash, %llu written just then\n", (unsigned long long)compared, (unsigned long long)nchanged,
             (unsigned long long)missed, (unsigned long long)sampled, (unsigned long long)raced);
     }
@@ -1479,14 +1479,14 @@ static void tex_check_same(NvnTexture *t, TexBackend *b, uint64_t total, uint32_
     all_bytes += total, all_n++;
     if (tex_t - said_t < 60000000000ull) return;
     said_t = tex_t;
-    LOG("[tex] check: %llu whole hashes after a write reported (or untracked) found the texture the same (%.1f MB) in the last "
+    diag_log_detail("[tex] check: %llu whole hashes after a write reported (or untracked) found the texture the same (%.1f MB) in the last "
         "minute; most:\n", (unsigned long long)all_n, all_bytes / 1048576.0);
     for (int k = 0; k < 6; k++) {
         int m = -1;
         for (int j = 0; j < 64; j++)
             if (top[j].b && top[j].n && (m < 0 || top[j].bytes > top[m].bytes)) m = j;
         if (m < 0) break;
-        LOG("[tex]   fmt %#x %ux%u at %llx (%s%s): %llu x %llu KB, %.1f of its %.1f pages written each time\n",
+        diag_log_detail("[tex]   fmt %#x %ux%u at %llx (%s%s): %llu x %llu KB, %.1f of its %.1f pages written each time\n",
             top[m].fmt, top[m].w, top[m].h, (unsigned long long)top[m].addr, top[m].dyn ? "dynamic" : "static",
             top[m].untracked ? ", no tracking there" : "", (unsigned long long)top[m].n,
             (unsigned long long)(top[m].bytes / top[m].n >> 10), (double)top[m].written / top[m].n,
@@ -1501,7 +1501,7 @@ static void tex_check_same(NvnTexture *t, TexBackend *b, uint64_t total, uint32_
 static void say_streak(NvnTexture *t, TexBackend *b, uint64_t total) {
     static int nsaid;
     if (nsaid++ >= 8) return;
-    LOG("[tex] changed at each of its last 8 checks: fmt %#x %ux%u, %u levels, %llu KB at %llx (%s), uploaded again %u "
+    diag_log_detail("[tex] changed at each of its last 8 checks: fmt %#x %ux%u, %u levels, %llu KB at %llx (%s), uploaded again %u "
         "frames in a row\n", t->format, t->width, t->height, t->levels, (unsigned long long)(total >> 10),
         (unsigned long long)t->addr, t->flags & 0x10 ? "linear" : "block-linear", b->up_run);
 }
@@ -1513,7 +1513,7 @@ static void say_every_frame(NvnTexture *t, TexBackend *b, uint64_t total, uint32
     if (b->up_said || nsaid >= 8) return;
     b->up_said = true, nsaid++;
     uint64_t tegra = tegra_total_size(&t->layout);
-    LOG("[tex] changed and uploaded on each of %u frames in a row: fmt %#x %ux%ux%u, %u levels, %u layers, target %u, flags "
+    diag_log_detail("[tex] changed and uploaded on each of %u frames in a row: fmt %#x %ux%ux%u, %u levels, %u layers, target %u, flags "
         "%#x (%s, stride %llu), %llu bytes checked (block-linear size %llu), %u of its %llu pages written since the last "
         "check, nvnTextureWriteTexels %u times so far, storage %llx, label '%s'\n",
         b->up_run, t->format, t->width, t->height, t->depth, t->levels, t->layout.layers, t->target, t->flags,
@@ -1551,13 +1551,13 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
         const char *verify = getenv("MHGU_WW_VERIFY");
         ww_verify = verify && !strcmp(verify, "1");
         if (ww_verify)
-            LOG("[ww] verification enabled: full hash of each static texture on its 2 s check cadence (test mode; can be expensive)\n");
+            diag_log_detail("[ww] verification enabled: full hash of each static texture on its 2 s check cadence (test mode; can be expensive)\n");
     }
     if (ww_verify) {
         uint64_t now_ns = plat_now_ns();
         if (!ww_t0) ww_t0 = now_ns;
         if (now_ns - ww_t0 >= 2000000000ull) {
-            LOG("[ww] 2s: %llu no-write textures verified, %llu missed writes (cumulative), %llu write faults (%s)\n",
+            diag_log_detail("[ww] 2s: %llu no-write textures verified, %llu missed writes (cumulative), %llu write faults (%s)\n",
                 (unsigned long long)ww_checked, (unsigned long long)ww_missed,
                 (unsigned long long)plat_write_watch_faults(), plat_write_watch_mode());
             ww_t0 = now_ns, ww_checked = 0;
@@ -1625,7 +1625,7 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
             // A safety-net hash also reports a write-watch miss, even when
             // the explicit verification mode is disabled.
             if (ww_missed++ < 20)
-                LOG("[ww] missed write: texture at %08llx (%llu bytes) changed without a reported page write (%s)\n",
+                diag_log_detail("[ww] missed write: texture at %08llx (%llu bytes) changed without a reported page write (%s)\n",
                     (unsigned long long)t->addr, (unsigned long long)total,
                     ww_verify ? "verification hash" : "safety-net hash");
         }
@@ -1651,7 +1651,7 @@ static void upload_texture(NvnTexture *t, TexBackend *b) {
     if (total != tegra_total_size(&t->layout)) {
         static int nlog;
         if (nlog++ < 8)
-            LOG("[tex] linear texture fmt %#x %ux%u, stride %llu: checked over its %llu bytes of rows (before: %llu, its "
+            diag_log_detail("[tex] linear texture fmt %#x %ux%u, stride %llu: checked over its %llu bytes of rows (before: %llu, its "
                 "block-linear size)\n", t->format, t->width, t->height, (unsigned long long)t->stride, (unsigned long long)total,
                 (unsigned long long)tegra_total_size(&t->layout));
     }
@@ -1816,11 +1816,6 @@ typedef struct {
 
 extern bool nvn_texslot_diag_enabled(void);
 extern uint64_t nvn_texslot_uptime_ns(void);
-extern bool nvn_texture_slot_diag(const void *entry, uint64_t *sequence, uint64_t *uptime_ns, uint32_t *thread_id,
-                                  uint64_t *current_id, int *current_live, const void **previous_texture,
-                                  uint64_t *previous_id, uint32_t *previous_width, uint32_t *previous_height,
-                                  uint32_t *previous_depth, uint32_t *previous_target, uint32_t *previous_format,
-                                  int *previous_live_at_replace, int *previous_live_now);
 
 static inline __attribute__((always_inline)) VkImageView vk_view_context(
     NvnTexture *t, const NvnTextureView *v, bool has_view, bool render, int want_textype,
@@ -1899,28 +1894,58 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
     uint32_t mismatch = atomic_fetch_add_explicit(&mismatch_count, 1, memory_order_relaxed) + 1;
     if (nvn_texslot_diag_enabled()) {
         if (mismatch <= 200 || (mismatch & (mismatch - 1)) == 0) {
-            uint64_t reg_sequence = 0, reg_uptime = 0, current_id = 0, previous_id = 0;
-            uint32_t reg_thread = 0, previous_w = 0, previous_h = 0, previous_d = 0;
-            uint32_t previous_target = 0, previous_format = 0;
-            const void *previous_texture = NULL;
-            int current_live = 0, previous_live_at_replace = 0, previous_live_now = 0;
-            bool history = diag && nvn_texture_slot_diag(diag->entry, &reg_sequence, &reg_uptime, &reg_thread,
-                &current_id, &current_live, &previous_texture, &previous_id, &previous_w, &previous_h, &previous_d,
-                &previous_target, &previous_format, &previous_live_at_replace, &previous_live_now);
+            NvnTextureSlotDiag slot = {0};
+            bool history = diag && diag->entry && nvn_texture_slot_diag_read(diag->entry, &slot);
             uint64_t uptime = nvn_texslot_uptime_ns();
-            uint64_t age_ms = history && uptime >= reg_uptime ? (uptime - reg_uptime) / 1000000ull : 0;
-            LOG("[tex] type mismatch #%u want=%d have=%d stage=%d slot=%d handle=%016llx pool=%p tic=%u entry=%p "
-                "pool_tex=%p view_tex=%p guest_thread=%x tex=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d "
-                "gpu_owned=%u dynamic=%u history=%u reg=%llu age_ms=%llu reg_thread=%x current_id=%llu current_live=%d "
-                "prev_tex=%p prev_id=%llu prev=%ux%ux%u target=%u fmt=%#x prev_live_at_replace=%d prev_live_now=%d uptime_ms=%llu\n",
+            uint64_t age_ms = history && uptime >= slot.register_uptime_ns
+                ? (uptime - slot.register_uptime_ns) / 1000000ull : 0;
+            LOG("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
+                "guest_pool=%08x host_pool=%p descriptor_slot=%u entry=%p entry_texture=%p view_texture=%p "
+                "guest_thread=%x texture=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d gpu_owned=%u dynamic=%u "
+                "history=%u entry_matches_history=%u texture_id=%llu live=%d live_known=%u finalize_event=%llu "
+                "finalize_uptime_ms=%llu finalize_thread=%x register_event=%llu register_age_ms=%llu register_thread=%x "
+                "previous_id=%llu previous=%ux%ux%u target=%u fmt=%#x previous_live_at_replace=%u "
+                "previous_live_now=%d previous_live_known=%u previous_finalize_event=%llu "
+                "alloc_event=%llu alloc_thread=%x alloc_bit=%d->%d alloc_word=%u alloc_bit_index=%u "
+                "free_begin=%llu thread=%x free_begin_bit=%d->%d "
+                "free_return=%llu thread=%x free_return_bit=%d->%d "
+                "reclaim=%llu thread=%x reclaim_bit=%d->%d uptime_ms=%llu "
+                "note=overwrite_or_previous_live_is_context_not_collision_proof\n",
                 mismatch, want, have, diag ? diag->stage : -1, diag ? diag->slot : -1,
-                (unsigned long long)(diag ? diag->handle : 0), diag ? diag->pool : NULL,
-                diag ? diag->pool_index : 0, diag ? diag->entry : NULL, diag ? diag->pool_texture : NULL,
-                (void *)t, t->width, t->height, t->depth, t->target, t->format, b->layers, (int)b->base_type,
-                b->gpu_owned, b->dynamic, history, (unsigned long long)reg_sequence, (unsigned long long)age_ms,
-                reg_thread, (unsigned long long)current_id, current_live, previous_texture,
-                (unsigned long long)previous_id, previous_w, previous_h, previous_d, previous_target, previous_format,
-                previous_live_at_replace, previous_live_now, (unsigned long long)(uptime / 1000000ull));
+                (unsigned long long)(diag ? diag->handle : 0),
+                history ? slot.guest_pool : 0, diag ? diag->pool : NULL,
+                history ? slot.pool_index : (diag ? diag->pool_index : 0),
+                diag ? diag->entry : NULL, (void *)(history ? slot.entry_texture : 0),
+                diag ? diag->pool_texture : NULL, diag ? diag->guest_thread : 0,
+                t->width, t->height, t->depth, t->target, t->format, b->layers, (int)b->base_type,
+                b->gpu_owned, b->dynamic, history, history ? slot.entry_matches_history : 0,
+                (unsigned long long)(history ? slot.texture_id : 0),
+                history ? slot.current_live : 0, history ? slot.current_live_known : 0,
+                (unsigned long long)(history ? slot.current_finalize_sequence : 0),
+                (unsigned long long)(history ? slot.current_finalize_uptime_ns / 1000000ull : 0),
+                history ? slot.current_finalize_thread : 0,
+                (unsigned long long)(history ? slot.register_sequence : 0),
+                (unsigned long long)age_ms, history ? slot.register_thread : 0,
+                (unsigned long long)(history ? slot.previous_id : 0),
+                history ? slot.previous_width : 0, history ? slot.previous_height : 0,
+                history ? slot.previous_depth : 0, history ? slot.previous_target : 0,
+                history ? slot.previous_format : 0,
+                history ? slot.previous_live_at_replace : 0,
+                history ? slot.previous_live : 0, history ? slot.previous_live_known : 0,
+                (unsigned long long)(history ? slot.previous_finalize_sequence : 0),
+                (unsigned long long)(history ? slot.alloc_sequence : 0), history ? slot.alloc_thread : 0,
+                history ? slot.alloc_bit_before : -1, history ? slot.alloc_bit_after : -1,
+                history ? slot.bitmap_word : 0, history ? slot.bitmap_bit : 0,
+                (unsigned long long)(history ? slot.free_begin_sequence : 0),
+                history ? slot.free_begin_thread : 0,
+                history ? slot.free_begin_bit_before : -1, history ? slot.free_begin_bit_after : -1,
+                (unsigned long long)(history ? slot.free_end_sequence : 0),
+                history ? slot.free_end_thread : 0,
+                history ? slot.free_end_bit_before : -1, history ? slot.free_end_bit_after : -1,
+                (unsigned long long)(history ? slot.reclaim_sequence : 0),
+                history ? slot.reclaim_thread : 0,
+                history ? slot.reclaim_bit_before : -1, history ? slot.reclaim_bit_after : -1,
+                (unsigned long long)(uptime / 1000000ull));
         }
     } else {
         static int nlog;

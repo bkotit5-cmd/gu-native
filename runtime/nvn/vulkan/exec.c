@@ -7250,7 +7250,7 @@ bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness) {
     gp_mark("  fsr1 easu + rcas");
     static int nlog;
     if (nlog++ < 1)
-        LOG("[fsr1] the %ux%u 3D picture scaled up to %ux%u by FSR 1 (EASU%s)\n", s->width, s->height, d->width, d->height,
+        diag_log_detail("[fsr1] the %ux%u 3D picture scaled up to %ux%u by FSR 1 (EASU%s)\n", s->width, s->height, d->width, d->height,
             rcas ? ", then RCAS" : "");
     return true;
 }
@@ -8529,7 +8529,7 @@ static void user_depth_report(const char *state, const char *reason, TexBackend 
         used += (size_t)n;
     }
 
-    LOG("[shader] depthTex: %s reason=%s capture_color=%p %ux%u nvn_fmt=%#x "
+    diag_log_detail("[shader] depthTex: %s reason=%s capture_color=%p %ux%u nvn_fmt=%#x "
         "depth_attachment=%p %ux%u nvn_fmt=%#x depth_source=%p %ux%u nvn_fmt=%#x "
         "depth_backend=%p mip=%u layer=%u",
         state, reason, (void *)user_depth_colour, cw, ch, user_depth_colour ? user_depth_colour->format : 0,
@@ -8538,12 +8538,12 @@ static void user_depth_report(const char *state, const char *reason, TexBackend 
         (void *)user_depth_target, user_depth_level, user_depth_layer);
     if (user_depth_target) {
         TexBackend *d = user_depth_target;
-        LOG(" vk_fmt=%d extent=%ux%u samples=%u aspect=%#x stand_in=%d ms=%p ms_dirty=%d ms_valid=%d",
+        diag_log_detail(" vk_fmt=%d extent=%ux%u samples=%u aspect=%#x stand_in=%d ms=%p ms_dirty=%d ms_valid=%d",
             d->format, d->width, d->height, d->samples, d->aspect, d->stand_in, (void *)d->ms,
             d->ms_dirty, d->ms_valid);
-        if (d->ms) LOG(" ms_fmt=%d ms_samples=%u", d->ms->format, d->ms->samples);
+        if (d->ms) diag_log_detail(" ms_fmt=%d ms_samples=%u", d->ms->format, d->ms->samples);
     }
-    LOG(" presented=%p %ux%u pass_scale=%.3f msaa_pending_at_capture=%d rt_colors=%d [%s]\n",
+    diag_log_detail(" presented=%p %ux%u pass_scale=%.3f msaa_pending_at_capture=%d rt_colors=%d [%s]\n",
         (void *)presented, pw, ph, pass_sx, user_depth_msaa_pending, st.rt.ncolor, slots);
     snprintf(last_state, sizeof last_state, "%s", state);
     snprintf(last_reason, sizeof last_reason, "%s", reason);
@@ -9838,7 +9838,7 @@ void backend_execute(uint64_t handle) {
     }
     if (vk_frame_counter() != frame) {  // (the first submission of each frame: the longest gap is a stutter)
         if (frame_t && now - frame_t > stat_frame_max) stat_frame_max = now - frame_t;
-        if (frame_t) diag_frame_interval(now - frame_t);  // (the minute's percentiles, below: runtime/diag.c)
+        if (diag_detailed_log_enabled() && frame_t) diag_frame_interval(now - frame_t);  // (the minute's percentiles, below: runtime/diag.c)
         frame = vk_frame_counter(), frame_t = now;
     }
     // (1.0.1, without MHGU_VK_STATS: its counters are never reset then) once a minute, what the frames cost this thread
@@ -9851,7 +9851,7 @@ void backend_execute(uint64_t handle) {
     // draws left out for one not built yet, the things that make a first visit to an area stutter
     static uint64_t m_t, m_frame, m_exec, m_wait, m_vcw, m_vcp, m_vcfull, m_copy, m_tex, m_skipped, m_skipframes;
     static int m_compiles;
-    if (!stats && now - m_t >= 60000000000ull) {
+    if (diag_detailed_log_enabled() && !stats && now - m_t >= 60000000000ull) {
         uint64_t frames = vk_frame_counter() - m_frame;
         int compiles = atomic_load_explicit(&stat_compiles, memory_order_relaxed);
         char intervals[160];
@@ -9870,7 +9870,7 @@ void backend_execute(uint64_t handle) {
         m_vcp = stat_vc_pages_bytes, m_vcfull = stat_vc_full, m_copy = stat_copy_bytes, m_tex = stat_img_bytes;
         m_compiles = compiles, m_skipped = stat_skip_prog + stat_skip_pipe, m_skipframes = stat_skip_frames;
     }
-    if ((stats || diag_detailed_log_enabled()) && now - last > 2000000000ull) {
+    if (diag_detailed_log_enabled() && now - last > 2000000000ull) {
         last = now;
         LOG("[vk] 2s: vcache %llu hits %llu copies | %llu draws, %llu skipped, %llu alpha to coverage, %llu passes (%llu cleared as they began), %llu sets (%llu reused), %llu dispatches, %llu snapshots, %d compiles | exec %.0f ms (uploads %.0f) gpu wait %.0f ms, copied %.1f MB\n",
             (unsigned long long)stat_vc_hits, (unsigned long long)stat_vc_refresh,

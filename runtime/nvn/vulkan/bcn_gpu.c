@@ -431,7 +431,7 @@ bool vk_bcn_gpu_decode(VkCommandBuffer cb, int kind, const uint8_t *src, uint32_
 
     static int nlog;
     if (nlog++ < 16)
-        LOG("[tex] BC GPU queued: %s %ux%u, %llu compressed bytes -> %llu output bytes\n",
+        diag_log_detail("[tex] BC GPU queued: %s %ux%u, %llu compressed bytes -> %llu output bytes\n",
             bc_kind_name(kind), width, height, (unsigned long long)source_size, (unsigned long long)output_size);
     if (diag_detailed_log_enabled()) {
         static int detailed_count;

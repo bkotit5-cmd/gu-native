@@ -49,8 +49,8 @@ uint64_t input_npad_state(int32_t sticks[4]) {
     b &= ~held_back;  // (the menu pad's: only while a menu takes input; else into the menu's half: hle/mousemenu.c)
     __atomic_store_n(&g_held_back, held_back, __ATOMIC_RELEASE);
     static uint64_t said;  // (MHGU_TOUCH_LOG: as it changes)
-    if (held_back != said && ENV("MHGU_TOUCH_LOG")) {
-        if (held_back) LOG("[input] the menu pad's %llx to the menu's half of the game's pad: no menu's cursor ran in the last update\n", (unsigned long long)held_back);
+    if (diag_detailed_log_enabled() && held_back != said && ENV("MHGU_TOUCH_LOG")) {
+        if (held_back) diag_log_detail("[input] the menu pad's %llx to the menu's half of the game's pad: no menu's cursor ran in the last update\n", (unsigned long long)held_back);
         said = held_back;
     }
     int32_t lx = g_sticks[0], ly = g_sticks[1], rx = g_sticks[2], ry = g_sticks[3];

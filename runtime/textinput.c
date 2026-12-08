@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include "diag.h"
 #include "overlay.h"
 #include "rt.h"
 #include "textinput.h"
@@ -46,7 +47,7 @@ void textinput_begin(const char *initial, int max_chars) {
     g_event = TI_NONE;
     snprintf(g_text, sizeof g_text, "%s", initial ? initial : "");
     pthread_mutex_unlock(&g_lock);
-    LOG("[textinput] text entry (up to %d characters, \"%s\"): type, Enter confirms, Escape cancels\n", max_chars,
+    diag_log_detail("[textinput] text entry (up to %d characters, \"%s\"): type, Enter confirms, Escape cancels\n", max_chars,
         initial ? initial : "");
 }
 
@@ -205,7 +206,7 @@ void textinput_update(void) {
         SDL_Window *w = ui_window();
         if (w && !SDL_TextInputActive(w)) {
             __atomic_store_n(&g_menu_closed, 1, __ATOMIC_RELAXED);
-            LOG("[textinput] the phone's keyboard put away (Back): the menu's typing stays\n");
+            diag_log_detail("[textinput] the phone's keyboard put away (Back): the menu's typing stays\n");
             g_window_on = 0;
             want = 2;
         } else if (w && show != g_menu_shown) {  // (SDL can't tell that the keyboard's own button hid it)

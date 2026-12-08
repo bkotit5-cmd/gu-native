@@ -92,7 +92,7 @@ static TexBackend *stand_image(NvnTexture *of, uint32_t w, uint32_t h, bool stor
     TexBackend *b = calloc(1, sizeof *b);
     VkResult image_result = vk_create_image(&ci, &b->image, &b->mem);
     if (image_result != VK_SUCCESS) {
-        LOG("[fsr] could not create a %ux%u image (format %d)\n", w, h, src->format);
+        diag_log_detail("[fsr] could not create a %ux%u image (format %d)\n", w, h, src->format);
         diag_log_detail("[fsr] intermediate image allocation failed: %ux%u, format %d, VkResult %d\n",
                         w, h, src->format, image_result);
         free(b);
@@ -146,7 +146,7 @@ static NvnTexture *stand(Stand *s, NvnTexture *of, uint32_t w, uint32_t h, bool 
     s->fake.backend = b;
     snprintf(s->fake.label, sizeof s->fake.label, "fsr stand-in");
     s->fmt = of->format, s->w = of->width, s->h = of->height;
-    LOG("[fsr] %ux%u stand-in for the %ux%u %s (format %d)\n", w, h, of->width, of->height,
+    diag_log_detail("[fsr] %ux%u stand-in for the %ux%u %s (format %d)\n", w, h, of->width, of->height,
         s == &st_h ? "full-screen image" : s == &st_p ? "window texture" : "depth target", b->format);
     diag_log_detail("[fsr] recreated %s stand-in: %ux%u -> %ux%u, format %d, storage=%d\n",
                     s == &st_h ? "full-screen" : s == &st_p ? "window" : "depth",
@@ -605,12 +605,12 @@ static bool prep_init(void) {
     static const VkDescriptorType shot_types[] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
     if (!make_compute(SHOT_GLSL, "fsr_screenshot", shot_types, 4, 0, &shot_set_layout, &shot_layout, &shot_pipe)) {
-        LOG("[fsr] the quest rewards' pass could not be set up: their picture stays as the game makes it\n");
+        diag_log_detail("[fsr] the quest rewards' pass could not be set up: their picture stays as the game makes it\n");
         diag_log_detail("[fsr] optional screenshot enhancement pass unavailable\n");
         shot_pipe = VK_NULL_HANDLE;
     }
     if (g_fsr_objvel && !objvel_init()) {
-        LOG("[fsr] object motion could not be set up: camera motion only\n");
+        diag_log_detail("[fsr] object motion could not be set up: camera motion only\n");
         diag_log_detail("[fsr] optional object-motion vector pipeline unavailable; camera vectors retained\n");
         g_fsr_objvel = false;
     }
@@ -636,7 +636,7 @@ static bool prep_init(void) {
                   own_image(&img_tile[0], VK_FORMAT_R8G8B8A8_UNORM, tw, th, u) && own_image(&img_tile[1], VK_FORMAT_R8G8B8A8_UNORM, tw, th, u) &&
                   vmaCreateBuffer(g_vk.vma, &bi, &host, &anim_buf, &anim_mem, &info) == VK_SUCCESS;
         if (anim_on) anim_sums = info.pMappedData;
-        else LOG("[fsr] animated surfaces could not be set up: off\n");
+        else diag_log_detail("[fsr] animated surfaces could not be set up: off\n");
     }
     if (want_check) {
         static const VkDescriptorType check_types[] = {
@@ -647,11 +647,11 @@ static bool prep_init(void) {
                                  .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
         if (!make_compute(MVCHECK_GLSL, "fsr_mvcheck", check_types, 7, 8, &check_set_layout, &check_layout, &check_pipe) ||
             vmaCreateBuffer(g_vk.vma, &bi, &host, &check_buf, &check_mem, &info) != VK_SUCCESS) {
-            LOG("[fsr] motion vector check unavailable\n");
+            diag_log_detail("[fsr] motion vector check unavailable\n");
             check_pipe = VK_NULL_HANDLE;
         } else {
             check_sums = info.pMappedData;
-            LOG("[fsr] motion vector check on (MHGU_FSR_MVCHECK)\n");
+            diag_log_detail("[fsr] motion vector check on (MHGU_FSR_MVCHECK)\n");
         }
     }
     return true;
@@ -728,7 +728,7 @@ static void prev_store(VkCommandBuffer cb, TexBackend *h) {
 static void screenshot_fill(NvnTexture *shot, NvnTexture *h, NvnTexture *hs) {
     TexBackend *b = shot->backend;
     if (!shot_pipe || !b || !h->backend || !hs->backend || b->format != VK_FORMAT_R8G8B8A8_UNORM || b->samples > 1) {
-        LOG("[fsr] the game's screenshot %p left as it is (format %d)\n", (void *)shot, b ? b->format : -1);
+        diag_log_detail("[fsr] the game's screenshot %p left as it is (format %d)\n", (void *)shot, b ? b->format : -1);
         return;
     }
     if (img_shot.image && (img_shot.width != b->width || img_shot.height != b->height)) {
@@ -751,7 +751,7 @@ static void screenshot_fill(NvnTexture *shot, NvnTexture *h, NvnTexture *hs) {
                      .extent = {b->width, b->height, 1}};
     vkCmdCopyImage(cb, img_shot.image, VK_IMAGE_LAYOUT_GENERAL, b->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     vk_full_barrier(cb);
-    LOG("[fsr] frame %llu: FSR's edges into the game's screenshot %p (quest rewards)\n",
+    diag_log_detail("[fsr] frame %llu: FSR's edges into the game's screenshot %p (quest rewards)\n",
         (unsigned long long)g_present_count + 1, (void *)shot);
 }
 
@@ -1127,14 +1127,14 @@ static bool ctx_make(void) {
     if (getenv("MHGU_FSR_DEBUG")) ctx_ci.flags |= FFX_VK_PORTABLE_CONTEXT_DEBUG_CHECKING;
     FfxVkPortableResult r = ffxVkPortableUpscaleContextCreate(&di, &ctx_ci, &ctx);
     if (r != FFX_VK_PORTABLE_OK) {
-        LOG("[fsr] FSR 3.1 context could not be created (%d): the picture is scaled instead\n", r);
+        diag_log_detail("[fsr] FSR 3.1 context could not be created (%d): the picture is scaled instead\n", r);
         ctx_failed = true;
         ctx = NULL;
         return false;
     }
     FfxVkPortableMemoryUsage mu = {.structSize = sizeof mu};
     ffxVkPortableUpscaleContextGetMemoryUsage(ctx, &mu);
-    LOG("[fsr] FSR 3.1 context: %ux%u -> %ux%u, %.1f MB of its own\n", rw, rh, ow, oh, mu.totalUsageInBytes / 1048576.0);
+    diag_log_detail("[fsr] FSR 3.1 context: %ux%u -> %ux%u, %.1f MB of its own\n", rw, rh, ow, oh, mu.totalUsageInBytes / 1048576.0);
     return true;
 }
 
@@ -1549,7 +1549,7 @@ static bool run_fsr(NvnTexture *h, NvnTexture *hs, NvnTexture *depth, NvnTexture
     TexBackend *hb = vk_tex(h, true), *db = vk_tex(depth, true), *ob = hs->backend;
     if (hb->width != rw || hb->height != rh || db->width != rw || db->height != rh) {
         static int nlog;
-        if (nlog++ < 20) LOG("[fsr] not upscaled: the picture (%ux%u) or depth (%ux%u) is not %ux%u\n", hb->width, hb->height,
+        if (nlog++ < 20) diag_log_detail("[fsr] not upscaled: the picture (%ux%u) or depth (%ux%u) is not %ux%u\n", hb->width, hb->height,
                              db->width, db->height, rw, rh);
         return false;
     }
@@ -1697,13 +1697,13 @@ static bool run_fsr(NvnTexture *h, NvnTexture *hs, NvnTexture *depth, NvnTexture
     if (issues) {
         static int nlog;
         for (uint64_t bit = 1; bit && nlog < 20; bit <<= 1)
-            if (issues & bit) { nlog++; LOG("[fsr] dispatch rejected: %s\n", ffxVkPortableValidationIssueName(bit)); }
+            if (issues & bit) { nlog++; diag_log_detail("[fsr] dispatch rejected: %s\n", ffxVkPortableValidationIssueName(bit)); }
         return false;
     }
     FfxVkPortableResult r = ffxVkPortableUpscaleContextRecordDispatch(ctx, &di);
     if (r != FFX_VK_PORTABLE_OK) {
         static int nlog;
-        if (nlog++ < 20) LOG("[fsr] dispatch failed: %d\n", r);
+        if (nlog++ < 20) diag_log_detail("[fsr] dispatch failed: %d\n", r);
         return false;
     }
 dispatched:
@@ -1733,7 +1733,7 @@ static void hud_start(const char *why) {
     frame_fsr = !plain_only && scene && run_fsr(g_h, hs, depth, frame_mask(), &cam);
     if (shot_taken) {  // (quest rewards, see the top)
         if (frame_fsr) screenshot_fill(shot_taken, g_h, hs);
-        else LOG("[fsr] frame %llu: the game's screenshot %p taken in a frame without FSR: left as it is\n",
+        else diag_log_detail("[fsr] frame %llu: the game's screenshot %p taken in a frame without FSR: left as it is\n",
                  (unsigned long long)g_present_count + 1, (void *)shot_taken);
         shot_taken = NULL;
     }
@@ -1761,7 +1761,7 @@ static void hud_start(const char *why) {
                             : !have_cam ? "the main camera was not computed (event camera, menu)"
                                         : "FSR did not run (see the lines above)";
         if ((int)frame_fsr != last && nlog++ < 500)
-            LOG("[fsr] frame %llu: %s%s\n", (unsigned long long)g_present_count + 1, frame_fsr ? "FSR upscaling" : "plain scaling: ",
+            diag_log_detail("[fsr] frame %llu: %s%s\n", (unsigned long long)g_present_count + 1, frame_fsr ? "FSR upscaling" : "plain scaling: ",
                 why_not ? why_not : "");
         last = frame_fsr;
     }
@@ -1802,7 +1802,7 @@ static void draw_note(const FsrDraw *d, const char *what) {
         if (seen[i] == h) return;
     if (nseen < 64) seen[nseen++] = h;
     if (nlog++ >= 80) return;
-    LOG("[fsr] frame %llu: %s: %u vertices, depth test %d write %d, depth %ux%u, textures%s\n",
+    diag_log_detail("[fsr] frame %llu: %s: %u vertices, depth test %d write %d, depth %ux%u, textures%s\n",
         (unsigned long long)g_present_count + 1, what, d->count, d->depth_test, d->depth_write, d->depth ? d->depth->width : 0,
         d->depth ? d->depth->height : 0, n ? tl : " none");
 }
@@ -1873,7 +1873,7 @@ void vk_fsr_draw(const FsrDraw *d) {
             draw_note(d, depth_tested ? "with the scene (depth-tested)" : "with the scene (samples the picture)");
             static int nlog;
             if (nlog < 3 && (logging || nlog < 1))
-                nlog++, LOG("[fsr] frame %llu: a draw into the full-screen image %s (%u vertices) before the HUD: drawn with the "
+                nlog++, diag_log_detail("[fsr] frame %llu: a draw into the full-screen image %s (%u vertices) before the HUD: drawn with the "
                             "scene\n", (unsigned long long)g_present_count + 1,
                             depth_tested ? "tested against the scene's depth" : "that samples the picture", d->count);
             h_draws++;
@@ -1925,7 +1925,7 @@ NvnTexture *vk_fsr_present(NvnTexture *t) {
     // learn H: what the frame's last draw (the one into the presented texture) sampled
     if (last_target == t && last_src && last_src != t && last_src->width == rw && last_src->height == rh && last_src->backend &&
         !(((TexBackend *)last_src->backend)->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
-        if (g_h != last_src) LOG("[fsr] full-screen image: %p %ux%u (nvn format %#x)\n", (void *)last_src, last_src->width,
+        if (g_h != last_src) diag_log_detail("[fsr] full-screen image: %p %ux%u (nvn format %#x)\n", (void *)last_src, last_src->width,
                                  last_src->height, last_src->format);
         g_h = last_src;
     }
@@ -1937,7 +1937,7 @@ NvnTexture *vk_fsr_present(NvnTexture *t) {
         jitter_on = want;
         uint32_t phases = (uint32_t)(8.0f * ((float)ow / rw) * ((float)ow / rw));
         camjit_set(want, rw, rh, phases < 1 ? 1 : phases);
-        if (logging) LOG("[fsr] camera jitter %s\n", want ? "on" : "off");
+        if (logging) diag_log_detail("[fsr] camera jitter %s\n", want ? "on" : "off");
         diag_log_detail("[fsr] camera jitter state changed: %s, scene-frame=%d, render=%ux%u, phases=%u\n",
                         want ? "on" : "off", frame_fsr, rw, rh, phases < 1 ? 1 : phases);
     }
@@ -1968,25 +1968,25 @@ NvnTexture *vk_fsr_present(NvnTexture *t) {
     if (g_fsr_objvel) objvel_static_update();
     cap_frame++;
     if (logging && now - log_t0 >= 1000000000ull) {
-        LOG("[fsr] 1s: FSR %u, scaled %u, neither %u | history resets %u | camera matched %u (newest %u, 1 back %u, 2 back %u, "
+        diag_log_detail("[fsr] 1s: FSR %u, scaled %u, neither %u | history resets %u | camera matched %u (newest %u, 1 back %u, 2 back %u, "
             "more %u), not %u | object motion %u frames, reactive %u | last HUD start: %s\n",
             n_fsr, n_scaled, n_none, n_reset, n_match, lag_hist[0], lag_hist[1], lag_hist[2], lag_hist[3], n_nomatch,
             n_objv_frames, n_react_frames, why_last);
         if (g_config.fsr_upscaler == FSR_UP_XESS)
-            LOG("[fsr] 1s: upscaler %s, XeSS-SR frames %u\n", use_xess ? vk_xess_name() : "FSR 3.1", n_xess);
+            diag_log_detail("[fsr] 1s: upscaler %s, XeSS-SR frames %u\n", use_xess ? vk_xess_name() : "FSR 3.1", n_xess);
         else
-            LOG("[fsr] 1s: upscaler %s, FSR 4 frames %u\n", use_fsr4 ? vk_fsr4_name() : "FSR 3.1", n_fsr4);
+            diag_log_detail("[fsr] 1s: upscaler %s, FSR 4 frames %u\n", use_fsr4 ? vk_fsr4_name() : "FSR 3.1", n_fsr4);
         n_fsr4 = n_xess = 0;
         if (g_fsr_objvel && n_fsr) {
             uint32_t nstatic = 0;
             for (int i = 0; i < STAT_TAB; i++) nstatic += stat_tab[i].key && stat_tab[i].until > cap_frame;
-            LOG("[fsr] object motion: %.1f draws captured a frame, %.1f paired and rasterized, %.1f unpaired, %.1f left out as "
+            diag_log_detail("[fsr] object motion: %.1f draws captured a frame, %.1f paired and rasterized, %.1f unpaired, %.1f left out as "
                 "static (%u static draws now) | capture CPU %.2f ms a frame | variants built %llu (%.0f ms), pipelines %llu\n",
                 (double)n_cap / n_fsr, (double)n_pair / n_fsr, (double)n_unpaired / n_fsr, (double)n_excluded / n_fsr, nstatic,
                 capture_ns / 1e6 / n_fsr, (unsigned long long)atomic_exchange(&n_progs_built, 0),
                 atomic_exchange(&build_ns, 0) / 1e6, (unsigned long long)atomic_exchange(&n_pipes_built, 0));
             double f = n_fsr;
-            LOG("[fsr] object motion a frame: captured %.1f (skinned %.1f, blended %.1f) | not captured: static %.1f, woken "
+            diag_log_detail("[fsr] object motion a frame: captured %.1f (skinned %.1f, blended %.1f) | not captured: static %.1f, woken "
                 "%.2f, variant / pipeline not built yet %.2f, failed %.2f, memory %.2f, no index range %.2f | unpaired: no "
                 "previous copy %.2f, other vertex range %.2f%s%s\n",
                 n_cap / f, n_cap_skinned / f, n_front / f, n_excluded / f, n_woken / f, n_sk_build / f, n_sk_fail / f,
@@ -1999,20 +1999,20 @@ NvnTexture *vk_fsr_present(NvnTexture *t) {
         static const char *const cls[2] = {"camera-moved texels", "moving-object mask texels"};
         for (int c = 0; c < 2; c++)
             if (check_acc[4 * c])
-                LOG("[fsr] motion vector check, %s: %llu, mean luma difference to the previous frame: same texel %.4f, along "
+                diag_log_detail("[fsr] motion vector check, %s: %llu, mean luma difference to the previous frame: same texel %.4f, along "
                     "the camera vectors %.4f, along FSR's vectors %.4f\n", cls[c], (unsigned long long)check_acc[4 * c],
                     check_acc[4 * c + 1] / 1000.0 / check_acc[4 * c], check_acc[4 * c + 2] / 1000.0 / check_acc[4 * c],
                     check_acc[4 * c + 3] / 1000.0 / check_acc[4 * c]);
         if (check_acc[8]) {
             double n = (double)check_acc[8] * 1000.0;
-            LOG("[fsr] motion vector check, moving geometry (valid object vector, > 0.5 px from the camera's): %llu, mean "
+            diag_log_detail("[fsr] motion vector check, moving geometry (valid object vector, > 0.5 px from the camera's): %llu, mean "
                 "luma difference: same texel %.4f, camera vector %.4f, object vector %.4f, object vector without the jitter "
                 "change %.4f, object vector with y negated %.4f\n", (unsigned long long)check_acc[8], check_acc[9] / n,
                 check_acc[10] / n, check_acc[11] / n, check_acc[12] / n, check_acc[13] / n);
         }
         memset(check_acc, 0, sizeof check_acc);
         if (anim_on && anim_frames) {
-            LOG("[fsr] animated surfaces: %llu frames, %.1f tiles flagged a frame (%.1f repeating), %.1f evaluated, %.1f "
+            diag_log_detail("[fsr] animated surfaces: %llu frames, %.1f tiles flagged a frame (%.1f repeating), %.1f evaluated, %.1f "
                 "rejected as not flat\n", (unsigned long long)anim_frames, anim_acc[0] / (double)anim_frames,
                 anim_acc[3] / (double)anim_frames, anim_acc[1] / (double)anim_frames, anim_acc[2] / (double)anim_frames);
             memset(anim_acc, 0, sizeof anim_acc);
@@ -2041,13 +2041,13 @@ static void plain_fallback(const char *why) {
     g_fsr_unavailable = why;
     g_fsr_lod_bias = 0;
     if (rw >= ow && rh >= oh) {
-        LOG("[fsr] not available on this GPU (%s): the 3D picture at %ux%u as it is\n", why, rw, rh);
+        diag_log_detail("[fsr] not available on this GPU (%s): the 3D picture at %ux%u as it is\n", why, rw, rh);
         diag_log_detail("[fsr] upscaler disabled: %s; no fallback upscale required at %ux%u -> %ux%u\n", why, rw, rh, ow, oh);
         return;
     }
     plain_only = true;
     g_fsr_on = true;
-    LOG("[fsr] not available on this GPU (%s): the FSR quality's size, %ux%u, is scaled up plainly to %ux%u, the HUD at "
+    diag_log_detail("[fsr] not available on this GPU (%s): the FSR quality's size, %ux%u, is scaled up plainly to %ux%u, the HUD at "
         "full size\n", why, rw, rh, ow, oh);
     diag_log_detail("[fsr] FSR unavailable: %s; plain scaling %ux%u -> %ux%u, HUD remains at output resolution\n",
                     why, rw, rh, ow, oh);
@@ -2067,7 +2067,7 @@ void vk_fsr_init(void) {
                     g_config.fsr_objmotion, g_config.fsr_animsurf);  // (plain scaling too: where the HUD starts)
     // (unset: 3; a Vulkan 1.1 driver by its GPU, device.c vk_v11_switches)
     hud_fuse = getenv("MHGU_PERF_HUDSTART_FUSE") ? atoi(getenv("MHGU_PERF_HUDSTART_FUSE")) : vk_v11_switches() == V11_ALL ? 3 : 0;
-    if (hud_fuse) LOG("[perf] MHGU_PERF_HUDSTART_FUSE=%d\n", hud_fuse);
+    if (hud_fuse) diag_log_detail("[perf] MHGU_PERF_HUDSTART_FUSE=%d\n", hud_fuse);
     if (g_fsr_unavailable) {  // (device.c: FSR off on this GPU)
         plain_fallback(g_fsr_unavailable);
         return;
@@ -2075,14 +2075,14 @@ void vk_fsr_init(void) {
     if (!g_config.fsr) {  // (RenderScale below 100: config.c)
         plain_only = true;
         g_fsr_on = true;
-        LOG("[%s] the 3D picture at %ux%u, scaled to %ux%u under the HUD\n", g_config.low_end ? "lowend" : "scale", rw, rh,
+        diag_log_detail("[%s] the 3D picture at %ux%u, scaled to %ux%u under the HUD\n", g_config.low_end ? "lowend" : "scale", rw, rh,
             ow, oh);
         return;
     }
     FfxVkPortableDeviceCapabilities caps = {.structSize = sizeof caps};
     if (ffxVkPortableQueryDeviceCapabilities(g_vk.phys, &caps) != FFX_VK_PORTABLE_OK || !caps.fsr3ComputePrerequisites ||
         !g_vk.fsr_storage_wo_format) {
-        LOG("[fsr] this GPU lacks what FSR 3.1 needs (subgroup operations, storage formats, storage writes without a "
+        diag_log_detail("[fsr] this GPU lacks what FSR 3.1 needs (subgroup operations, storage formats, storage writes without a "
             "format): FSR off\n");
         plain_fallback("what FSR 3.1 needs is missing");
         return;
@@ -2092,11 +2092,11 @@ void vk_fsr_init(void) {
         vkGetPhysicalDeviceFeatures(g_vk.phys, &f);
         g_fsr_objvel = f.vertexPipelineStoresAndAtomics && f.fragmentStoresAndAtomics;
         if (!g_fsr_objvel)
-            LOG("[fsr] object motion needs vertexPipelineStoresAndAtomics and fragmentStoresAndAtomics, which this GPU lacks: "
+            diag_log_detail("[fsr] object motion needs vertexPipelineStoresAndAtomics and fragmentStoresAndAtomics, which this GPU lacks: "
                 "camera motion only (the reactive mask still covers moving objects)\n");
     }
     if (!prep_init()) {
-        LOG("[fsr] the prep shader could not be built: FSR off\n");
+        diag_log_detail("[fsr] the prep shader could not be built: FSR off\n");
         diag_log_detail("[fsr] initialization aborted: required prep resources or compute pipelines unavailable\n");
         g_fsr_objvel = false;
         plain_fallback("its prep shader could not be built");
@@ -2106,13 +2106,13 @@ void vk_fsr_init(void) {
     camjit_set(false, rw, rh, 8);
     if (g_config.fsr_upscaler == FSR_UP_4) {
         use_fsr4 = vk_fsr4_init();
-        LOG("[fsr] Upscaler = FSR4: %s\n", use_fsr4 ? vk_fsr4_name() : "not available, FSR 3.1 is used");
+        diag_log_detail("[fsr] Upscaler = FSR4: %s\n", use_fsr4 ? vk_fsr4_name() : "not available, FSR 3.1 is used");
     }
     if (g_config.fsr_upscaler == FSR_UP_XESS) {  // (its context: hud_start, on the thread that draws)
         use_xess = vk_xess_init(g_config.fsr_quality);
-        LOG("[fsr] Upscaler = XeSS: %s\n", use_xess ? vk_xess_name() : "not available, FSR 3.1 is used");
+        diag_log_detail("[fsr] Upscaler = XeSS: %s\n", use_xess ? vk_xess_name() : "not available, FSR 3.1 is used");
     }
-    LOG("[fsr] on (%s): %ux%u -> %ux%u, sharpness %.2f, fp16 %d, object motion %s, reactive %.2f\n",
+    diag_log_detail("[fsr] on (%s): %ux%u -> %ux%u, sharpness %.2f, fp16 %d, object motion %s, reactive %.2f\n",
         use_fsr4 ? vk_fsr4_name() : use_xess ? vk_xess_name() : "FSR 3.1", rw, rh, ow, oh, g_config.fsr_sharpness, g_vk.fsr_fp16, g_fsr_objvel ? "on" : "off",
         g_config.fsr_reactive);
     diag_log_detail("[fsr] active: %s, %ux%u -> %ux%u, sharpness %.2f, fp16=%d, object motion=%d, reactive %.2f, prep ready\n",

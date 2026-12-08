@@ -93,6 +93,52 @@ typedef struct NvnDescPool {
     void *entries;  // NvnTexEntry[] or NvnSamplerDesc[]
 } NvnDescPool;
 
+
+/* Detailed-only, passive descriptor-slot lifecycle snapshot. Pointer values are identities only:
+ * callers must never dereference entry_texture/history_texture unless current_live_known && current_live. */
+typedef struct {
+    bool has_history;
+    uintptr_t entry_texture, history_texture, previous_texture;
+    bool entry_matches_history;
+    uint32_t guest_pool, pool_index, register_thread;
+    uint64_t register_sequence, register_uptime_ns, texture_id, previous_id;
+    uint32_t width, height, depth, target, format;
+    uint32_t previous_width, previous_height, previous_depth, previous_target, previous_format;
+    bool previous_live_at_replace;
+    bool current_live_known, current_live, previous_live_known, previous_live;
+    uint64_t current_finalize_sequence, current_finalize_uptime_ns;
+    uint32_t current_finalize_thread;
+    uint64_t previous_finalize_sequence, previous_finalize_uptime_ns;
+    uint32_t previous_finalize_thread;
+    uint64_t alloc_sequence, alloc_uptime_ns, free_begin_sequence, free_begin_uptime_ns;
+    uint64_t free_end_sequence, free_end_uptime_ns, reclaim_sequence, reclaim_uptime_ns;
+    uint32_t alloc_thread, free_begin_thread, free_end_thread, reclaim_thread;
+    uint32_t bitmap_word, bitmap_bit;
+    int alloc_bit_before, alloc_bit_after;
+    int free_begin_bit_before, free_begin_bit_after;
+    int free_end_bit_before, free_end_bit_after;
+    int reclaim_bit_before, reclaim_bit_after;
+} NvnTextureSlotDiag;
+
+enum {
+    NVN_TEXSLOT_EVENT_ALLOC_RETURN = 1,
+    NVN_TEXSLOT_EVENT_FREE_BEGIN = 2,
+    NVN_TEXSLOT_EVENT_FREE_RETURN = 3,
+    NVN_TEXSLOT_EVENT_RECLAIM = 4,
+};
+
+NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id);
+int nvn_texture_slot_liveness(uint32_t guest_pool, int id);
+bool nvn_texslot_diag_enabled(void);
+uint64_t nvn_texslot_uptime_ns(void);
+uint64_t nvn_texslot_event_sequence(void);
+bool nvn_texture_slot_diag_read(const void *entry, NvnTextureSlotDiag *out);
+bool nvn_texture_slot_diag_read_index(uint32_t guest_pool, int index, NvnTextureSlotDiag *out);
+uint64_t nvn_texture_slot_record_event(uint32_t guest_pool, int index, int event,
+                                       uint32_t bitmap_word, uint32_t bitmap_bit,
+                                       int bit_before, int bit_after, uint32_t thread_id);
+
+
 typedef struct NvnShaderStage {
     uint32_t stage;           // NVNshaderStage
     uint64_t code_addr;       // GPU (guest) address of the code

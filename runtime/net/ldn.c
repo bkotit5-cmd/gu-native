@@ -176,7 +176,7 @@ static void link_stats_log(Link *l, int node) {
     char who[40];
     if (node) snprintf(who, sizeof who, "node %d", node);
     else snprintf(who, sizeof who, "the host");
-    LOG("[ldn] %s%s, game packets the last minute: by UDP %u sent (largest %u bytes), %u received (largest %u); "
+    diag_log_detail("[ldn] %s%s, game packets the last minute: by UDP %u sent (largest %u bytes), %u received (largest %u); "
         "by TCP %u sent (largest %u), %u received (largest %u)\n",
         who, l->relay_pair ? " (through the hub server)" : "", n[LS_UDP_OUT], mx[LS_UDP_OUT], n[LS_UDP_IN],
         mx[LS_UDP_IN], n[LS_TCP_OUT], mx[LS_TCP_OUT], n[LS_TCP_IN], mx[LS_TCP_IN]);

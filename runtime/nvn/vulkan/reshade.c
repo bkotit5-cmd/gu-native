@@ -1960,7 +1960,7 @@ static bool load_external_texture(ReshadeTexture *texture,
         width = scaled_width;
         height = scaled_height;
         stride = scaled_stride;
-        LOG("[shader][reshade] scaled external overlay %s: %ux%u -> %ux%u at %u%%\n",
+        diag_log_detail("[shader][reshade] scaled external overlay %s: %ux%u -> %ux%u at %u%%\n",
             texture->info.source, decoded_width, decoded_height, width, height,
             g_reshade.target_scale_percent);
     }
@@ -2012,7 +2012,7 @@ static bool load_external_texture(ReshadeTexture *texture,
     texture->info.type = 2;
     texture->external = true;
     texture->allocated = true;
-    LOG("[shader][reshade] loaded external texture %s (%ux%u RGBA8)\n",
+    diag_log_detail("[shader][reshade] loaded external texture %s (%ux%u RGBA8)\n",
         texture->info.source, width, height);
     diag_log_detail("[shader][reshade][detail] texture upload complete source=%s resolved=%s file_bytes=%llu extent=%ux%u decoded_extent=%ux%u vk_format=%d estimated_target_bytes=%llu elapsed_ms=%.2f\n",
                     texture->info.source, source_path,
@@ -4110,13 +4110,13 @@ static bool compile_effect_runtime(const char *source_path, const char *root,
             } else {
                 ++ignored_parameters;
                 if (applied < 0) {
-                    LOG("[shader][reshade] preset parameter %s.%s has an invalid value '%s'; effect default retained\n",
+                    diag_log_detail("[shader][reshade] preset parameter %s.%s has an invalid value '%s'; effect default retained\n",
                         parameter->section, parameter->name, parameter->value);
                 }
             }
         }
         if (applied_parameters || ignored_parameters) {
-            LOG("[shader][reshade] %s: applied %zu preset parameter(s), ignored %zu non-uniform/invalid value(s)\n",
+            diag_log_detail("[shader][reshade] %s: applied %zu preset parameter(s), ignored %zu non-uniform/invalid value(s)\n",
                 effect_filename, applied_parameters, ignored_parameters);
         }
 
@@ -4357,10 +4357,10 @@ void vk_reshade_poll(TexBackend *input) {
         vk_collect_dead();
         if (g_reshade_memory_retry_base_key == base_key) {
             requested_target_scale = g_reshade_memory_retry_scale;
-            LOG("[shader][reshade] reclaimed previous attempt resources; retrying preset at %u%% internal scale\n",
+            diag_log_detail("[shader][reshade] reclaimed previous attempt resources; retrying preset at %u%% internal scale\n",
                 requested_target_scale);
         } else {
-            LOG("[shader][reshade] cancelled pending memory retry because the selected preset/renderer changed\n");
+            diag_log_detail("[shader][reshade] cancelled pending memory retry because the selected preset/renderer changed\n");
         }
         g_reshade_memory_retry_pending = false;
         g_reshade_memory_retry_base_key = 0;
@@ -4492,12 +4492,12 @@ void vk_reshade_poll(TexBackend *input) {
         return;
     }
     if (hdr_output) {
-        LOG("[shader][reshade] HDR10 presentation is not supported by this FX executor; keeping stock HDR output\n");
+        diag_log_detail("[shader][reshade] HDR10 presentation is not supported by this FX executor; keeping stock HDR output\n");
         diag_log_detail("[shader][reshade][detail] fallback reason=HDR10 presentation is not supported by the current FX executor\n");
         return;
     }
     if (framegen_output) {
-        LOG("[shader][reshade] frame generation is enabled; keeping stock presentation\n");
+        diag_log_detail("[shader][reshade] frame generation is enabled; keeping stock presentation\n");
         diag_log_detail("[shader][reshade][detail] fallback reason=frame generation is enabled\n");
         return;
     }
@@ -4505,7 +4505,7 @@ void vk_reshade_poll(TexBackend *input) {
     char reason[4096] = {0};
     if (same_text_ci(kind, "preset")) {
         if (!valid_preset || !preset_ok || preset_result <= 0 || !preset_count) {
-            LOG("[shader][reshade] preset '%s' could not be resolved: %s; keeping stock image\n",
+            diag_log_detail("[shader][reshade] preset '%s' could not be resolved: %s; keeping stock image\n",
                 preset_name, preset_error[0] ? preset_error : "missing or invalid .ini file");
             diag_log_detail("[shader][reshade][detail] preset fallback name=%s valid_name=%u file_ok=%u resolver_result=%d enabled_techniques=%zu reason=%s\n",
                             preset_name, (unsigned)valid_preset, (unsigned)preset_ok,
@@ -4577,7 +4577,7 @@ void vk_reshade_poll(TexBackend *input) {
                 for (size_t i = first + 1; i < preset_count; ++i)
                     if (!compiled_effects[i]) ++skipped_techniques;
                 snprintf(reason, sizeof reason, "%s", group_reason);
-                LOG("[shader][reshade] memory budget reached while compiling '%s'; retaining %zu loaded technique(s) and stopping further allocations this frame\n",
+                diag_log_detail("[shader][reshade] memory budget reached while compiling '%s'; retaining %zu loaded technique(s) and stopping further allocations this frame\n",
                     preset_items[first].effect_path, loaded_techniques);
                 diag_log_detail("[shader][reshade][detail] memory stop source=%s reason=%s loaded_techniques=%zu skipped_techniques=%zu\n",
                                 preset_items[first].effect_path, group_reason,
@@ -4586,7 +4586,7 @@ void vk_reshade_poll(TexBackend *input) {
                 break;
             }
 
-            LOG("[shader][reshade] effect group '%s' could not compile as a unit; isolating %zu technique(s): %s\n",
+            diag_log_detail("[shader][reshade] effect group '%s' could not compile as a unit; isolating %zu technique(s): %s\n",
                 preset_items[first].effect_path, selected_count,
                 group_reason[0] ? group_reason : "unsupported effect group");
             diag_log_detail("[shader][reshade][detail] effect group rollback source=%s techniques=%zu reason=%s\n",
@@ -4632,7 +4632,7 @@ void vk_reshade_poll(TexBackend *input) {
                     ++skipped_techniques;
                     snprintf(reason, sizeof reason, "%s",
                              technique_reason[0] ? technique_reason : "unsupported technique");
-                    LOG("[shader][reshade] skipped technique '%s': %s\n",
+                    diag_log_detail("[shader][reshade] skipped technique '%s': %s\n",
                         selected_names[selected], reason);
                     diag_log_detail("[shader][reshade][detail] technique skipped name=%s order=%u source=%s reason=%s\n",
                                     selected_names[selected], selected_orders[selected],
@@ -4642,7 +4642,7 @@ void vk_reshade_poll(TexBackend *input) {
                         skipped_techniques += remaining_in_group;
                         for (size_t i = first + 1; i < preset_count; ++i)
                             if (!compiled_effects[i]) ++skipped_techniques;
-                        LOG("[shader][reshade] memory budget reached; keeping earlier techniques and stopping further allocations this frame\n");
+                        diag_log_detail("[shader][reshade] memory budget reached; keeping earlier techniques and stopping further allocations this frame\n");
                         diag_log_detail("[shader][reshade][detail] memory stop after technique=%s remaining_in_group=%zu loaded_techniques=%zu skipped_techniques=%zu\n",
                                         selected_names[selected], remaining_in_group,
                                         loaded_techniques, skipped_techniques);
@@ -4681,7 +4681,7 @@ void vk_reshade_poll(TexBackend *input) {
             }
         }
         if (!preset_compile_ok) {
-            LOG("[shader][reshade] preset '%s' failed: %s; using stock presentation\n",
+            diag_log_detail("[shader][reshade] preset '%s' failed: %s; using stock presentation\n",
                 preset_name, reason[0] ? reason : "unsupported enabled technique");
             diag_log_detail("[shader][reshade][detail] preset compile failed name=%s reason=%s passes_before_release=%zu textures_before_release=%zu\n",
                             preset_name, reason[0] ? reason : "unsupported enabled technique",
@@ -4694,7 +4694,7 @@ void vk_reshade_poll(TexBackend *input) {
                 g_reshade_memory_retry_frame = vk_frame_counter();
                 g_reshade_memory_retry_submission = vk_pending_seq();
                 g_reshade_memory_retry_scale = next_scale;
-                LOG("[shader][reshade] memory retry scheduled after current frame: %u%% internal scale; waiting for submission %llu to retire\n",
+                diag_log_detail("[shader][reshade] memory retry scheduled after current frame: %u%% internal scale; waiting for submission %llu to retire\n",
                     next_scale, (unsigned long long)g_reshade_memory_retry_submission);
             } else {
                 g_reshade_memory_retry_pending = false;
@@ -4708,7 +4708,7 @@ void vk_reshade_poll(TexBackend *input) {
         g_reshade_memory_retry_pending = false;
         g_reshade.ready = true;
         g_reshade.key = reshade_hash_external_texture_files(base_key);
-        LOG("[shader][reshade] Vulkan preset ready: %s (%zu/%zu technique(s) loaded, %zu skipped, %zu pass(es), %zu texture(s), %llu KB targets, internal scale %u%%)\n",
+        diag_log_detail("[shader][reshade] Vulkan preset ready: %s (%zu/%zu technique(s) loaded, %zu skipped, %zu pass(es), %zu texture(s), %llu KB targets, internal scale %u%%)\n",
             preset_name, loaded_techniques, preset_count, skipped_techniques,
             g_reshade.pass_count, g_reshade.texture_count,
             (unsigned long long)(g_reshade.estimated_target_bytes >> 10), g_reshade.target_scale_percent);
@@ -4725,7 +4725,7 @@ void vk_reshade_poll(TexBackend *input) {
     }
 
     if (!valid_effect || !source_ok) {
-        LOG("[shader][reshade] selected .fx file is missing, invalid, or exceeds %u MB; keeping stock image\n",
+        diag_log_detail("[shader][reshade] selected .fx file is missing, invalid, or exceeds %u MB; keeping stock image\n",
             (unsigned)(RESHADE_MAX_EFFECT_BYTES >> 20));
         diag_log_detail("[shader][reshade][detail] effect fallback name=%s valid_name=%u file_ok=%u bytes=%lld size_limit=%u\n",
                         effect_name, (unsigned)valid_effect, (unsigned)source_ok,
@@ -4741,7 +4741,7 @@ void vk_reshade_poll(TexBackend *input) {
     if (!compile_effect_runtime(source_path, root, input, NULL, 0, NULL, 0,
                                  NULL, 0, NULL, 0, direct_mxao_fov, direct_mxao_fov_fallback,
                                  NULL, NULL, 0, reason, sizeof reason)) {
-        LOG("[shader][reshade] %s: %s; using stock presentation instead\n",
+        diag_log_detail("[shader][reshade] %s: %s; using stock presentation instead\n",
             relative, reason[0] ? reason : "unsupported effect");
         diag_log_detail("[shader][reshade][detail] effect compile failed name=%s reason=%s\n",
                         relative, reason[0] ? reason : "unsupported effect");
@@ -4754,7 +4754,7 @@ void vk_reshade_poll(TexBackend *input) {
     snprintf(g_reshade.effect_path, sizeof g_reshade.effect_path, "%s", relative);
     g_reshade.ready = true;
     g_reshade.key = reshade_hash_external_texture_files(g_reshade.key);
-    LOG("[shader][reshade] Vulkan multipass effect ready: %s (%zu pass(es), %zu texture(s), %llu KB targets)\n",
+    diag_log_detail("[shader][reshade] Vulkan multipass effect ready: %s (%zu pass(es), %zu texture(s), %llu KB targets)\n",
         relative, g_reshade.pass_count, g_reshade.texture_count,
         (unsigned long long)(g_reshade.estimated_target_bytes >> 10));
     diag_log_detail("[shader][reshade][detail] runtime ready mode=single-effect name=%s passes=%zu compute_passes=%zu textures=%zu uniform_bytes=%zu target_bytes=%llu needs_depth=%u\n",
@@ -5267,7 +5267,7 @@ TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input) {
             last_depth_available != scene_depth_available ||
             strcmp(last_depth_status, status ? status : "unknown") != 0) {
             if (scene_depth_available) {
-                LOG("[shader][reshade] scene DEPTH is available (%ux%u); depth-dependent techniques enabled\n",
+                diag_log_detail("[shader][reshade] scene DEPTH is available (%ux%u); depth-dependent techniques enabled\n",
                     scene_depth->width, scene_depth->height);
                 diag_log_detail("[shader][reshade][detail] depth input ready status=%s color_extent=%ux%u depth_extent=%ux%u vk_format=%d samples=%u aspect=%#x levels=%u layers=%u view_mip=%u view_layer=%u msaa_dirty=%u\n",
                                 status ? status : "unknown", input->width, input->height,
@@ -5277,7 +5277,7 @@ TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input) {
                                 vk_present_depth_level(), vk_present_depth_layer(),
                                 (unsigned)scene_depth->ms_dirty);
             } else {
-                LOG("[shader][reshade] scene DEPTH unavailable (%s); skipping only depth-dependent techniques and continuing COLOR-only effects\n",
+                diag_log_detail("[shader][reshade] scene DEPTH unavailable (%s); skipping only depth-dependent techniques and continuing COLOR-only effects\n",
                     status ? status : "unknown");
                 diag_log_detail("[shader][reshade][detail] depth input unavailable status=%s; color_only_execution=enabled\n",
                                 status ? status : "unknown");
@@ -5325,7 +5325,7 @@ TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input) {
             ++skipped_depth_techniques;
             skipped_depth_passes += end - first;
             if (reshade_log_event_once(technique_order, 0, 1u)) {
-                LOG("[shader][reshade] skipping depth-dependent technique '%s' until scene DEPTH is available\n",
+                diag_log_detail("[shader][reshade] skipping depth-dependent technique '%s' until scene DEPTH is available\n",
                     technique->technique_name);
                 diag_log_detail("[shader][reshade][detail] technique skipped for missing depth name=%s order=%u passes=%zu status=%s\n",
                                 technique->technique_name, technique_order, end - first,
@@ -5349,7 +5349,7 @@ TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input) {
                 const ReshadePass *failed = &g_reshade.passes[i];
                 if (reshade_log_event_once(failed->technique_order,
                                            failed->pass_order, 2u)) {
-                    LOG("[shader][reshade] %s pass '%s' in technique '%s' (order=%u/%u) failed: %s; reverting only this technique\n",
+                    diag_log_detail("[shader][reshade] %s pass '%s' in technique '%s' (order=%u/%u) failed: %s; reverting only this technique\n",
                         failed->is_compute ? "compute" : "graphics", failed->pass_name,
                         failed->technique_name, failed->technique_order, failed->pass_order,
                         pass_error[0] ? pass_error : "unknown execution error");
@@ -5399,7 +5399,7 @@ TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input) {
         }
     }
     if (executed_passes && g_reshade_execution_logged_key != g_reshade.key) {
-        LOG("[shader][reshade] first frame processed: %zu/%zu pass(es) executed, %zu depth-dependent technique(s) skipped (%zu pass(es)), %ux%u -> %ux%u, depth=%s, output_active=%u\n",
+        diag_log_detail("[shader][reshade] first frame processed: %zu/%zu pass(es) executed, %zu depth-dependent technique(s) skipped (%zu pass(es)), %ux%u -> %ux%u, depth=%s, output_active=%u\n",
             executed_passes, g_reshade.pass_count, skipped_depth_techniques,
             skipped_depth_passes, input->width, input->height,
             current_color->width, current_color->height,

@@ -153,7 +153,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 static int audio_trace(void) {
     static int level = -1;
     if (level < 0) level = getenv("MHGU_AUDIO_TRACE") ? atoi(getenv("MHGU_AUDIO_TRACE")) : 0;
-    return level;
+    return diag_detailed_log_enabled() ? level : 0;
 }
 
 // MHGU_AUDIO_LOG, read once: getenv walks the whole environment, and the updates asked for it on every effect and
@@ -161,7 +161,7 @@ static int audio_trace(void) {
 static int audio_log(void) {
     static int on = -1;
     if (on < 0) on = getenv("MHGU_AUDIO_LOG") ? 1 : 0;
-    return on;
+    return diag_detailed_log_enabled() && on;
 }
 
 static double now_ms(void) {
@@ -216,7 +216,7 @@ static void vt_close(Renderer *r, uint32_t vi, const char *why) {
     if (audio_trace() < 2 && (kind[0] == 'o' || kind[0] == 'u')) return;
     char first[32] = "never";
     if (t->first_frame) snprintf(first, sizeof first, "%llu", (unsigned long long)(t->first_frame - 1 - t->start_frame));
-    LOG("[atrace] f%llu v%u %s (%s): fmt %u %u Hz, %u buf%s (%u dropped), %llu/%llu%s samples, %llu unrouted, "
+    diag_log_detail("[atrace] f%llu v%u %s (%s): fmt %u %u Hz, %u buf%s (%u dropped), %llu/%llu%s samples, %llu unrouted, "
         "vol max %.3f, first sample after %s frames, lived %llu frames / %llu updates, mix %d spl %d, wb %llx+%llx\n",
         (unsigned long long)r->elapsed_frames, vi, kind, why, t->fmt, t->rate, t->bufs, t->bufs == 1 ? "" : "s",
         t->dropped, (unsigned long long)t->played, (unsigned long long)t->expected, t->loop ? " (loops)" : "",
@@ -878,8 +878,8 @@ static void aux_process(Effect *fx, Mix *m, uint32_t N, uint64_t frame, TraceSta
     int32_t tmp[4096];
     uint32_t wo = 0;
     static int aux_log = -1;
-    if (aux_log < 0) aux_log = audio_log();
-    if (aux_log && frame % 1000 == 0) {
+    if (aux_log < 0) aux_log = getenv("MHGU_AUDIO_LOG") ? 1 : 0;
+    if (aux_log && diag_detailed_log_enabled() && frame % 1000 == 0) {
         const uint32_t *s = (const uint32_t *)G2H(fx->aux.send), *r = (const uint32_t *)G2H(fx->aux.ret);
         LOG("[audren] f%llu aux %x (%u ch, enabled %u): send cpu %u/%u dsp %u/%u, return cpu %u/%u dsp %u/%u\n",
             (unsigned long long)frame, fx->aux.send, fx->aux.ch, fx->enabled, s[0], s[1], s[16], s[17], r[0], r[1],
@@ -1214,7 +1214,7 @@ static void render_frame(Renderer *r, float *stereo) {
         }
     }
     if (r->perf_check && ++r->chk_frames % 2000 == 0)
-        LOG("[audren] perf check, %llu frames: splitter destinations copied %llu of %llu, %llu differ from the old copy; "
+        diag_log_detail("[audren] perf check, %llu frames: splitter destinations copied %llu of %llu, %llu differ from the old copy; "
             "ADPCM samples %llu, %llu blocks differ\n", (unsigned long long)r->chk_frames,
             (unsigned long long)r->chk_sd_copied, (unsigned long long)r->chk_sd_all, (unsigned long long)r->chk_sd_bad,
             (unsigned long long)r->chk_adpcm, (unsigned long long)r->chk_adpcm_bad);
@@ -1282,7 +1282,7 @@ static void *renderer_tick(void *arg) {
             dev_bytes = dev_frames * (int)r->sample_rate / (dev.freq ? dev.freq : 48000) * 2 * (int)sizeof(float);
             int t = 2 * dev_bytes + frame_bytes;
             if (t > target) target = t;
-            LOG("[audren] device %d Hz, %d frames/period; queue target %d samples\n", dev.freq, dev_frames,
+            diag_log_detail("[audren] device %d Hz, %d frames/period; queue target %d samples\n", dev.freq, dev_frames,
                 target / (2 * (int)sizeof(float)));
             diag_log_detail("[audio] output device period %d Hz / %d frames (%.2f ms); target queue %d samples (%.2f ms); "
                             "mix period %.2f ms\n",
@@ -1368,7 +1368,7 @@ static void *renderer_tick(void *arg) {
                 snprintf(aux, sizeof aux, "; aux lag %.1f..%.1f ms, %u glitch frames, %u send overruns",
                          snap.aux_lag_min * ms, snap.aux_lag_max * ms, snap.aux_glitches, snap.send_overruns);
             }
-            LOG("[atrace] f%llu 1s: %u frames, %u updates (max %u frames between, longest gap %.1f ms), render max "
+            diag_log_detail("[atrace] f%llu 1s: %u frames, %u updates (max %u frames between, longest gap %.1f ms), render max "
                 "%.2f ms, queue min %lld, %u underruns, %u caught up, %u skipped%s; voices %u..%u in use, %u open, "
                 "max %u playing, %u opened, %u SKIP, %u SILENT, %u CUT\n",
                 (unsigned long long)r->elapsed_frames, snap.frames, snap.updates, snap.max_between, snap.max_gap_ms,
@@ -1723,7 +1723,7 @@ static void renderer_perf_init(Renderer *r) {
     r->perf_sleep = (uint8_t)perf_env("MHGU_PERF_SLEEP_COARSE", 1);
 #endif
     if (r->perf_sdest || r->perf_adpcm || r->perf_check || r->perf_sleep)
-        LOG("[audren] perf: splitter volumes copied %s, ADPCM decoded %s, the tick's sleep %s%s\n",
+        diag_log_detail("[audren] perf: splitter volumes copied %s, ADPCM decoded %s, the tick's sleep %s%s\n",
             r->perf_sdest ? "when changed" : "every frame", r->perf_adpcm ? "a frame at a time" : "a sample at a time",
             r->perf_sleep ? "coarse" : "precise", r->perf_check ? ", checked against the old way" : "");
 }
@@ -1832,7 +1832,7 @@ SERVICE("audren:u", audren_u) {
         if (audio_trace()) {
             r->vt = calloc(r->voices, sizeof *r->vt);
             trace_reset_second(&r->ts);
-            LOG("[atrace] audio trace on (level %d)\n", audio_trace());
+            diag_log_detail("[atrace] audio trace on (level %d)\n", audio_trace());
         }
         renderer_open_output(r);
         r->event = kernel_create_event_pair(&r->event_w, &r->event_r);
@@ -1840,7 +1840,7 @@ SERVICE("audren:u", audren_u) {
         audio_track(r, NULL);
         diag_log_detail("[audio] renderer created: %u Hz, %u samples/frame, %u voices, %u mixes, %u splitters, %u effects\n",
                         r->sample_rate, r->sample_count, r->voices, r->nmix, r->splitters, r->effects);
-        LOG("[audren] renderer %u Hz, %u samples/frame, %u voices, %u mixes, %u mix buffers, %u splitters, %u effects, revision %.4s\n",
+        diag_log_detail("[audren] renderer %u Hz, %u samples/frame, %u voices, %u mixes, %u mix buffers, %u splitters, %u effects, revision %.4s\n
             r->sample_rate, r->sample_count, r->voices, r->nmix, r->mix_buffers, r->splitters, r->effects, (const char *)&r->revision);
         ipc_return_object(resp, service_new("IAudioRenderer", audio_renderer, r));
         break;

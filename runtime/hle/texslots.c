@@ -4,14 +4,11 @@
 // texture id, +0xc 256 words of texture bits, +0x40c sampler bits, +0x50c / +0x510 the word the last search ended
 // in). The texture allocator 0xa6c41c starts at the word after the last one, takes its lowest free bit and registers
 // the texture there (nvnTexturePoolRegisterTexture, the `blx r6` at 0xa6c4ec); 0xa6c3ac clears a bit again. Neither
-// takes a lock: each is a plain load / modify / store of a bitmap word. Textures are made and freed on more than one
-// thread (the render thread's targets, the loader's resources), so two of them in the same word at once can lose a
-// bit: a slot taken while another thread frees its neighbour reads as free again while its texture still uses it.
-// The cursor comes back to that word some 256 allocations later and gives the slot to a new texture, whose
-// descriptor then replaces the old one's: whatever drew the old texture (a post effect's render target, made once
-// and kept for the whole session) now draws the new one. That is the rare "a scene texture half-transparent over
-// the whole screen" (also on the Switch in MHXX, on the same engine: an eye texture sheet over the screen at quest
-// start), seen after hours of play and at quest loads, when the most textures are made and freed.
+// takes a lock: each is a plain load / modify / store of a bitmap word. A lost update between concurrent alloc/free
+// operations is one hypothesis for a stale descriptor or later slot reuse, but the available logs do not prove it.
+// The investigation records the bitmap bit and descriptor lifecycle for the exact same pool/index before deciding
+// whether this, a duplicate free, an out-of-order finalize, or another path is responsible. The symptom reported
+// after long sessions (a scene texture over the full screen) is not itself proof of this mechanism.
 //
 // Here the four functions run under one host mutex. Two threads meeting there are logged (the race this closes).
 // MHGU_TEXSLOT_LOCK=0 leaves them as they are (to compare).
@@ -50,10 +47,7 @@ static const char *fn_name(uint32_t fn) {
 #define SLOT_TEXBITS  0xcu       // u32[256]: a bit per texture slot, set = taken
 #define SLOT_TEXLAST  0x50cu     // the word the last texture search ended in
 
-NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id);  // (nvn/objects.c)
-int nvn_texture_slot_liveness(uint32_t guest_pool, int id);  // 1 live, 0 empty/finalized, -1 unknown
-bool nvn_texslot_diag_enabled(void);
-uint64_t nvn_texslot_uptime_ns(void);
+
 
 static uint64_t g_keep_total, g_contended_total, g_live_free_total;
 static uint64_t g_audit_next_ns, g_last_place_state = UINT64_MAX;
@@ -68,6 +62,8 @@ static void texslots_audit(Cpu *c, const char *reason, uint32_t stage, uint32_t 
     uint32_t obj = c->r[0], first = LD32(obj + SLOT_FIRST), pool = obj + SLOT_POOL;
     uint64_t bits_taken = 0, pool_live = 0, live_bit_clear = 0;
     uint64_t bit_taken_no_live = 0, bit_taken_unknown = 0;
+    uint64_t pointer_entries = 0, pointer_finalized = 0, pointer_unknown = 0;
+    uint64_t bit_clear_finalized_pointer = 0, bit_set_live = 0;
     uint32_t top[4] = {0, 0, 0, 0};
     for (uint32_t w = 0; w < 256; w++) {
         uint32_t word = LD32(obj + SLOT_TEXBITS + 4 * w);
@@ -75,25 +71,38 @@ static void texslots_audit(Cpu *c, const char *reason, uint32_t stage, uint32_t 
         if (w >= 252) top[w - 252] = (uint32_t)__builtin_popcount(word);
         for (uint32_t bit = 0; bit < 32; bit++) {
             bool taken = (word & (1u << bit)) != 0;
-            int live = nvn_texture_slot_liveness(pool, (int)(first + w * 32 + bit));
+            int slot = (int)(first + w * 32 + bit);
+            NvnTextureSlotDiag info = {0};
+            bool have_history = nvn_texture_slot_diag_read_index(pool, slot, &info);
+            int live = nvn_texture_slot_liveness(pool, slot);
+            bool pointer = have_history ? info.entry_texture != 0 : nvn_texture_slot(pool, slot) != NULL;
+            if (pointer) pointer_entries++;
             if (live > 0) {
                 pool_live++;
-                if (!taken) live_bit_clear++;
-            } else if (taken && live == 0) {
-                bit_taken_no_live++;
-            } else if (taken && live < 0) {
-                bit_taken_unknown++;
+                if (taken) bit_set_live++;
+                else live_bit_clear++;
+            } else if (live == 0) {
+                if (pointer) pointer_finalized++;
+                if (taken) bit_taken_no_live++;
+                else if (pointer) bit_clear_finalized_pointer++;
+            } else {
+                if (pointer) pointer_unknown++;
+                if (taken) bit_taken_unknown++;
             }
         }
     }
     uint32_t last_raw = LD32(obj + SLOT_TEXLAST);
-    LOG("[texslots] audit reason=%s stage=%u zone=%u area=%u bits_taken=%llu pool_live=%llu "
-        "live_bit_clear=%llu bit_taken_no_live=%llu bit_taken_unknown=%llu last_search_word=%u(raw=%#x) "
-        "top_words_252_255=%u/%u/%u/%u uptime_ms=%llu\n",
-        reason, stage, zone, area, (unsigned long long)bits_taken, (unsigned long long)pool_live,
-        (unsigned long long)live_bit_clear, (unsigned long long)bit_taken_no_live,
-        (unsigned long long)bit_taken_unknown, last_raw & 255u, last_raw,
-        top[0], top[1], top[2], top[3], (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull));
+    diag_log_detail("[texslots] audit reason=%s stage=%u zone=%u area=%u bits_taken=%llu pool_live=%llu bit_set_live=%llu "
+                    "live_bit_clear=%llu bit_set_no_live=%llu bit_set_unknown=%llu pointer_entries=%llu pointer_finalized=%llu "
+                    "pointer_unknown=%llu bit_clear_finalized_pointer=%llu last_search_word=%u(raw=%#x) "
+                    "top_words_252_255=%u/%u/%u/%u uptime_ms=%llu\n",
+                    reason, stage, zone, area, (unsigned long long)bits_taken, (unsigned long long)pool_live,
+                    (unsigned long long)bit_set_live, (unsigned long long)live_bit_clear,
+                    (unsigned long long)bit_taken_no_live, (unsigned long long)bit_taken_unknown,
+                    (unsigned long long)pointer_entries, (unsigned long long)pointer_finalized,
+                    (unsigned long long)pointer_unknown, (unsigned long long)bit_clear_finalized_pointer,
+                    last_raw & 255u, last_raw, top[0], top[1], top[2], top[3],
+                    (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull));
 }
 
 /* This tree has no existing "[place]" log. Use the game-control map/start-zone/area tuple as a conservative scene key. */
@@ -107,9 +116,9 @@ static void texslots_check_place(Cpu *c) {
     g_last_place_state = state;
 }
 
-// Before the game's texture search runs (under the lock, so it finds what this finds): the slot it is about to
-// take, if a living texture is still registered there, is a bit the bitmap lost: the bit is set again (the slot
-// stays its texture's) and the search looked at once more. Whatever lost it (two threads, or a slot freed twice),
+// Before the game's texture search runs (under the lock): if the candidate bit is clear but the descriptor entry is
+// non-null, the existing safety rule sets the bit again and lets the search look elsewhere. A non-null pointer is
+// not, by itself, proof that the object is still live; Detailed Log records that distinction without changing this rule.
 // a texture in use never loses its slot to a new one.
 static uint64_t keep_live_slots(Cpu *c) {
     uint32_t obj = c->r[0], first = LD32(obj + SLOT_FIRST), cur = LD32(obj + SLOT_TEXLAST) & 255;
@@ -125,10 +134,24 @@ static uint64_t keep_live_slots(Cpu *c) {
         static uint64_t nlogged;
         uint64_t n = ++nlogged;
         bool diag = nvn_texslot_diag_enabled();
-        if ((diag && texslot_log_powered(n, 64)) || (!diag && n <= 8))
-            LOG("[texslots] slot %d shows free but its %ux%u texture (format %#x) is still registered: kept it, the new "
-                "texture gets another slot\n", slot, t->width, t->height, t->format);
+        if (diag && texslot_log_powered(n, 64)) {
+            NvnTextureSlotDiag info = {0};
+            bool have_history = nvn_texture_slot_diag_read_index(obj + SLOT_POOL, slot, &info);
+            diag_log_detail("[texslots] free-bit candidate slot=%d word=%u bit=%u bit_before=0 entry_texture=%p "
+                            "history_texture=%p history=%d live=%d live_known=%d entry_matches=%d texture_id=%llu "
+                            "register_event=%llu finalize_event=%llu; existing keep-live rule checks non-null entry pointer\n",
+                            slot, w, bit, have_history ? (void *)info.entry_texture : NULL,
+                            have_history ? (void *)info.history_texture : NULL, have_history,
+                            have_history ? info.current_live : 0, have_history ? info.current_live_known : 0,
+                            have_history ? info.entry_matches_history : 0, (unsigned long long)(have_history ? info.texture_id : 0),
+                            (unsigned long long)(have_history ? info.register_sequence : 0),
+                            (unsigned long long)(have_history ? info.current_finalize_sequence : 0));
+        }
         ST32(obj + SLOT_TEXBITS + 4 * w, word | 1u << bit);
+        if (diag) {
+            (void)nvn_texture_slot_record_event(obj + SLOT_POOL, slot, NVN_TEXSLOT_EVENT_RECLAIM,
+                                                w, bit, 0, 1, kernel_current_thread_handle());
+        }
         kept++;
     }
     return kept;
@@ -145,7 +168,9 @@ static void run_locked(Cpu *c, uint32_t fn) {
             else if (!s) {
                 uint32_t zero = 0;
                 if (atomic_compare_exchange_strong(&seen[i], &zero, me)) {
-                    LOG("[texslots] thread %x uses the game's descriptor slots (first: %s, lr %08x)\n", me, fn_name(fn), c->r[14]);
+                    if (diag_detailed_log_enabled())
+                        diag_log_detail("[texslots] thread %x uses the game's descriptor slots (first: %s, lr %08x)\n",
+                                        me, fn_name(fn), c->r[14]);
                     known = true;
                 } else if (zero == me) known = true;
             }
@@ -158,9 +183,10 @@ static void run_locked(Cpu *c, uint32_t fn) {
         uint32_t other_fn = atomic_load(&g_inside_fn), other = atomic_load(&g_inside_thread);
         int n = atomic_fetch_add(&g_met, 1) + 1;
         if (nvn_texslot_diag_enabled()) __atomic_fetch_add(&g_contended_total, 1, __ATOMIC_RELAXED);
-        if (texslot_log_powered((uint64_t)n, nvn_texslot_diag_enabled() ? 64 : 8))
-            LOG("[texslots] two threads at the game's descriptor slots at once (%d so far): thread %x (%s, r1 %08x) "
-                "waits for thread %x (%s)\n", n, me, fn_name(fn), c->r[1], other, other_fn ? fn_name(other_fn) : "?");
+        if (diag_detailed_log_enabled() && texslot_log_powered((uint64_t)n, 64))
+            diag_log_detail("[texslots] two threads at the game's descriptor slots at once (%d so far): thread %x (%s, r1 %08x) "
+                            "waits for thread %x (%s)\n", n, me, fn_name(fn), c->r[1], other,
+                            other_fn ? fn_name(other_fn) : "?");
         pthread_mutex_lock(&g_slot_lock);
     }
     uint64_t wait_ns = detail ? plat_now_ns() - wait_t0 : 0;
@@ -181,6 +207,14 @@ static void run_locked(Cpu *c, uint32_t fn) {
             if (detail) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
         }
     }
+    static uint32_t alloc_bits_before[256];  // g_slot_lock serializes access; no per-call stack cost when detail is off
+    uint32_t alloc_obj = c->r[0];
+    uint32_t alloc_first = 0;
+    if (fn == FN_TEX_ALLOC && detail) {
+        alloc_first = LD32(alloc_obj + SLOT_FIRST);
+        for (uint32_t i = 0; i < 256; i++)
+            alloc_bits_before[i] = LD32(alloc_obj + SLOT_TEXBITS + 4 * i);
+    }
     if (fn == FN_TEX_ALLOC && nvn_texslot_diag_enabled()) {
         uint64_t now = plat_now_ns();
         if (!g_audit_next_ns) g_audit_next_ns = now + 60000000000ull;
@@ -190,7 +224,35 @@ static void run_locked(Cpu *c, uint32_t fn) {
         }
         texslots_check_place(c);
     }
-    if (fn == FN_TEX_FREE && c->r[1] && (g_free_stats || detail || nvn_texslot_diag_enabled())) {  // is the texture still registered when its slot is freed?
+    int free_slot = (int)c->r[1];
+    uint32_t free_pool = c->r[0] + SLOT_POOL;
+    uint32_t free_word_index = 0, free_bit_index = 0;
+    int free_bit_before = -1;
+    if (fn == FN_TEX_FREE && detail && free_slot > 0) {
+        uint32_t first = LD32(c->r[0] + SLOT_FIRST);
+        if (free_slot >= (int)first && (uint32_t)(free_slot - (int)first) < 8192u) {
+            uint32_t rel = (uint32_t)(free_slot - (int)first);
+            free_word_index = rel >> 5; free_bit_index = rel & 31;
+            uint32_t word_before = LD32(c->r[0] + SLOT_TEXBITS + free_word_index * 4);
+            free_bit_before = (word_before >> free_bit_index) & 1;
+            uint64_t event = nvn_texture_slot_record_event(free_pool, free_slot, NVN_TEXSLOT_EVENT_FREE_BEGIN,
+                                                           free_word_index, free_bit_index, free_bit_before,
+                                                           free_bit_before, me);
+            NvnTextureSlotDiag info = {0};
+            bool have_history = nvn_texture_slot_diag_read_index(free_pool, free_slot, &info);
+            diag_log_detail("[texslot-life] FREE_BEGIN event=%llu uptime_ms=%llu pool=%08x slot=%d word=%u bit=%u "
+                            "bit_before=%d entry_texture=%p history=%d texture_id=%llu live=%d live_known=%d "
+                            "register_event=%llu finalize_event=%llu thread=%x\n",
+                            (unsigned long long)event, (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull),
+                            free_pool, free_slot, free_word_index, free_bit_index, free_bit_before,
+                            have_history ? (void *)info.entry_texture : NULL, have_history,
+                            (unsigned long long)(have_history ? info.texture_id : 0),
+                            have_history ? info.current_live : 0, have_history ? info.current_live_known : 0,
+                            (unsigned long long)(have_history ? info.register_sequence : 0),
+                            (unsigned long long)(have_history ? info.current_finalize_sequence : 0), me);
+        }
+    }
+    if (fn == FN_TEX_FREE && c->r[1] && detail) {  // Detailed Log only; never dereferences the texture pointer
         static int live, dead;
         NvnTexture *t = nvn_texture_slot(c->r[0] + SLOT_POOL, (int)c->r[1]);
         if (t) {
@@ -202,13 +264,63 @@ static void run_locked(Cpu *c, uint32_t fn) {
             dead++;
             if (detail) __atomic_fetch_add(&g_diag_dead_free, 1, __ATOMIC_RELAXED);
         }
-        if (g_free_stats && (live + dead) % 200 == 0)
-            LOG("[texslots] slots freed: %d with their texture registered, %d after it was finalized\n", live, dead);
+        if (detail && g_free_stats && (live + dead) % 200 == 0)
+            diag_log_detail("[texslots] slots freed: %d with their texture registered, %d after it was finalized\n", live, dead);
     }
     fnhook_call_original(c, fn);
+    if (fn == FN_TEX_ALLOC && detail) {
+        int slot = (int)c->r[0];
+        if (slot > 0 && slot >= (int)alloc_first && (uint32_t)(slot - (int)alloc_first) < 8192u) {
+            uint32_t rel = (uint32_t)(slot - (int)alloc_first), word_index = rel >> 5, bit_index = rel & 31;
+            uint32_t word_after = LD32(alloc_obj + SLOT_TEXBITS + 4 * word_index);
+            int bit_before = (alloc_bits_before[word_index] >> bit_index) & 1;
+            int bit_after = (word_after >> bit_index) & 1;
+            uint32_t pool = alloc_obj + SLOT_POOL;
+            uint64_t event = nvn_texture_slot_record_event(pool, slot, NVN_TEXSLOT_EVENT_ALLOC_RETURN,
+                                                           word_index, bit_index, bit_before, bit_after, me);
+            NvnTextureSlotDiag info = {0};
+            bool have_history = nvn_texture_slot_diag_read_index(pool, slot, &info);
+            diag_log_detail("[texslot-life] ALLOC_RETURN event=%llu uptime_ms=%llu pool=%08x slot=%d word=%u bit=%u "
+                            "bit=%d->%d entry_texture=%p history=%d texture_id=%llu live=%d live_known=%d "
+                            "register_event=%llu previous_id=%llu prior_free_begin=%llu prior_free_return=%llu "
+                            "prior_reclaim=%llu thread=%x\n",
+                            (unsigned long long)event, (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull),
+                            pool, slot, word_index, bit_index, bit_before, bit_after,
+                            have_history ? (void *)info.entry_texture : NULL, have_history,
+                            (unsigned long long)(have_history ? info.texture_id : 0),
+                            have_history ? info.current_live : 0, have_history ? info.current_live_known : 0,
+                            (unsigned long long)(have_history ? info.register_sequence : 0),
+                            (unsigned long long)(have_history ? info.previous_id : 0),
+                            (unsigned long long)(have_history ? info.free_begin_sequence : 0),
+                            (unsigned long long)(have_history ? info.free_end_sequence : 0),
+                            (unsigned long long)(have_history ? info.reclaim_sequence : 0), me);
+        } else if (slot == 0) {
+            diag_log_detail("[texslot-life] ALLOC_RETURN failed: bitmap allocator returned slot 0 (thread=%x)\n", me);
+        } else {
+            diag_log_detail("[texslot-life] ALLOC_RETURN out-of-range slot=%d first=%u thread=%x\n", slot, alloc_first, me);
+        }
+    }
+    if (fn == FN_TEX_FREE && detail && free_bit_before >= 0) {
+        uint32_t word_after = LD32(c->r[0] + SLOT_TEXBITS + free_word_index * 4);
+        int bit_after = (word_after >> free_bit_index) & 1;
+        uint64_t event = nvn_texture_slot_record_event(free_pool, free_slot, NVN_TEXSLOT_EVENT_FREE_RETURN,
+                                                       free_word_index, free_bit_index, free_bit_before, bit_after, me);
+        NvnTextureSlotDiag info = {0};
+        bool have_history = nvn_texture_slot_diag_read_index(free_pool, free_slot, &info);
+        diag_log_detail("[texslot-life] FREE_RETURN event=%llu uptime_ms=%llu pool=%08x slot=%d word=%u bit=%u "
+                        "bit=%d->%d entry_texture=%p history=%d texture_id=%llu live=%d live_known=%d "
+                        "register_event=%llu finalize_event=%llu thread=%x\n",
+                        (unsigned long long)event, (unsigned long long)(nvn_texslot_uptime_ns() / 1000000ull),
+                        free_pool, free_slot, free_word_index, free_bit_index, free_bit_before, bit_after,
+                        have_history ? (void *)info.entry_texture : NULL, have_history,
+                        (unsigned long long)(have_history ? info.texture_id : 0),
+                        have_history ? info.current_live : 0, have_history ? info.current_live_known : 0,
+                        (unsigned long long)(have_history ? info.register_sequence : 0),
+                        (unsigned long long)(have_history ? info.current_finalize_sequence : 0), me);
+    }
     atomic_store(&g_inside_fn, 0);
     pthread_mutex_unlock(&g_slot_lock);
-    if (detail || nvn_texslot_diag_enabled()) {
+    if (detail) {
         uint64_t now = plat_now_ns(), due = __atomic_load_n(&g_diag_next_ns, __ATOMIC_RELAXED);
         if (!due) {
             uint64_t first = now + 60000000000ull;
@@ -218,11 +330,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
             uint64_t total_keep = __atomic_load_n(&g_keep_total, __ATOMIC_RELAXED);
             uint64_t total_contended = __atomic_load_n(&g_contended_total, __ATOMIC_RELAXED);
             uint64_t total_live_free = __atomic_load_n(&g_live_free_total, __ATOMIC_RELAXED);
-            if (!detail) {
-                LOG("[texslots] 60 s cumulative: keep=%llu contended=%llu live_free=%llu\n",
-                    (unsigned long long)total_keep, (unsigned long long)total_contended,
-                    (unsigned long long)total_live_free);
-            } else {
+            {
             uint64_t ta = __atomic_exchange_n(&g_diag_calls[0], 0, __ATOMIC_RELAXED);
             uint64_t sa = __atomic_exchange_n(&g_diag_calls[1], 0, __ATOMIC_RELAXED);
             uint64_t tf = __atomic_exchange_n(&g_diag_calls[2], 0, __ATOMIC_RELAXED);
@@ -254,7 +362,7 @@ static void tex_alloc(Cpu *c) {
     if (g_drop_slot >= 0 && ++g_allocs == g_drop_at) {
         uint32_t obj = c->r[0], first = LD32(obj + 4), rel = (uint32_t)g_drop_slot - first;
         uint32_t wa = obj + 0xc + (rel >> 5) * 4;
-        LOG("[texslots] test: slot %d's bit cleared at slot %d taken (word %u was %08x)\n", g_drop_slot, g_allocs, rel >> 5, LD32(wa));
+        diag_log_detail("[texslots] test: slot %d's bit cleared at slot %d taken (word %u was %08x)\n", g_drop_slot, g_allocs, rel >> 5, LD32(wa));
         ST32(wa, LD32(wa) & ~(1u << (rel & 31)));
     }
     run_locked(c, FN_TEX_ALLOC);
@@ -266,10 +374,9 @@ static void smp_free(Cpu *c) { run_locked(c, FN_SMP_FREE); }
 void texslots_init(void) {
     if (nvn_texslot_diag_enabled()) {
         (void)nvn_texslot_uptime_ns();  // start the diagnostic session clock before the first texture registration
-        LOG("[texslots] slot diagnostics enabled by default; MHGU_TEXSLOT_DIAG=0 disables diagnostics only\n");
+        diag_log_detail("[texslots] slot diagnostics enabled; MHGU_TEXSLOT_DIAG=0 disables history collection\n");
     }
-    else
-        LOG("[texslots] slot diagnostics disabled by MHGU_TEXSLOT_DIAG=0; slot protection is unchanged\n");
+    /* Slot lifecycle output is silent unless Detailed Log is enabled. */
     const char *d = getenv("MHGU_TEXSLOT_DROP");
     if (d && sscanf(d, "%d@%d", &g_drop_slot, &g_drop_at) != 2) g_drop_slot = -1;
     const char *k = getenv("MHGU_TEXSLOT_KEEP");
@@ -277,7 +384,7 @@ void texslots_init(void) {
     g_free_stats = getenv("MHGU_TEXSLOT_STATS") != NULL;
     const char *e = getenv("MHGU_TEXSLOT_LOCK");
     if (e && !strcmp(e, "0")) {
-        LOG("[texslots] the game's descriptor slots without a lock (MHGU_TEXSLOT_LOCK=0)\n");
+        diag_log_detail("[texslots] the game's descriptor slots without a lock (MHGU_TEXSLOT_LOCK=0)\n");
         diag_log_detail("[texslots] descriptor-slot lock disabled by MHGU_TEXSLOT_LOCK=0; slot diagnostics are unavailable\n");
         return;
     }

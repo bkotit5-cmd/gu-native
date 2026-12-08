@@ -1498,12 +1498,12 @@ void host_input_update(void) {
         int st = (int)in_menu | (int)cursor << 1 | (int)town << 2 | (int)both << 3 | (int)side << 4 | (int)walks << 5;
         if (st != said) {
             if (in_menu || cursor)
-                LOG("[input] the move keys in %s%s: the d-pad%s%s (a list's cursor %u updates ago)\n",
+                diag_log_detail("[input] the move keys in %s%s: the d-pad%s%s (a list's cursor %u updates ago)\n",
                     in_menu ? "a menu" : "a list's cursor or a dialog (no menu window)", town ? " in a town" : "",
                     both ? " and the left stick" : walks ? " alone (the hunter walked with the stick)" : " alone",
                     side ? ", left / right the stick's alone" : "", menu_cursor_age());
             else if (said > 0)
-                LOG("[input] the move keys: the left stick (a list's cursor %u updates ago)\n", menu_cursor_age());
+                diag_log_detail("[input] the move keys: the left stick (a list's cursor %u updates ago)\n", menu_cursor_age());
             said = st;
         }
         if (in_menu || cursor) {
@@ -1608,12 +1608,12 @@ void host_input_update(void) {
             for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; i++) dax[i] = SDL_GetGamepadAxis(pad, (SDL_GamepadAxis)i);
             for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; i++)
                 if ((cb ^ pbtn) & (1ull << i))
-                    LOG("[paddebug] %s %s\n", SDL_GetGamepadStringForButton((SDL_GamepadButton)i),
+                    diag_log_detail("[paddebug] %s %s\n", SDL_GetGamepadStringForButton((SDL_GamepadButton)i),
                         (cb >> i) & 1 ? "down" : "up");
             pbtn = cb;
             for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; i++)
                 if (dax[i] != pax[i] && (dax[i] > 500 || dax[i] < -500 || pax[i] > 500 || pax[i] < -500))
-                    LOG("[paddebug] axis %s %d\n", SDL_GetGamepadStringForAxis((SDL_GamepadAxis)i), dax[i]);
+                    diag_log_detail("[paddebug] axis %s %d\n", SDL_GetGamepadStringForAxis((SDL_GamepadAxis)i), dax[i]);
             for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; i++) pax[i] = dax[i];
         }
     } else {
@@ -1738,7 +1738,7 @@ int host_input_busy(void) {  // (which, for the log: HIB_*, 0 none)
         bool events = j && !path && g.data[0] == 0x05 && !g.data[1];  // (SDL_HARDWARE_BUS_BLUETOOTH, SDL_sysjoystick.h)
         static SDL_Gamepad *said;
         if (said != pads[i].pad) {
-            LOG("[perf] input loop: %s %s (bus %02x%02x, %s)\n", SDL_GetGamepadName(pads[i].pad),
+            diag_log_detail("[perf] input loop: %s %s (bus %02x%02x, %s)\n", SDL_GetGamepadName(pads[i].pad),
                 events ? "sends events: the loop waits between them" : "is read by polling: 3 ms", g.data[1], g.data[0],
                 path ? path : "no path");
             said = pads[i].pad;

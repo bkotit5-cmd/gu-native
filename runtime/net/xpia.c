@@ -16,6 +16,7 @@
 #include <time.h>
 
 #include "../config.h"
+#include "../diag.h"
 #include "../hle.h"
 #include "../overlay.h"
 #include "../settings_panel.h"
@@ -505,7 +506,7 @@ static void chat_write(Cpu *c) {
             for (int k = 0; k < 40; k++) nm[k] = (char)LD8(m + 0xa + k);
             for (int k = 0; k < 120; k++) tx[k] = (char)LD8(m + CHAT_TEXT + k);
             nm[40] = tx[120] = 0;
-            LOG("[xplay] chat out: attr %u group %u speaker \"%s\" text \"%s\"\n", LD8(m + 8), LD8(m + 9), nm, tx);
+            diag_log_detail("[xplay] chat out: attr %u group %u speaker \"%s\" text \"%s\"\n", LD8(m + 8), LD8(m + 9), nm, tx);
         }
     }
     fnhook_call_original(c, FN_CHAT_WRITE);
@@ -527,7 +528,7 @@ static void rpc_send(Cpu *c) {
         bool pos = vt == 0x194317cu || vt == 0x19423e4u || vt == 0x19424ecu || vt == 0x194243cu || vt == 0x1942494u ||
                    vt == 0x1941f18u;
         if (!pos && said++ < 4000)
-            LOG("[xplay] rpc out vt %08x to %x flags %x hdr %x: %08x %08x %08x %08x %08x %08x\n", vt, c->r[2], c->r[3],
+            diag_log_detail("[xplay] rpc out vt %08x to %x flags %x hdr %x: %08x %08x %08x %08x %08x %08x\n", vt, c->r[2], c->r[3],
                 LD32(c->r[13]), LD32(m + 8), LD32(m + 12), LD32(m + 16), LD32(m + 20), LD32(m + 24), LD32(m + 28));
         last_vt = vt;
     }
@@ -538,7 +539,7 @@ static void rpc_send(Cpu *c) {
             bool drop = (vt == VT_DLCIMG || (kind != 1 && kind != 2)) && xx_in_hub();
             static int said;
             if (said++ < 40)
-                LOG("[xplay] %s%s%d to %x flags %x%s\n", vt == VT_SYSINFO ? "netPlayerSystemInfoRequestData" : "netDLCQuestImage",
+                diag_log_detail("[xplay] %s%s%d to %x flags %x%s\n", vt == VT_SYSINFO ? "netPlayerSystemInfoRequestData" : "netDLCQuestImage",
                     " kind ", kind, c->r[2], c->r[3], drop ? ": not sent (MHXX players in the hub)" : "");
             if (drop) return;
         }

@@ -58,6 +58,7 @@
 #include <unistd.h>
 
 #include "../config.h"
+#include "../diag.h"
 #include "../platform.h"
 
 #define LOG(...) fprintf(stderr, __VA_ARGS__)
@@ -263,6 +264,7 @@ static void regroup(APerformanceHintSession *s, int n) {
 
 // MHGU_ADPF_LOG: the period's frames, reported work, each thread's CPU time per frame, thermal state
 static void log_frame(uint64_t work, bool have_session) {
+    if (!diag_detailed_log_enabled()) return;
     static uint64_t t0, frames, work_sum, work_max;
     static AThermalManager *tm;
     static bool tm_tried;
@@ -402,6 +404,7 @@ static long kb_field(const char *path, const char *name) {
 
 // (the error screen's log: what the minute's line says, now; open / read only, nothing that allocates)
 void perf_mem_report(void) {
+    if (!diag_detailed_log_enabled()) return;
     long maps = count_lines("/proc/self/maps", NULL), rss = -1;
     char buf[4096];
     int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
@@ -414,7 +417,7 @@ void perf_mem_report(void) {
             if (p) rss = atol(p + 6);
         }
     }
-    fprintf(stderr, "[mem] at the error: %ld map entries, resident %ld MB\n", maps, rss / 1024);
+    diag_log_detail("[mem] at the error: %ld map entries, resident %ld MB\n", maps, rss / 1024);
 }
 
 // (1.0.1) The heat, once a minute after the [mem] line: the system's thermal status and headroom (API 30 / 31), the
@@ -566,6 +569,7 @@ static bool mem_threaded;   // the mem thread writes the lines (set once, before
 
 // The line itself (the presenting thread's, or with MHGU_PERF_MEMTHREAD the mem thread's: one of them for a whole run)
 static void mem_line(void) {
+    if (!diag_detailed_log_enabled()) return;
     static long max_maps = -1, first_maps = -1, first_rss = -1;
     uint64_t t0 = plat_now_ns();
     if (max_maps < 0) {
@@ -613,6 +617,7 @@ static void *mem_thread(void *arg) {
 }
 
 static void mem_watch(void) {
+    if (!diag_detailed_log_enabled()) return;
     static uint64_t next;
     static uint64_t every;  // (MHGU_MEM_LOG=<seconds>, test runs: more often than every minute)
     if (!every) {
