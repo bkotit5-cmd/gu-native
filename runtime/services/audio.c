@@ -1840,8 +1840,8 @@ SERVICE("audren:u", audren_u) {
         audio_track(r, NULL);
         diag_log_detail("[audio] renderer created: %u Hz, %u samples/frame, %u voices, %u mixes, %u splitters, %u effects\n",
                         r->sample_rate, r->sample_count, r->voices, r->nmix, r->splitters, r->effects);
-        diag_log_detail("[audren] renderer %u Hz, %u samples/frame, %u voices, %u mixes, %u mix buffers, %u splitters, %u effects, revision %.4s\n
-            r->sample_rate, r->sample_count, r->voices, r->nmix, r->mix_buffers, r->splitters, r->effects, (const char *)&r->revision);
+        diag_log_detail("[audren] renderer %u Hz, %u samples/frame, %u voices, %u mixes, %u mix buffers, %u splitters, %u effects, revision %.4s\n",
+                        r->sample_rate, r->sample_count, r->voices, r->nmix, r->mix_buffers, r->splitters, r->effects, (const char *)&r->revision);
         ipc_return_object(resp, service_new("IAudioRenderer", audio_renderer, r));
         break;
     }
