@@ -207,7 +207,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
             if (detail) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
         }
     }
-    static uint32_t alloc_bits_before[256];  // g_slot_lock serializes access; no per-call stack cost when detail is off
+    uint32_t alloc_bits_before[256];
     uint32_t alloc_obj = c->r[0];
     uint32_t alloc_first = 0;
     if (fn == FN_TEX_ALLOC && detail) {

@@ -1900,7 +1900,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
             uint64_t age_ms = history && uptime >= slot.register_uptime_ns
                 ? (uptime - slot.register_uptime_ns) / 1000000ull : 0;
             LOG("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
-                "guest_pool=%08x host_pool=%p descriptor_slot=%u entry=%p entry_texture=%p view_texture=%p "
+                "guest_pool=%08x host_pool=%p descriptor_slot=%u entry=%p entry_texture=%p history_texture=%p view_texture=%p "
                 "guest_thread=%x texture=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d gpu_owned=%u dynamic=%u "
                 "history=%u entry_matches_history=%u texture_id=%llu live=%d live_known=%u finalize_event=%llu "
                 "finalize_uptime_ms=%llu finalize_thread=%x register_event=%llu register_age_ms=%llu register_thread=%x "
@@ -1916,6 +1916,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
                 history ? slot.guest_pool : 0, diag ? diag->pool : NULL,
                 history ? slot.pool_index : (diag ? diag->pool_index : 0),
                 diag ? diag->entry : NULL, (void *)(history ? slot.entry_texture : 0),
+                (void *)(history ? slot.history_texture : 0),
                 diag ? diag->pool_texture : NULL, diag ? diag->guest_thread : 0,
                 t->width, t->height, t->depth, t->target, t->format, b->layers, (int)b->base_type,
                 b->gpu_owned, b->dynamic, history, history ? slot.entry_matches_history : 0,
