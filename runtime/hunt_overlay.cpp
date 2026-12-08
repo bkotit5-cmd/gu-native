@@ -382,9 +382,41 @@ void wilds_itembar_draw(ImDrawList *dl, const ItemBarHud &v, const Pic &p, float
                                     alpha_of(IM_COL32(255, 255, 255, 255), pulse));
     }
     if (v.expanded) {
-        const float y = p1.y - 4.0f * unit;
-        dl->AddLine(ImVec2(p0.x + 14.0f * unit, y), ImVec2(p1.x - 14.0f * unit, y),
-                    IM_COL32(244, 224, 186, 145), std::max(1.0f, unit));
+        // Wilds item pouch v2: dark band below the native row, with the reference cream rule
+        // and its two small knot ornaments. The band sits at the box edge to keep item art readable.
+        const float ornament_h = std::max(7.0f, 13.0f * unit);
+        const float knot_w = ornament_h * (30.0f / 21.0f);
+        const float band_h = ornament_h + 4.0f * unit;
+        const float band_y = p1.y - band_h - 2.0f * unit;
+        const float side_pad = std::max(5.0f, 8.0f * unit);
+        dl->AddRectFilled(ImVec2(p0.x + side_pad, band_y), ImVec2(p1.x - side_pad, band_y + band_h),
+                          IM_COL32(12, 9, 7, 190), band_h * .16f);
+
+        const float rule_h = ornament_h * .76f;
+        const float available = std::max(0.0f, p1.x - p0.x - 2.0f * (knot_w + side_pad));
+        const float rule_w = std::min(available, rule_h * (212.0f / 18.0f));
+        const float group_w = knot_w * 2.0f + rule_w;
+        const float gx = (p0.x + p1.x - group_w) * .5f;
+        const float gy = band_y + (band_h - ornament_h) * .5f;
+        const bool left_knot = wilds_hud_atlas_draw_region(
+            dl, WHA_FRAMES, 1, 452, 30, 21,
+            ImVec2(gx, gy), ImVec2(gx + knot_w, gy + ornament_h),
+            IM_COL32(255, 255, 255, 240));
+        const float line_x = gx + knot_w;
+        const float line_y = band_y + (band_h - rule_h) * .5f;
+        const bool cream_rule = wilds_hud_atlas_draw_region(
+            dl, WHA_FRAMES, 1, 329, 212, 18,
+            ImVec2(line_x, line_y), ImVec2(line_x + rule_w, line_y + rule_h),
+            IM_COL32(255, 255, 255, 242));
+        const float right_x = line_x + rule_w;
+        const bool right_knot = wilds_hud_atlas_draw_region(
+            dl, WHA_FRAMES, 34, 452, 30, 21,
+            ImVec2(right_x, gy), ImVec2(right_x + knot_w, gy + ornament_h),
+            IM_COL32(255, 255, 255, 240));
+        if (!left_knot || !cream_rule || !right_knot)
+            dl->AddLine(ImVec2(p0.x + side_pad, band_y + band_h * .5f),
+                        ImVec2(p1.x - side_pad, band_y + band_h * .5f),
+                        IM_COL32(244, 224, 186, 175), std::max(1.0f, unit));
     }
     dl->PopClipRect();
 }
