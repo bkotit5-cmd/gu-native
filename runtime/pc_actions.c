@@ -338,9 +338,11 @@ static void safe_name(const char *in, char *out, size_t size) {
 }
 
 static const char *base_name(const char *path) {
-    const char *b = strrchr(path, '/'), *b2 = strrchr(path, '\\');
-    if (b2 > b) b = b2;
-    return b ? b + 1 : path;
+    const char *slash = strrchr(path, '/');
+    const char *backslash = strrchr(path, '\\');
+    if (!slash) return backslash ? backslash + 1 : path;
+    if (!backslash) return slash + 1;
+    return slash > backslash ? slash + 1 : backslash + 1;
 }
 
 static void SDLCALL cheats_picked(void *ud, const char *const *list, int filter) {
