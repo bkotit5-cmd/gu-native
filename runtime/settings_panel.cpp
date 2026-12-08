@@ -3695,6 +3695,28 @@ void reset_effects() { s.draft.effects = config_defaults().effects; }
 // is the setting, nothing to put back); the 3D resolution (scale_row) stays where it was, at 30
 MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
+
+// Android-only import and launcher actions. These rows are still registered below.
+#ifdef __ANDROID__
+void extra_import_row(std::vector<Row> &r) {
+    action(r, "save.extra", en_es("Import DLC and event quests", "Importar DLC y misiones de evento"),
+           []() { ui_request_activity("showExtraImport"); });
+    r.back().help = en_es("Brings the event quests and downloads you already have, inside a save from an emulator or a "
+                          "backup of your console. Your hunters stay. The app includes none: you bring your own, at your "
+                          "own risk.",
+                          "Trae las misiones de evento y descargas que ya tienes, dentro de una partida de un emulador o de "
+                          "una copia de tu consola. Tus cazadores quedan. La app no incluye ninguna: las traes tú, bajo tu "
+                          "responsabilidad.");
+}
+void shortcut_row(std::vector<Row> &r) {
+    action(r, "app.shortcut", en_es("Home screen shortcut", "Acceso directo en el inicio"),
+           []() { ui_request_activity("showShortcut"); });
+    r.back().help = en_es("Puts a shortcut to the game on your home screen, with a picture you choose from your phone and "
+                          "the name you want. The app's own icon stays as it is.",
+                          "Pone un acceso directo al juego en la pantalla de inicio, con una imagen que elijas de tu teléfono "
+                          "y el nombre que quieras. El ícono propio de la app queda como está.");
+}
+#endif
 #ifdef __ANDROID__
 MENU_ENTRY("mods/dlc", 10, extra_import_row);
 MENU_ENTRY("system", 75, shortcut_row);
@@ -4639,7 +4661,7 @@ MENU_ENTRY("graphics/advanced", 40, rows_graphics_advanced_40, reset_graphics_ad
 #endif
 
 // MH4U / MH3U / MHXX-style comforts requested under Graphics & Audio > Advanced.
-void rows_graphics_advanced_80(std::vector<Row> &r) {
+void rows_graphics_advanced_110(std::vector<Row> &r) {
     add_choice(r, "end.wait", tr("End the wait (held)"), s.draft.end_wait,
                {tr("ZL+ZR"), tr("L+R"), tr("Off")},
                [](int v) { s.draft.end_wait = std::clamp(v, 0, (int)END_WAIT_OFF); }, ini("EndWait"));
@@ -4660,19 +4682,19 @@ void rows_graphics_advanced_80(std::vector<Row> &r) {
     row.help = tr("How long the button pair must be held, to avoid ending the wait accidentally.");
     r.push_back(std::move(row));
 }
-void reset_graphics_advanced_80() {
+void reset_graphics_advanced_110() {
     Config f = config_defaults();
     s.draft.end_wait = f.end_wait;
     s.draft.end_wait_hold = f.end_wait_hold;
 }
-MENU_ENTRY("graphics/advanced", 80, rows_graphics_advanced_80, reset_graphics_advanced_80);
-void rows_graphics_advanced_90(std::vector<Row> &r) {
+MENU_ENTRY("graphics/advanced", 110, rows_graphics_advanced_110, reset_graphics_advanced_110);
+void rows_graphics_advanced_120(std::vector<Row> &r) {
     add_bool(r, "sharpen.cancel", tr("B cancels sharpening"), &s.draft.sharpen_cancel, ini("SharpenCancel"));
     r.back().help = tr("Press B while sharpening to roll out of the animation. The weapon gains sharpness only at the "
                        "final stroke; rolling out before that means no sharpening.");
 }
-void reset_graphics_advanced_90() { s.draft.sharpen_cancel = config_defaults().sharpen_cancel; }
-MENU_ENTRY("graphics/advanced", 90, rows_graphics_advanced_90, reset_graphics_advanced_90);
+void reset_graphics_advanced_120() { s.draft.sharpen_cancel = config_defaults().sharpen_cancel; }
+MENU_ENTRY("graphics/advanced", 120, rows_graphics_advanced_120, reset_graphics_advanced_120);
 void rows_graphics_advanced_100(std::vector<Row> &r) {
     add_bool(r, "rewards.no_limit", tr("No time limit on rewards"), &s.draft.rewards_no_limit, ini("RewardsNoTimeLimit"));
     r.back().help = tr("The countdown on the post-quest reward and results screens is held. Take your time choosing rewards.");
