@@ -3185,7 +3185,15 @@ void user_shader_parameter_rows(std::vector<Row> &r) {
     r.back().help = en_es("Restores the defaults declared by this GLSL file.", "Restaura los valores predeterminados declarados en este archivo GLSL.");
 }
 
-// Installed shaders are shown and selectable in the monochrome in-game menu. Importing a shader uses Android's document picker.
+// The phone uses its Android document picker; desktop builds use SDL's native file dialog.
+static void request_shader_file_picker() {
+#ifdef __ANDROID__
+    ui_request_activity("showShaders");
+#else
+    pc_import_shader();
+#endif
+}
+
 void user_shader_rows(std::vector<Row> &r) {
     // These are navigation subtabs only. Changing the visible list never switches renderers.
     Row glsl_tab;
@@ -3308,7 +3316,7 @@ void user_shader_rows(std::vector<Row> &r) {
              en_es("Parameter syntax: // @param name float default min max step Display name. Types: float, int, bool; up to 16.",
                    "Sintaxis: // @param name float default min max step Nombre visible. Tipos: float, int, bool; máximo 16."));
         action(r, "shader.import.glsl", en_es("Import GLSL shader (.glsl)", "Importar shader GLSL (.glsl)"),
-               []() { ui_request_activity("showShaders"); });
+               []() { request_shader_file_picker(); });
         r.back().help = en_es("Copies a .glsl file into the shaders folder. Importing does not automatically activate it.",
                               "Copia un archivo .glsl a la carpeta shaders. Importar no lo activa automáticamente.");
     } else {
@@ -3488,12 +3496,12 @@ void user_shader_rows(std::vector<Row> &r) {
                                                  "Aún no hay un preset importado. Importa un archivo .ini para cargar su lista de técnicas."));
         }
         action(r, "shader.import.preset", en_es("Import ReShade preset (.ini)", "Importar preset ReShade (.ini)"),
-               []() { ui_request_activity("showShaders"); });
+               []() { request_shader_file_picker(); });
         r.back().help = en_es("Imports a ReShade .ini preset. Its .fx/.fxh files and textures are separate files and must also be installed.",
                               "Importa un preset ReShade .ini. Sus archivos .fx/.fxh y texturas son archivos separados y también deben instalarse.");
 #ifdef __ANDROID__
         action(r, "shader.import.preset.pack", en_es("Import shader/preset pack (.zip)", "Importar paquete de shaders/preset (.zip)"),
-               []() { ui_request_activity("showShaders"); });
+               []() { request_shader_file_picker(); });
         r.back().help = en_es("Safely installs supported .fx/.fxh files, textures and any single root-level .ini preset from the ZIP. A bundled preset is selected automatically.",
                               "Instala de forma segura archivos .fx/.fxh, texturas y un único preset .ini en la raíz del ZIP. El preset incluido se selecciona automáticamente.");
 #endif
@@ -3655,11 +3663,11 @@ void user_shader_rows(std::vector<Row> &r) {
                 note(r, "shader.library.no.matches", en_es("No library files match this search.", "Ningún archivo de la biblioteca coincide con esta búsqueda."));
         }
 #ifdef __ANDROID__
-        action(r, "shader.import.pack", en_es("Import ReShade shader pack (.zip)", "Importar paquete ReShade (.zip)"), []() { ui_request_activity("showShaders"); });
+        action(r, "shader.import.pack", en_es("Import ReShade shader pack (.zip)", "Importar paquete ReShade (.zip)"), []() { request_shader_file_picker(); });
         r.back().help = en_es("Safely imports .fx effects, .fxh includes, textures, and .ini presets while preserving relative folders.",
                               "Importa de forma segura efectos .fx, includes .fxh, texturas y presets .ini conservando las carpetas relativas.");
 #endif
-        action(r, "shader.import.fx", en_es("Import ReShade effect (.fx)", "Importar efecto ReShade (.fx)"), []() { ui_request_activity("showShaders"); });
+        action(r, "shader.import.fx", en_es("Import ReShade effect (.fx)", "Importar efecto ReShade (.fx)"), []() { request_shader_file_picker(); });
         r.back().help = en_es("Adds one .fx effect to the ReShade Library. Its .fxh includes and external textures remain separate library files.",
                               "Añade un efecto .fx a la biblioteca ReShade. Sus includes .fxh y texturas externas siguen siendo archivos separados de la biblioteca.");
     }
