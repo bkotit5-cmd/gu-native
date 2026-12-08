@@ -51,7 +51,7 @@ a loose texture directory. The four PNG payloads total roughly 559 KiB; they exp
 only a small portion of the APK's size increase.
 
 **No extracted image or atlas from the reference APK is copied into this branch.**
-The initial renderer uses original procedural shapes and lines only.
+The Hunter HUD uses the supplied atlas textures through the branch's own ImGui/SDL texture path; procedural drawing remains the fallback when a private build omits those PNGs.
 
 ## HUD features identified from native strings and code paths
 
@@ -104,7 +104,7 @@ The current `gu-native` branch already has three useful foundations:
    original HUD draw pieces. This is the foundation for later work on the actual hunter
    HUD rather than placing an unrelated static picture over the screen.
 
-`runtime/hle/presence.c` still provides identity, HR, weapon type, and zone only. The new `HunterHUD` reader is separate: it calls the already validated `weapon_hunter()` helper, reads the three status halfwords recovered from the reference APK, and derives hit/heal timing from per-frame HP changes. The renderer is clean-room procedural; no APK artwork or native code is copied.
+`runtime/hle/presence.c` still provides identity, HR, weapon type, and zone only. The new `HunterHUD` reader is separate: it calls the already validated `weapon_hunter()` helper, reads the three status halfwords recovered from the reference APK, and derives hit/heal timing from per-frame HP changes. The data reader and overlay integration are newly implemented in this branch. The Hunter HUD now uses selected regions from all four extracted atlases through the shared texture loader; the APK's native implementation code is not copied.
 
 For party health, the binary description specifically says that the wavy lines are
 derived from the game's own party bars. This points toward intercepting or reconstructing
@@ -112,7 +112,7 @@ the existing HUD draw data instead of assuming a player HP field offset.
 
 ## Implementation in this branch
 
-The first isolated slice is **Experimental thin monster bars**. Its controls are available under **Graphics & Audio > Advanced** alongside the other settings retained from removed internal pages. The **HunterHUD** slice now reads and renders the local hunter's HP, recoverable red HP, stamina, heal flash, and damage hit-wave.
+The isolated slices are **Experimental thin monster bars** and **HunterHUD**. Their controls are available under **Graphics & Audio > Advanced** alongside the other settings retained from removed internal pages. HunterHUD reads and renders the local hunter's HP, recoverable red HP, stamina, heal flash, and damage hit-wave, now skinned with the four extracted atlas textures.
 
 - New INI setting: `[Hunting Aids] ExperimentalMonsterBars = Off`.
 - New live setting: `config_live_experimental_monster_bars()`.
@@ -161,11 +161,11 @@ Monster Health multipliers, and Hunting Aids. The removed Colour page is deliber
 not reintroduced.
 
 The alternate monster renderer is labelled **Wilds-style monster health bars**.
-Its frame and left emblem now both have procedural fallbacks, so the visual remains
-complete in public builds where the private atlas bundle is absent. Atlas 1 is still
-used when a locally supplied private bundle is available. The icon/numeral, blade-mask
-and weapon-gauge atlases are only supported by the common loader at this stage; their
-related HUD components are not yet implemented.
+Its frame and left emblem have procedural fallbacks. The Hunter HUD is also atlas-backed:
+atlas 0 supplies its HP/stamina emblems, atlas 1 supplies the status-panel frame, atlas 2
+supplies the tinted moving blade slash during a hit, and atlas 3 supplies impact arcs and
+the low-stamina warning glow. All four atlas textures load lazily and retain procedural
+fallbacks when a private build does not contain the PNG bundle.
 
 ## Capturing the next HUD trace
 
@@ -192,7 +192,7 @@ pieces. The trace is diagnostic data only; it does not modify game memory.
 
 - INI switch: `[Hunting Aids] HunterHUD = Off`; the visible control is under **Graphics & Audio > Advanced > Hunting aids**.
 - Enabling it suppresses only the original `HP_BARS` HUD group (layer 103, x >= 98, y < 36). Clock, weapon gauges, party plates, map, item bar and Hunter Arts are untouched.
-- The overlay is anchored to `HP_BARS`, so it follows the existing HUD move/size/hidden editor state. It draws a travelling green HP strand, persistent red recoverable HP, transient grey heal fill, low-health shake, a damage-proportional spiked hit-wave, and a straight orange/red stamina strand with an empty-state flash.
+- The overlay is anchored to `HP_BARS`, so it follows the existing HUD move/size/hidden editor state. It draws atlas-framed HP/stamina rows, atlas emblems, a travelling green HP strand, persistent red recoverable HP, transient grey heal fill, low-health shake, a damage-proportional hit-wave with a moving tinted blade mask and atlas impact arc, and an orange/red stamina strand with atlas low-stamina glow and an empty-state flash.
 - The reader is game-thread only and `HuntView` carries a snapshot to the renderer. `MHGU_HUNTER_HUD_LOG=1` logs raw values when they change for device-side validation.
 - The current normalization ceiling is 150 for HP and stamina. The exact live scales with quests, meals and other modifiers still need device-side calibration before claiming pixel-perfect parity.
 
@@ -355,11 +355,11 @@ surface decode, RGBA32 conversion, exact dimension validation, row-wise copy int
 retirement API is used when textures are released, avoiding immediate destruction
 while the render snapshot or frames in flight might still reference them.
 
-The loader currently uploads an atlas only when a renderer first requests it. The first
-atlas-backed feature uses atlas 1; the icon/numeral, blade-mask and weapon-gauge atlases
-are available to subsequent features but are not yet used by the current monster-bar
-slice. This avoids eagerly uploading all four large textures when the player only uses
-one HUD component.
+The loader currently uploads an atlas only when a renderer first requests it. The HunterHUD
+path requests atlas 0 for its status emblems, atlas 1 for the nine-slice panel, atlas 2
+for the transient hit slash, and atlas 3 for impact/low-stamina effects. The monster-bar
+path also requests atlas 1. Each requested texture is cached after its first upload, so
+PNG decoding and GPU registration are not repeated every frame.
 
 ### Why the PNGs are not in this public branch
 
@@ -369,3 +369,15 @@ guarantee deletion of objects already fetched, forked or cached. The PNGs should
 copied to the private repository before they are added to its
 `private_assets/wilds_hud/` folder. The source and build integration in
 this branch are ready for that private asset bundle.
+
+
+## Hunter HUD atlas integration update
+
+The Hunter HUD renderer now consumes all four atlas textures when the relevant state is visible:
+
+- **Atlas 0 — icons/numerals:** small reference emblems beside the HP and stamina labels.
+- **Atlas 1 — frames/panels:** nine-sliced green panel at normal health and brown panel at low health.
+- **Atlas 2 — blade masks:** a tinted blade-shaped slash that travels across the HP strand during the hit-wave window.
+- **Atlas 3 — weapon gauges:** severity-selected orange/red impact arcs during a hit and a pulsing warm arc at low stamina.
+
+The source PNGs remain external to this public repository. The existing private build path embeds them into `runtime/wilds_hud_atlas_embedded.inc`; when they are absent, the renderer falls back to its procedural panels, emblems, hit-wave line and stamina flash. Atlas loading remains lazy and cached. This source update was not compiled or run by the assistant; device-side visual fit and GPU cost still require the user's build/test pass.

@@ -148,7 +148,8 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
     if (!part_box(HP_BARS, p, w, h, box)) return;
     const float unit = p.h / 720.0f;
     const float margin = std::max(2.0f, 3.0f * unit);
-    const float label_w = std::max(20.0f, 27.0f * unit);
+    const float badge = std::max(11.0f, 15.0f * unit);
+    const float label_w = std::max(37.0f, badge + 23.0f * unit);
     const float x = box[0] + margin;
     const float hp_y = box[1] + margin;
     const float hp_h = std::max(4.0f, 5.0f * unit);
@@ -167,7 +168,8 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
     const float shake = hp <= .22f && v.hp > 0 ? (float)std::sin((double)now / 14000000.0) * (1.0f - hp / .22f) * 1.8f * unit : 0.0f;
     const float hx = track_x + shake;
     const float pulse = (float)((now / 1000000ull) % 1000ull) / 1000.0f;
-    const ImU32 panel = IM_COL32(13, 18, 18, 205), track = IM_COL32(39, 43, 41, 242);
+    const ImU32 panel_base = hp > .22f ? IM_COL32(8, 15, 12, 205) : IM_COL32(22, 12, 10, 218);
+    const ImU32 track = IM_COL32(39, 43, 41, 242);
     const ImU32 green = hp > .22f ? IM_COL32(112, 202, 91, 255) : IM_COL32(224, 113, 53, 255);
     const ImU32 redc = IM_COL32(205, 55, 45, 250), pale = IM_COL32(239, 225, 191, 245);
     ImFont *font = ImGui::GetFont();
@@ -176,9 +178,58 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
     std::snprintf(hp_text, sizeof hp_text, "%d", v.hp);
     std::snprintf(sta_text, sizeof sta_text, "%d", v.stamina);
 
+    const float panel_l = std::max(p.x0, box[0] - margin * .55f);
+    const float panel_t = std::max(p.y0, box[1] - margin * .3f);
+    const float panel_r = std::min(p.x0 + p.w, std::max(box[2] + margin * .35f,
+                                                       track_x + track_w + value_w + margin));
+    const float panel_b = std::min(p.y0 + p.h, std::max(box[3], sta_y + sta_h + margin));
+    const ImVec2 panel_min(panel_l, panel_t), panel_max(panel_r, panel_b);
+    const float panel_w = std::max(1.0f, panel_r - panel_l);
+    const float panel_h = std::max(1.0f, panel_b - panel_t);
+
     dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
-    dl->AddText(font, text_size, ImVec2(x, hp_y - unit), pale, "HP");
-    dl->AddRectFilled(ImVec2(hx - 1, hp_y - 1), ImVec2(hx + track_w + 1, hp_y + hp_h + 1), panel, hp_h * .25f);
+    dl->AddRectFilled(panel_min, panel_max, panel_base, panel_h * .18f);
+
+    // Atlas 1: Wilds-style brown/green nine-slice frame around the hunter's status panel.
+    const bool healthy_frame = hp > .22f;
+    const bool atlas_panel = healthy_frame
+        ? wilds_hud_atlas_draw_nine_slice(dl, WHA_FRAMES, 357, 326, 116, 116,
+              panel_min, panel_max, 10.0f * unit, IM_COL32(255, 255, 255, 248))
+        : wilds_hud_atlas_draw_nine_slice(dl, WHA_FRAMES, 229, 329, 110, 110,
+              panel_min, panel_max, 10.0f * unit, IM_COL32(255, 255, 255, 248));
+    if (!atlas_panel) {
+        dl->AddRect(panel_min, panel_max, IM_COL32(186, 156, 105, 225),
+                    panel_h * .18f, 0, std::max(1.0f, unit));
+        dl->AddLine(ImVec2(panel_l + margin, panel_t + 1.0f),
+                    ImVec2(panel_r - margin, panel_t + 1.0f),
+                    IM_COL32(238, 224, 192, 120), std::max(1.0f, unit * .45f));
+    }
+
+    // Atlas 2: a low-alpha blade mask is swept over the HP strand when a hit is detected.
+    // Keep the underlying panel art subtle; the actual animated slash is drawn below.
+    const float blade_w = std::min(panel_w * .48f, 142.0f * unit);
+    const float blade_h = blade_w * (96.0f / 450.0f);
+    if (blade_w > 8.0f && blade_h < panel_h * 1.5f) {
+        wilds_hud_atlas_draw_region(dl, WHA_BLADE_MASKS, 26, 29, 450, 96,
+            ImVec2(panel_r - blade_w - margin, panel_t + margin * .35f),
+            ImVec2(panel_r - margin, panel_t + margin * .35f + blade_h),
+            alpha_of(IM_COL32(224, 205, 157, 255), .16f));
+    }
+
+    // Atlas 0: reference hunter/status emblems, kept small beside the readable HP/ST labels.
+    const ImVec2 hp_icon_min(x, hp_y + (hp_h - badge) * .5f);
+    const ImVec2 hp_icon_max(x + badge, hp_icon_min.y + badge);
+    const ImVec2 st_icon_min(x, sta_y + (sta_h - badge) * .5f);
+    const ImVec2 st_icon_max(x + badge, st_icon_min.y + badge);
+    const bool hp_icon = wilds_hud_atlas_draw_region(dl, WHA_ICONS, 4, 135, 94, 92,
+        hp_icon_min, hp_icon_max, IM_COL32(255, 255, 255, 245));
+    const bool st_icon = wilds_hud_atlas_draw_region(dl, WHA_ICONS, 150, 136, 100, 108,
+        st_icon_min, st_icon_max, IM_COL32(255, 255, 255, 245));
+    if (!hp_icon) dl->AddCircle(ImVec2(x + badge * .5f, hp_y + hp_h * .5f), badge * .36f, pale, 12, 1.2f * unit);
+    if (!st_icon) dl->AddCircle(ImVec2(x + badge * .5f, sta_y + sta_h * .5f), badge * .36f, IM_COL32(217, 176, 82, 230), 12, 1.2f * unit);
+
+    dl->AddText(font, text_size, ImVec2(x + badge + 2.0f * unit, hp_y - unit), pale, "HP");
+    dl->AddRectFilled(ImVec2(hx - 1, hp_y - 1), ImVec2(hx + track_w + 1, hp_y + hp_h + 1), panel_base, hp_h * .25f);
     dl->AddRectFilled(ImVec2(hx, hp_y), ImVec2(hx + track_w, hp_y + hp_h), track, hp_h * .22f);
     if (red > 0) {
         const float r0 = hx + track_w * hp, r1 = hx + track_w * (hp + red);
@@ -206,6 +257,17 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
         const float t = (float)(now - v.hit_ns) / (float)HUNTER_HIT_WAVE_NS;
         const float strength = (1.0f - t) * std::clamp((float)v.hit_damage / 24.0f, .22f, 1.0f);
         const float start = hx + track_w * hp, span = std::max(track_w * .16f, track_w * red);
+        // Atlas 2: the white blade silhouette is tinted and translated as a short hit slash.
+        const float slash_w = std::min(track_w * .42f, 138.0f * unit);
+        const float slash_h = slash_w * (96.0f / 450.0f);
+        const float slide = (t - .5f) * track_w * .12f;
+        if (slash_w > 8.0f) {
+            const float sx = std::clamp(start - slash_w * .5f - slide, hx, std::max(hx, hx + track_w - slash_w));
+            wilds_hud_atlas_draw_region(dl, WHA_BLADE_MASKS, 26, 29, 450, 96,
+                ImVec2(sx, hp_y + (hp_h - slash_h) * .5f),
+                ImVec2(sx + slash_w, hp_y + (hp_h + slash_h) * .5f),
+                alpha_of(IM_COL32(255, 194, 110, 255), strength * .60f));
+        }
         ImVec2 spikes[25];
         for (int i = 0; i < 25; ++i) {
             const float q = (float)i / 24.0f;
@@ -213,6 +275,22 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
             spikes[i] = ImVec2(start + span * q, hp_y + hp_h * .5f - amp);
         }
         dl->AddPolyline(spikes, 25, alpha_of(IM_COL32(255, 111, 54, 250), strength), std::max(1.0f, hp_h * .20f), ImDrawFlags_None);
+
+        // Atlas 3: two warm impact-gauge variants scale with hit severity and fade with the hit-wave.
+        const bool heavy_hit = v.hit_damage >= 18;
+        const float flare_w = std::max(20.0f * unit, std::min(track_w * .15f, 42.0f * unit));
+        const float flare_h = flare_w * (heavy_hit ? 96.0f / 153.0f : 90.0f / 120.0f);
+        const float flare_x = std::clamp(start - flare_w * .42f, panel_l, std::max(panel_l, panel_r - flare_w));
+        const float flare_y = hp_y - flare_h * .52f;
+        if (heavy_hit) {
+            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 189, 5, 153, 96,
+                ImVec2(flare_x, flare_y), ImVec2(flare_x + flare_w, flare_y + flare_h),
+                alpha_of(IM_COL32(255, 255, 255, 255), strength));
+        } else {
+            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 22, 13, 120, 90,
+                ImVec2(flare_x, flare_y), ImVec2(flare_x + flare_w, flare_y + flare_h),
+                alpha_of(IM_COL32(255, 255, 255, 255), strength));
+        }
         dl->AddLine(ImVec2(start, hp_y - hp_h * 1.5f * strength), ImVec2(start, hp_y + hp_h * 1.5f * strength),
                     alpha_of(IM_COL32(255, 208, 129, 245), strength), std::max(1.0f, hp_h * .16f));
     }
@@ -220,15 +298,25 @@ void hunter_hud_draw(ImDrawList *dl, const HunterHud &v, const Pic &p, float w, 
     dl->AddText(font, text_size, ImVec2(hpv.x + .5f, hpv.y + .5f), IM_COL32(0, 0, 0, 220), hp_text);
     dl->AddText(font, text_size, hpv, pale, hp_text);
 
-    dl->AddText(font, text_size, ImVec2(x, sta_y - unit), pale, "ST");
+    dl->AddText(font, text_size, ImVec2(x + badge + 2.0f * unit, sta_y - unit), pale, "ST");
     const float sta_w = track_w * .78f;
-    dl->AddRectFilled(ImVec2(track_x - 1, sta_y - 1), ImVec2(track_x + sta_w + 1, sta_y + sta_h + 1), panel, sta_h * .25f);
+    dl->AddRectFilled(ImVec2(track_x - 1, sta_y - 1), ImVec2(track_x + sta_w + 1, sta_y + sta_h + 1), panel_base, sta_h * .25f);
     dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), track, sta_h * .20f);
     if (stamina > 0) {
         const ImU32 sc = stamina > .25f ? IM_COL32(217, 176, 82, 255) : IM_COL32(227, 86, 48, 255);
         const float end = track_x + sta_w * stamina;
         dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(end, sta_y + sta_h), sc, sta_h * .20f);
         dl->AddLine(ImVec2(track_x + 1, sta_y + .5f), ImVec2(end, sta_y + .5f), IM_COL32(255, 230, 168, 135), 1.0f);
+        // The lower warm arc in atlas 3 flashes at the low-stamina endpoint.
+        if (stamina <= .25f) {
+            const float glow_w = 26.0f * unit, glow_h = glow_w * (84.0f / 126.0f);
+            const float glow_x = std::clamp(end - glow_w * .45f, panel_l, std::max(panel_l, panel_r - glow_w));
+            const float glow_y = sta_y - glow_h * .42f;
+            const float glow_a = .38f + .32f * (.5f + .5f * (float)std::sin(pulse * 6.2831853f));
+            wilds_hud_atlas_draw_region(dl, WHA_WEAPON_GAUGES, 22, 120, 126, 84,
+                ImVec2(glow_x, glow_y), ImVec2(glow_x + glow_w, glow_y + glow_h),
+                alpha_of(IM_COL32(255, 255, 255, 255), glow_a));
+        }
     } else {
         const int a = 120 + (int)(100.0f * (.5f + .5f * (float)std::sin(pulse * 6.2831853f)));
         dl->AddRectFilled(ImVec2(track_x, sta_y), ImVec2(track_x + sta_w, sta_y + sta_h), IM_COL32(230, 53, 35, a), sta_h * .20f);
