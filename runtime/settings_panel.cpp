@@ -3190,7 +3190,7 @@ static void request_shader_file_picker() {
 #ifdef __ANDROID__
     ui_request_activity("showShaders");
 #else
-    pc_import_shader();
+    ui_request_shader_import();
 #endif
 }
 
