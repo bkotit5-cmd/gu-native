@@ -2325,25 +2325,25 @@ static VkQueryPool gp_pool;
 static char gp_label[256][64];
 static bool gp_report[256];
 
-static void gp_mark_ex(const char *label, bool report) {
-    if (!gp_active || gp_n >= 256) return;
+static void gp_mark_ex(VkCommandBuffer cb, const char *label, bool report) {
+    if (!gp_active || !cb || gp_n >= 256) return;
     uint32_t index = (uint32_t)gp_n;
-    vkCmdWriteTimestamp(vk_cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gp_pool, index);
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gp_pool, index);
     snprintf(gp_label[index], sizeof gp_label[0], "%s", label);
     gp_report[index] = report;
     gp_n++;
 }
 
-static void gp_mark(const char *label) { gp_mark_ex(label, true); }
+static void gp_mark(const char *label) { gp_mark_ex(vk_cmd(), label, true); }
 
 void vk_gpuprof_mark(const char *label) { gp_mark(label); }  // (device.c: the window image's pass)
 
-void vk_gpuprof_reshade_mark(const char *technique, const char *pass, bool compute, bool begin) {
-    if (!gp_active || (compute && !g_vk.props.limits.timestampComputeAndGraphics)) return;
+void vk_gpuprof_reshade_mark(VkCommandBuffer cb, const char *technique, const char *pass, bool compute, bool begin) {
+    if (!gp_active || !cb || (compute && !g_vk.props.limits.timestampComputeAndGraphics)) return;
     char label[64];
     snprintf(label, sizeof label, "ReShade %c %.21s/%.21s", compute ? 'C' : 'G',
              technique ? technique : "?", pass ? pass : "?");
-    gp_mark_ex(label, !begin);  // only the end marker emits a duration (begin->end)
+    gp_mark_ex(cb, label, !begin);  // only the end marker emits a duration (begin->end)
 }
 
 void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submission)
