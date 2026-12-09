@@ -24,6 +24,8 @@ Note: a device or Android kernel may deny access to some clock sysfs nodes. Unav
 
 ## GPU execution-time profiling
 
+To request a one-shot capture, append a line containing `gpuprof` to the file named by the `MHGU_CONTROL` environment variable while the game is running. The host-control parser recognizes this command and arms the next-frame profiler. The resulting `[gpuprof]` entries are written to the normal runtime log.
+
 The Vulkan renderer also contains a separate one-frame GPU timestamp profiler requested through the `MHGU_CONTROL` command `gpuprof`. It marks guest render-pass boundaries, selected internal operations such as resolves, MSAA expansion, PS1 colour conversion and FSR1, and now each ReShade graphics/compute pass with its technique/pass name. The device/window rendering path can also add a pass marker. Results are written as `[gpuprof]` lines for the captured frame.
 
 This is not the same as the 30-second Performance Monitor. The timestamp path reads query results with `VK_QUERY_RESULT_WAIT_BIT`, so it may wait for the profiled frame's GPU work to complete and perturb that one frame. Use it only for targeted pass breakdowns, not as a normal FPS/thermal baseline. The source now marks ReShade graphics and compute passes individually; a real capture is still required to confirm labels and timings on the target driver. The separate non-ReShade GLSL path still needs independent coverage verification.
