@@ -60,7 +60,7 @@ static uint32_t *cache_load(uint64_t h, size_t *nwords) {
 }
 
 static void cache_store(uint64_t h, const uint32_t *spv, size_t nwords) {
-    char path[64], tmp[80];
+     char path[64], tmp[80];
     snprintf(path, sizeof path, "cache/spirv/%016llx.spv", (unsigned long long)h);
     snprintf(tmp, sizeof tmp, "%s.%llx", path,
              (unsigned long long)(uintptr_t)&shader_cache_once ^ (unsigned long long)(uintptr_t)spv);
