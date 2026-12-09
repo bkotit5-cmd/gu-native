@@ -881,6 +881,7 @@ static uint64_t decoded_cache_bytes, decoded_cache_budget = 64ull << 20;
 static uint32_t decoded_cache_entries;
 static _Atomic uint64_t decoded_cache_hits, decoded_cache_misses, decoded_cache_evictions;
 static _Atomic uint64_t decoded_cache_bytes_reused, decoded_cache_ns_saved, decoded_cache_skipped_large;
+static _Atomic bool decoded_cache_pressure;
 #define DECODE_CACHE_MAX_ENTRY (16ull << 20)
 #define DECODE_CACHE_MAX_ENTRIES 256
 
@@ -899,6 +900,35 @@ static void decoded_cache_init(void) {
         diag_log_detail("[tex-cache] decoded CPU cache: %llu MiB budget, %llu MiB maximum entry (MHGU_TEX_DECODE_CACHE_MB)\n",
                         (unsigned long long)(decoded_cache_budget >> 20),
                         (unsigned long long)(DECODE_CACHE_MAX_ENTRY >> 20));
+}
+
+// Android's system-memory monitor calls this on pressure transitions. Cached pixels are only an optimisation:
+// decoded Vulkan images remain owned by their textures, while this copy is discarded to return host RAM promptly.
+void vk_tex_decode_cache_pressure(bool pressure) {
+    bool previous = atomic_exchange_explicit(&decoded_cache_pressure, pressure, memory_order_acq_rel);
+    if (previous == pressure) return;
+    if (!pressure) {
+        diag_log_detail("[tex-cache] Android memory pressure cleared; decoded CPU cache may repopulate\n");
+        return;
+    }
+
+    pthread_mutex_lock(&decoded_cache_lock);
+    DecodedCacheEntry *drop = decoded_cache;
+    uint64_t bytes = decoded_cache_bytes;
+    uint32_t entries = decoded_cache_entries;
+    decoded_cache = NULL;
+    decoded_cache_bytes = 0;
+    decoded_cache_entries = 0;
+    pthread_mutex_unlock(&decoded_cache_lock);
+
+    while (drop) {
+        DecodedCacheEntry *next = drop->next;
+        free(drop->pixels);
+        free(drop);
+        drop = next;
+    }
+    diag_log_detail("[tex-cache] Android memory pressure: cleared %u decoded entries (%.2f MiB); cache paused until memory recovers\n",
+                    entries, bytes / 1048576.0);
 }
 
 static uint64_t decoded_cache_key(const UpJob *j, uint64_t source_hash) {
@@ -940,6 +970,7 @@ static bool decoded_cache_get(const UpJob *j, uint64_t key) {
 }
 
 static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) {
+    if (atomic_load_explicit(&decoded_cache_pressure, memory_order_acquire)) return;
     uint64_t bytes = j->output_bytes;
     if (!bytes || bytes > DECODE_CACHE_MAX_ENTRY || bytes > decoded_cache_budget) {
         atomic_fetch_add_explicit(&decoded_cache_skipped_large, 1, memory_order_relaxed);
@@ -952,6 +983,11 @@ static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) 
     fresh->key = key, fresh->bytes = bytes, fresh->decode_ns = decode_ns, fresh->pixels = pixels;
 
     pthread_mutex_lock(&decoded_cache_lock);
+    if (atomic_load_explicit(&decoded_cache_pressure, memory_order_relaxed)) {
+        pthread_mutex_unlock(&decoded_cache_lock);
+        free(fresh->pixels), free(fresh);
+        return;
+    }
     for (DecodedCacheEntry *e = decoded_cache; e; e = e->next) {
         if (e->key == key && e->bytes == bytes) {
             pthread_mutex_unlock(&decoded_cache_lock);
@@ -1004,8 +1040,8 @@ static void run_job(const UpJob *j) {
     }
     bool detail = diag_detailed_log_enabled() && software_decode;
     if (software_decode) pthread_once(&decoded_cache_once, decoded_cache_init);
-    bool cacheable = software_decode && j->output_bytes && j->output_bytes <= DECODE_CACHE_MAX_ENTRY &&
-                     j->output_bytes <= decoded_cache_budget;
+    bool cacheable = software_decode && !atomic_load_explicit(&decoded_cache_pressure, memory_order_acquire) &&
+                     j->output_bytes && j->output_bytes <= DECODE_CACHE_MAX_ENTRY && j->output_bytes <= decoded_cache_budget;
     if (software_decode && decoded_cache_budget && j->output_bytes &&
         (j->output_bytes > DECODE_CACHE_MAX_ENTRY || j->output_bytes > decoded_cache_budget))
         atomic_fetch_add_explicit(&decoded_cache_skipped_large, 1, memory_order_relaxed);
