@@ -227,6 +227,7 @@ typedef struct {
     float fsr1_sharpness;      // [Display] FSR1Sharpness: FSR 1 RCAS sharpness, 0..1
     int full_textures;         // [Graphics] FullTextures: retain largest 3D texture mip levels on low-RAM Android devices
     int bcn_gpu_decode;        // [Graphics] BCGPUDecode: use Vulkan compute for BC1-BC5, CPU fallback when off
+    int performance_monitor;  // [Application] PerformanceMonitor: low-overhead periodic performance summaries
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -290,6 +291,7 @@ enum { FSR_UP_3, FSR_UP_4, FSR_UP_XESS };  // [Upscaler] Upscaler (a start-up se
 enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORMANCE };  // output / render: 1, 1.5, 1.7, 2, 3
 
 extern Config g_config;
+int config_live_performance_monitor(void); // [Application] PerformanceMonitor: low-overhead periodic performance sampling
 int config_live_movesync_log(void); // [Application] MoveSyncLog: read by the MoveSync network/game threads
 int config_live_movesync_enabled(void); // [Application] MoveSync: live feature switch
 extern uint32_t g_render_size[2];  // read by the game code (tools/gen.py PATCHES: its docked render size)

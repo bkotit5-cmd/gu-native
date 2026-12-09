@@ -978,6 +978,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(end_wait);
     SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
     SAME(detailed_log);
+    SAME(performance_monitor);
     SAME(movesync_log);
     SAME(movesync_enabled);
     SAME(village_in_hub);
@@ -5076,6 +5077,8 @@ void rows_system_game_10(std::vector<Row> &r) {
 #endif
     add_bool(r, "log.detailed", "Detailed log", &s.draft.detailed_log, ini("DetailedLog"));
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
+    add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
+    r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. Writes a summary every 30 seconds and thermal data every 60 seconds. It does not enable per-frame hitch tracing or Detailed Log diagnostics.");
     add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
     r.back().help = tr("Records peer compatibility fingerprints, local motion capture, outgoing/received packets, action-state waits, remote motion applications and failures. Enable this only while diagnosing moveset synchronization.");
     add_bool(r, "movesync.enabled", "Move Sync", &s.draft.movesync_enabled, ini("MoveSync"));

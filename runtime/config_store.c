@@ -31,7 +31,7 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
-                     live_reshade_hud_protect, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
+                     live_reshade_hud_protect, live_performance_monitor, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -101,6 +101,8 @@ static XplayLive live_xplay;  // (under live_ldn_lock too: config_live_crossplay
 // A save updates changed hot fields only. Saving the volume must not silently
 // remove an unchanged FOV/FPS override supplied by the development environment.
 static void publish_live(const Config *c, bool all) {
+    if (all || c->performance_monitor != saved.performance_monitor)
+        SDL_SetAtomicInt(&live_performance_monitor, c->performance_monitor);
     if (all || c->movesync_log != saved.movesync_log) SDL_SetAtomicInt(&live_movesync_log, c->movesync_log);
     if (all || c->movesync_enabled != saved.movesync_enabled)
         SDL_SetAtomicInt(&live_movesync_enabled, c->movesync_enabled);
@@ -187,9 +189,11 @@ static void publish_live(const Config *c, bool all) {
 }
 // Counts the live settings' publishes (a save, the start): what is drawn from them may change when it moves
 int config_live_generation(void) { return SDL_GetAtomicInt(&live_gen); }
+int config_live_performance_monitor(void) { return SDL_GetAtomicInt(&live_performance_monitor); }
 int config_live_movesync_log(void) { return SDL_GetAtomicInt(&live_movesync_log); }
 int config_live_movesync_enabled(void) { return SDL_GetAtomicInt(&live_movesync_enabled); }
 void config_store_loaded(const Config *c) {
+    diag_performance_monitor_set(c->performance_monitor != 0);
     diag_detailed_log_set(c->detailed_log != 0);
     hitch_detailed_log_set(c->detailed_log != 0);
     publish_live(c, !have_saved);

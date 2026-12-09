@@ -15,6 +15,8 @@ void diag_start(void);
 // Extra diagnostic lines are opt-in. The setting is published atomically and can change while the game runs.
 void diag_detailed_log_set(bool enabled);
 bool diag_detailed_log_enabled(void);
+void diag_performance_monitor_set(bool enabled);
+bool diag_performance_monitor_enabled(void);
 void diag_log_detail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // BCn texture decode accounting for DetailedLog's periodic GPU/CPU comparison.
 void diag_bc_decode_record(bool gpu, uint64_t source_bytes, uint64_t output_bytes, uint64_t cpu_ns);

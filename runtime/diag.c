@@ -21,6 +21,7 @@ extern char **environ;
 
 static uint64_t g_start_ns;
 static atomic_bool g_detailed_log;
+static atomic_bool g_performance_monitor;
 
 typedef struct {
     _Atomic uint64_t count, source_bytes, output_bytes, cpu_ns, cpu_max;
@@ -41,6 +42,14 @@ void diag_detailed_log_set(bool enabled) {
 }
 bool diag_detailed_log_enabled(void) {
     return atomic_load_explicit(&g_detailed_log, memory_order_acquire);
+}
+void diag_performance_monitor_set(bool enabled) {
+    bool previous = atomic_exchange_explicit(&g_performance_monitor, enabled, memory_order_acq_rel);
+    if (previous != enabled)
+        LOG("[diag] performance monitor %s\n", enabled ? "enabled" : "disabled");
+}
+bool diag_performance_monitor_enabled(void) {
+    return atomic_load_explicit(&g_performance_monitor, memory_order_acquire);
 }
 void diag_log_detail(const char *fmt, ...) {
     if (!diag_detailed_log_enabled() || !fmt) return;
@@ -194,6 +203,8 @@ void diag_log_settings(void) {
     LOG("[settings] %d of %d settings not the defaults\n", n, g_nsettings);
     LOG("[diag] DetailedLog: %s (event-based diagnostics and sampled subsystem summaries)\n",
         diag_detailed_log_enabled() ? "enabled" : "disabled");
+    LOG("[diag] PerformanceMonitor: %s (30 s performance summaries; 60 s thermal/clock samples)\n",
+        diag_performance_monitor_enabled() ? "enabled" : "disabled");
     // the variables that change the runtime's ways (MHGU_*: a test build's env.txt, a desktop's environment): where a
     // switch's value came from when it is not the default or the GPU family's rule the [perf] lines name
     Lines e = {.title = "the environment's MHGU_ variables"};

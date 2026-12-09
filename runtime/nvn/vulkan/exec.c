@@ -9851,7 +9851,8 @@ void backend_execute(uint64_t handle) {
     }
     if (vk_frame_counter() != frame) {  // (the first submission of each frame: the longest gap is a stutter)
         if (frame_t && now - frame_t > stat_frame_max) stat_frame_max = now - frame_t;
-        if (diag_detailed_log_enabled() && frame_t) diag_frame_interval(now - frame_t);  // (the minute's percentiles, below: runtime/diag.c)
+        if ((diag_detailed_log_enabled() || diag_performance_monitor_enabled()) && frame_t)
+            diag_frame_interval(now - frame_t);  // (the minute's percentiles, below: runtime/diag.c)
         frame = vk_frame_counter(), frame_t = now;
     }
     // (1.0.1, without MHGU_VK_STATS: its counters are never reset then) once a minute, what the frames cost this thread
@@ -9882,6 +9883,88 @@ void backend_execute(uint64_t handle) {
         m_t = now, m_frame = vk_frame_counter(), m_exec = stat_exec_ns, m_wait = stat_wait_ns, m_vcw = stat_vc_whole_bytes;
         m_vcp = stat_vc_pages_bytes, m_vcfull = stat_vc_full, m_copy = stat_copy_bytes, m_tex = stat_img_bytes;
         m_compiles = compiles, m_skipped = stat_skip_prog + stat_skip_pipe, m_skipframes = stat_skip_frames;
+    }
+
+    static uint64_t pm_last;
+    static bool pm_started;
+    if (!diag_performance_monitor_enabled() || diag_detailed_log_enabled()) pm_started = false;
+    if (diag_performance_monitor_enabled() && !diag_detailed_log_enabled() && now - pm_last > 2000000000ull) {
+        pm_last = now;
+        extern uint64_t stat_tex_hashed, stat_tex_net, stat_tex_untracked, stat_tex_changed, stat_tex_streamed, stat_tex_samples;
+        static uint64_t pm_start, pm_last_frame, pm_last_image_bytes;
+        static uint64_t pm_frames, pm_exec_ns, pm_wait_ns, pm_upload_ns, pm_copy_bytes;
+        static uint64_t pm_vc_whole, pm_vc_pages, pm_image_bytes, pm_draws, pm_passes, pm_skipped, pm_compiles;
+        static uint64_t pm_frame_max;
+        uint64_t current_frame = vk_frame_counter();
+        if (!pm_started) {
+            pm_started = true;
+            pm_start = now;
+            pm_last_frame = current_frame;
+            pm_last_image_bytes = stat_img_bytes;
+        } else {
+            pm_frames += current_frame - pm_last_frame;
+            pm_last_frame = current_frame;
+            pm_exec_ns += stat_exec_ns;
+            pm_wait_ns += stat_wait_ns;
+            pm_upload_ns += stat_upload_ns;
+            pm_copy_bytes += stat_copy_bytes;
+            pm_vc_whole += stat_vc_whole_bytes;
+            pm_vc_pages += stat_vc_pages_bytes;
+            pm_image_bytes += stat_img_bytes - pm_last_image_bytes;
+            pm_last_image_bytes = stat_img_bytes;
+            pm_draws += stat_draws;
+            pm_passes += stat_passes;
+            pm_skipped += stat_skipped;
+            pm_compiles += (uint64_t)atomic_exchange(&stat_compiles, 0);
+            if (stat_frame_max > pm_frame_max) pm_frame_max = stat_frame_max;
+            if (now - pm_start >= 30000000000ull) {
+                char intervals[160];
+                diag_frame_summary(intervals, sizeof intervals);
+                double seconds = (now - pm_start) / 1e9;
+                double fps = seconds > 0 ? pm_frames / seconds : 0;
+                LOG("[perf-monitor] 30s (%s): %.1f FPS, %s; render CPU %.2f ms/frame, GPU wait %.2f ms/frame, "
+                    "upload %.2f ms/frame; %llu draws, %llu passes, %llu skipped, %llu shader/pipeline builds; "
+                    "vertex cache %.1f MB whole + %.1f MB pages, copied %.1f MB, image uploads %.1f MB, "
+                    "longest renderer frame %.1f ms\n",
+                    diag_clock(), fps, *intervals ? intervals : "no frame samples",
+                    pm_frames ? pm_exec_ns / 1e6 / pm_frames : 0,
+                    pm_frames ? pm_wait_ns / 1e6 / pm_frames : 0,
+                    pm_frames ? pm_upload_ns / 1e6 / pm_frames : 0,
+                    (unsigned long long)pm_draws, (unsigned long long)pm_passes, (unsigned long long)pm_skipped,
+                    (unsigned long long)pm_compiles, pm_vc_whole / 1048576.0, pm_vc_pages / 1048576.0,
+                    pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6);
+                pm_start = now;
+                pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
+                pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
+                pm_frame_max = 0;
+            }
+        }
+        // Reset the same cheap renderer counters used by Detailed Log, without emitting its per-2-second detail.
+        stat_vc_whole_bytes = stat_vc_pages_bytes = stat_vc_net_bytes = stat_gcopy_bytes = stat_vc_full = 0;
+        stat_tex_hashed = stat_tex_net = stat_tex_untracked = stat_tex_changed = stat_tex_streamed = stat_tex_samples = 0;
+        stat_ro_passes = stat_ro_left = stat_atlas_clear = stat_atlas_skipped = stat_fills = 0;
+        stat_prog_cached = stat_skip_prog = stat_skip_pipe = stat_skip_frames = stat_waited_ns = stat_waits = stat_rescued = stat_frame_max = 0;
+        stat_draws = stat_skipped = stat_passes = stat_noload = stat_dispatches = stat_snapshots = stat_a2c = 0;
+        stat_set_new = stat_set_reused = 0;
+        stat_exec_ns = stat_wait_ns = stat_copy_bytes = stat_upload_ns = stat_vc_hits = stat_vc_refresh = 0;
+        stat_check_n = 0;
+        stat_pipememo = stat_idx_bytes = stat_idx_shared = stat_lazy_scans = stat_dyn_binds = 0;
+        atomic_exchange(&stat_submits, 0);
+        for (int i = 0; i < W_SITES; i++) {
+            atomic_exchange(&stat_w_n[i], 0);
+            atomic_exchange(&stat_w_ns[i], 0);
+            atomic_exchange(&stat_w_drain[i], 0);
+        }
+        for (int i = 0; i < 3; i++) {
+            atomic_exchange(&stat_job_n[i], 0);
+            atomic_exchange(&stat_job_ns[i], 0);
+            atomic_exchange(&stat_job_max[i], 0);
+        }
+        atomic_exchange(&stat_lat_n, 0);
+        atomic_exchange(&stat_lat_ns, 0);
+        atomic_exchange(&stat_lat_max, 0);
+        atomic_exchange(&stat_pw_new, 0);
+        atomic_exchange(&stat_pw_known, 0);
     }
     if (diag_detailed_log_enabled() && now - last > 2000000000ull) {
         last = now;

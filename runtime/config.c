@@ -813,6 +813,11 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "DetailedLog = Off\n"
     "\n"
+    "; Low-overhead performance summaries, independent of DetailedLog.\n"
+    "; Samples renderer and CPU timing every few seconds, writes a summary every 30 seconds and thermal data every minute.\n"
+    "; Default: Off\n"
+    "PerformanceMonitor = Off\n"
+    "\n"
     "; Extra multiplayer moveset synchronization diagnostics, independent of DetailedLog.\n"
     "; Default: Off\n"
     "MoveSyncLog = Off\n"
@@ -1157,6 +1162,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Application", "ThanksShown", thanks_shown, false),  // (written as the thank-you closes: settings_panel.cpp)
     {"Application", "Updates", SET_CHOICE, F(updates), 0, 0, 0, "Off|never|0,On|ask|auto|automatic|1", NULL, false, ERR_UPDATES},
     ON_OFF("Application", "DetailedLog", detailed_log, false),
+    ON_OFF("Application", "PerformanceMonitor", performance_monitor, false),
     ON_OFF("Application", "MoveSyncLog", movesync_log, false),
     ON_OFF("Application", "MoveSync", movesync_enabled, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
