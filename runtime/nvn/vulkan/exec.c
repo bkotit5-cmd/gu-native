@@ -2320,13 +2320,14 @@ static void dump_pass(void) {
 // ================================================================== (debug) GPU profile: MHGU_CONTROL "gpuprof"
 // GPU timestamps between the passes (and MSAA resolves) of the next frame, logged in milliseconds by vk_gpuprof_frame.
 volatile int g_gpuprof_request;
+#define GPUPROF_QUERY_CAP 512u  // ReShade may use two timestamps per pass (up to 128 passes)
 static int gp_active, gp_n, gp_pass;
 static VkQueryPool gp_pool;
-static char gp_label[256][64];
-static bool gp_report[256];
+static char gp_label[GPUPROF_QUERY_CAP][64];
+static bool gp_report[GPUPROF_QUERY_CAP];
 
 static void gp_mark_ex(VkCommandBuffer cb, const char *label, bool report) {
-    if (!gp_active || !cb || gp_n >= 256) return;
+    if (!gp_active || !cb || gp_n >= GPUPROF_QUERY_CAP) return;
     uint32_t index = (uint32_t)gp_n;
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gp_pool, index);
     snprintf(gp_label[index], sizeof gp_label[0], "%s", label);
@@ -2349,7 +2350,7 @@ void vk_gpuprof_reshade_mark(VkCommandBuffer cb, const char *technique, const ch
 void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submission)
     if (gp_active) {
         gp_active = 0;
-        uint64_t t[256];
+        uint64_t t[GPUPROF_QUERY_CAP];
         if (gp_n > 1 && vkGetQueryPoolResults(g_vk.dev, gp_pool, 0, (uint32_t)gp_n, sizeof t, t, 8,
                                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) == VK_SUCCESS) {
             double per = g_vk.props.limits.timestampPeriod / 1e6;
@@ -2367,10 +2368,10 @@ void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submis
         g_gpuprof_request = 0;
         if (!gp_pool) {
             VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                                        .queryCount = 256};
+                                        .queryCount = GPUPROF_QUERY_CAP};
             VK_CHECK(vkCreateQueryPool(g_vk.dev, &qi, NULL, &gp_pool));
         }
-        vkCmdResetQueryPool(vk_cmd(), gp_pool, 0, 256);
+        vkCmdResetQueryPool(vk_cmd(), gp_pool, 0, GPUPROF_QUERY_CAP);
         gp_active = 1, gp_n = 0, gp_pass = 0;
         gp_mark("start");
     }
