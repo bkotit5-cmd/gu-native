@@ -70,7 +70,7 @@ Legend:
 | --- | --- | --- |
 | \`[hud]\` | On demand / Mixed | HUD draw/layout and pass information when a HUD trace or related diagnostic is active. |
 | \`[dump]\` | On demand | Render-pass/texture dump diagnostics when a capture/dump action is requested. |
-| \`[gpuprof]\` | On demand | Per-pass GPU timestamp profile when a GPU profiling capture is requested and timestamps are usable. |
+| \`[gpuprof]\` | On demand | One-frame GPU timestamp profile for Vulkan guest passes, selected internal operations and ReShade graphics/compute technique passes when requested and supported. |
 | \`[vk-pass-order]\` | On demand / Detailed | One-frame Vulkan pass-order trace when that trace is armed or Detailed Log capture requests it. |
 
 ## Runtime and developer diagnostics
