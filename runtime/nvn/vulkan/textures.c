@@ -783,7 +783,21 @@ static uint32_t pages_written(uint64_t addr, uint64_t size, uint32_t since) {
 static uint64_t hash_full(const uint8_t *p, uint64_t n) {
     uint64_t h0 = 0x9E3779B97F4A7C15ull ^ n, h1 = 0xC2B2AE3D27D4EB4Full, h2 = 0x165667B19E3779F9ull, h3 = 0x27D4EB2F165667C5ull;
     uint64_t i = 0;
-    for (; i + 32 <= n; i += 32) {
+    // Two 32-byte groups per iteration reduce loop/control overhead on the hot
+    // full-texture hash path. Each lane is updated in the same byte order as before.
+    for (; n - i >= 64; i += 64) {
+        uint64_t v[8];
+        memcpy(v, p + i, 64);
+        h0 = (h0 ^ v[0]) * 0x100000001B3ull; h0 ^= h0 >> 29;
+        h1 = (h1 ^ v[1]) * 0x100000001B3ull; h1 ^= h1 >> 29;
+        h2 = (h2 ^ v[2]) * 0x100000001B3ull; h2 ^= h2 >> 29;
+        h3 = (h3 ^ v[3]) * 0x100000001B3ull; h3 ^= h3 >> 29;
+        h0 = (h0 ^ v[4]) * 0x100000001B3ull; h0 ^= h0 >> 29;
+        h1 = (h1 ^ v[5]) * 0x100000001B3ull; h1 ^= h1 >> 29;
+        h2 = (h2 ^ v[6]) * 0x100000001B3ull; h2 ^= h2 >> 29;
+        h3 = (h3 ^ v[7]) * 0x100000001B3ull; h3 ^= h3 >> 29;
+    }
+    for (; n - i >= 32; i += 32) {
         uint64_t v[4];
         memcpy(v, p + i, 32);
         h0 = (h0 ^ v[0]) * 0x100000001B3ull; h0 ^= h0 >> 29;
