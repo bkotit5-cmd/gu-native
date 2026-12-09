@@ -7,6 +7,7 @@
 #include "../hle.h"
 #include "../mods.h"
 #include "../config.h"
+#include "../diag.h"
 #include "net.h"
 
 #define FN_MOTION 0x0073a1dcu
@@ -69,6 +70,11 @@ enum { REJECT_NONE, REJECT_STALE_APPLIED, REJECT_DUPLICATE_PENDING, REJECT_OLDER
 static bool movesync_log_enabled(void) {
     return g_log_override_set ? g_log_override : config_live_movesync_log() != 0;
 }
+
+#define MOVESYNC_STATUS_LOG(...) do { \
+    if (diag_detailed_log_enabled()) diag_log_detail(__VA_ARGS__); \
+    else if (movesync_log_enabled()) LOG(__VA_ARGS__); \
+} while (0)
 
 static uint32_t new_session_nonce(void) {
     uint64_t seed = plat_now_ns();
@@ -222,9 +228,8 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
     const uint8_t *p = data;
     if (memcmp(p, MOTION_MAGIC, 4)) return;
     if (p[4] != MOTION_VERSION) {
-        if (movesync_log_enabled())
-            LOG("[movesync] peer protocol mismatch (local=%u peer=%u); both clients must use the same MoveSync build\n",
-                MOTION_VERSION, p[4]);
+        MOVESYNC_STATUS_LOG("[movesync] peer protocol mismatch (local=%u peer=%u); both clients must use the same MoveSync build\n",
+                             MOTION_VERSION, p[4]);
         return;
     }
     uint8_t kind = p[5], slot = p[6];
@@ -545,7 +550,7 @@ void movesync_init(void) {
     g_log_override = log && atoi(log) != 0;
     bool has_mods = false;
     if (!mods_movesync_fingerprint(g_fingerprint, &has_mods, movesync_log_enabled())) {
-        LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
+        MOVESYNC_STATUS_LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
         return;
     }
     if (!has_mods) {
@@ -558,24 +563,24 @@ void movesync_init(void) {
 
     uint32_t word = LD32(FN_MOTION);
     if (word != FN_MOTION_WORD && word != FN_HOOK_WORD) {
-        LOG("[movesync] motion hook address %08x has unexpected instruction %08x; visual sync disabled\n",
-            FN_MOTION, word);
+        MOVESYNC_STATUS_LOG("[movesync] motion hook address %08x has unexpected instruction %08x; visual sync disabled\n",
+                             FN_MOTION, word);
         g_has_mods = false;
         return;
     }
     uint32_t hook = hle_register("movesync:motion", motion_play);
     if (!fnhook_set_outer(FN_MOTION, hook)) {
-        LOG("[movesync] could not install the motion hook at %08x; visual sync disabled\n", FN_MOTION);
+        MOVESYNC_STATUS_LOG("[movesync] could not install the motion hook at %08x; visual sync disabled\n", FN_MOTION);
         g_has_mods = false;
         return;
     }
     if (!fnhook_set_observer(FN_MOTION, motion_observe_original)) {
         fnhook_set_outer(FN_MOTION, 0);
-        LOG("[movesync] could not install the final-motion observer at %08x; visual sync disabled\n", FN_MOTION);
+        MOVESYNC_STATUS_LOG("[movesync] could not install the final-motion observer at %08x; visual sync disabled\n", FN_MOTION);
         g_has_mods = false;
         return;
     }
     __atomic_store_n(&g_initialized, true, __ATOMIC_RELEASE);
-    LOG("[movesync] ready (protocol %u, UDP port %u); waiting for peers with an identical move-mod fingerprint\n",
-        MOTION_VERSION, MOTION_PORT);
+    MOVESYNC_STATUS_LOG("[movesync] ready (protocol %u, UDP port %u); waiting for peers with an identical move-mod fingerprint\n",
+                         MOTION_VERSION, MOTION_PORT);
 }
