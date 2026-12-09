@@ -17,14 +17,14 @@ The setting is saved in `mhgurecomp.ini` as:
 PerformanceMonitor = Off
 ```
 
-Default: Off. Enable it when collecting a normal-game performance log; keep Detailed Log off unless investigating a specific subsystem or error.
+Default: Off. Enable it when collecting a normal-game performance log; keep Detailed Log off unless investigating a specific subsystem or error. `gpuprof` is a separate one-frame capture and requires Detailed Log to be active.
 
 Note: a device or Android kernel may deny access to some clock sysfs nodes. Unavailable frequencies are reported as `?`, not inferred.
 
 
 ## GPU execution-time profiling
 
-To request a one-shot capture, append a line containing `gpuprof` to the file named by the `MHGU_CONTROL` environment variable while the game is running. The host-control parser recognizes this command and arms the next-frame profiler. The resulting `[gpuprof]` entries are written to the normal runtime log.
+To request a one-shot capture, enable Detailed Log and append a line containing `gpuprof` to the file named by the `MHGU_CONTROL` environment variable while the game is running. The host-control parser ignores this command while Detailed Log is off. The resulting `[gpuprof]` entries are written through the Detailed Log channel, never the always-on normal log.
 
 The Vulkan renderer also contains a separate one-frame GPU timestamp profiler requested through the `MHGU_CONTROL` command `gpuprof`. It marks guest render-pass boundaries, selected internal operations such as resolves, MSAA expansion, PS1 colour conversion and FSR1, and now each ReShade graphics/compute pass with its technique/pass name. The device/window rendering path can also add a pass marker. Results are written as `[gpuprof]` lines for the captured frame.
 
