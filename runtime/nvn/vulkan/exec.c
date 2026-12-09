@@ -835,14 +835,21 @@ static bool memory_short(uint64_t now) {
     if (now < next) return shrt;
     next = now + 2000000000ull;
     FILE *f = fopen("/proc/meminfo", "re");
-    if (!f) return shrt = false;
+    if (!f) return shrt;  // no fresh reading: keep the last known pressure state
     char line[128];
     long kb = -1;
     while (fgets(line, sizeof line, f))
         if (!strncmp(line, "MemAvailable:", 13)) { kb = atol(line + 13); break; }
     fclose(f);
-    shrt = kb >= 0 && (uint64_t)kb < limit_kb;
-    if (shrt && !said) LOG("[vk] memory short (%ld MB available): idle staging and vertex cache memory goes at once\n", kb >> 10);
+    if (kb >= 0) {
+        shrt = (uint64_t)kb < limit_kb;
+        static bool reported;
+        if (shrt != reported) {
+            reported = shrt;
+            vk_tex_decode_cache_pressure(shrt);
+        }
+    }
+    if (shrt && !said) LOG("[vk] memory short (%ld MB available): idle staging, vertex cache and decoded CPU cache memory is reclaimed\n", kb >> 10);
     said |= shrt;
     return shrt;
 }
@@ -854,9 +861,11 @@ static void staging_trim(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("MHGU_VK_STAGING_TRIM"); on = !e || atoi(e) != 0; }
     uint64_t now = plat_now_ns();
-    if (!on || (now < next && !trim_now) || nchunks <= 1) return;
+    if (!on || (now < next && !trim_now)) return;
     next = now + 1000000000ull;
-    uint64_t done = vk_completed_seq(), freed = 0, idle = trim_now ? 0 : memory_short(now) ? 2000000000ull : STAGING_IDLE_NS;
+    bool shrt = memory_short(now);  // also reclaims the decoded CPU cache when no staging chunk can be trimmed
+    if (nchunks <= 1) return;
+    uint64_t done = vk_completed_seq(), freed = 0, idle = trim_now ? 0 : shrt ? 2000000000ull : STAGING_IDLE_NS;
     int n = 0;
     for (int i = nchunks - 1; i >= 0 && nchunks > 1; i--) {
         Chunk *c = &chunks[i];
