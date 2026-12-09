@@ -27,8 +27,11 @@ Additional commits in parent order:
 - `e0e03fa271414ed365ff5cf1f02b4dc85dc6a9e0` — Restore ASTC source formatting while retaining worker implementation.
 - `5d31ced10c68de1b3d74adb4725a45b8ebda88de` — Add portable ASTC worker dependencies.
 - `8cbbee2896648e22c0ed76c05cc823cdab51a056` — Document ASTC decode worker memory policy.
+- `bd1264bec6347085ce5aa8e8643578a944b82c54` — Update optimization status for parallel ASTC decoding.
+- `65813619ed5c5a68748532551a14795fc992b3de` — Make ASTC worker override initialization thread-safe.
+- `e2c4d19887c31196db7216c1beae823fe7715ee6` — Clarify CPU decode upload memory trade-off.
 
-Latest branch source at this snapshot: `8cbbee2896648e22c0ed76c05cc823cdab51a056`. All changes in this continuation target only `feature/runtime-performance-optimization`; `main` and other branches were not changed.
+Latest runtime-source snapshot: `e2c4d19887c31196db7216c1beae823fe7715ee6`. This status file will be committed separately; all changes target only `feature/runtime-performance-optimization`, with `main` and other branches untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -86,7 +89,7 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 
 The software ASTC LDR decoder now shares independent block rows across a bounded persistent worker pool when an image contains at least 4,096 ASTC blocks. It uses up to three auxiliary workers plus the calling thread, claims two block rows at a time, and writes complete blocks directly to the final RGBA output. Only clipped right/bottom edge blocks use a small per-call stack buffer. Small images stay on the caller thread, and a concurrent decode that cannot acquire the pool runs on its own caller instead of waiting for the pool. Set `MHGU_ASTC_SERIAL=1` to force serial operation for A/B comparison.
 
-The block decoder itself, format mapping, sRGB handling and error-block output were not changed. This source-level implementation has not been compiled, pixel-compared against the serial path, or benchmarked on Android/Mali or Windows/Intel UHD. The worker threshold and row-chunk size therefore remain unvalidated tuning values, not proven performance wins.
+The block decoder itself, format mapping, sRGB handling and error-block output were not changed. Worker-override initialization uses `pthread_once` so concurrent first callers do not race while reading the environment setting. A previous device capability log reported native ASTC support on the Poco X8 Pro; on that device this CPU fallback optimization should remain inactive when the driver exposes the required native ASTC sampling features. Its main relevance is a device/driver that lacks those features (potentially the Windows/Intel UHD path). This source-level implementation has not been compiled, pixel-compared against the serial path, or benchmarked on Android/Mali or Windows/Intel UHD. The worker threshold and row-chunk size therefore remain unvalidated tuning values, not proven performance wins.
 
 ## Additional verification
 
@@ -115,6 +118,8 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 |---|---|
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
+| ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
+| ASTC serial-vs-parallel pixel equivalence | Not run |
 | Isolated C hash equivalence harness | 170/170 tested sizes passed |
 | Android debug build | Not run |
 | Windows build | Not run |
@@ -135,7 +140,7 @@ No build or GitHub Actions workflow was started. No render scale, resolution, MS
 3. Re-test slot allocation and descriptor lifetime under allocation pressure and over-one-hour sessions on both platforms.
 4. Verify all Detailed Log / Performance Monitor / MoveSync Log combinations in a fresh session.
 5. Run two-device MoveSync tests and verify visible remote animation correctness.
-6. Benchmark texture decode/upload and cold/warm shader/pipeline paths.
+6. Benchmark BC and ASTC texture decode/upload, including ASTC serial (`MHGU_ASTC_SERIAL=1`) versus parallel on every ASTC footprint and edge-size combinations, then cold/warm shader/pipeline paths.
 7. Profile Mali GPU and ReShade/GLSL passes at fixed user-selected settings.
 8. Run thermal, memory-pressure and long-session checks at 30/60/90/120 FPS.
 
