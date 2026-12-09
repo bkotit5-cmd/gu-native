@@ -21,8 +21,9 @@ Additional commits in parent order:
 - `7a07bbddb604e35c363e41c5d009d2e59f7356a8` — Keep texture allocator failures in the normal log.
 - `48851acfe581464378f7133d4b02dad279d23122` — Log rejected stale and duplicate MoveSync packets.
 - `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef` — Preserve unknown descriptors during full texture slot sweep.
+- `0c21fec83c9ec6a4aac4c38cfa897033cf56bf11` — Document runtime optimization status and validation gaps (documentation-only snapshot).
 
-Latest audited branch head for this snapshot: `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef`. No other branch or `main` was changed.
+Latest runtime-source head represented by this audit: `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef`; the subsequent `0c21fec` commit only adds status documentation, README links and log-prefix documentation. No other branch or `main` was changed.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
