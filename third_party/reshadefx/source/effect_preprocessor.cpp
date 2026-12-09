@@ -7,6 +7,9 @@
 #include "effect_preprocessor.hpp"
 #include <limits>
 #include <cstdio> // fclose, fopen, fread, fseek
+#ifdef _WIN32
+	#include <share.h> // _SH_DENYWR for _wfsopen
+#endif
 #include <cassert>
 #include <algorithm> // std::find_if
 
@@ -68,7 +71,7 @@ static bool read_file(const std::filesystem::path &path, std::string &file_data)
 #ifndef _WIN32
 	FILE *const file = fopen(path.c_str(), "rb");
 #else
-	FILE *const file = _wfsopen(path.c_str(), L"rb", SH_DENYWR);
+	FILE *const file = _wfsopen(path.c_str(), L"rb", _SH_DENYWR);
 #endif
 	if (file == nullptr)
 		return false;
