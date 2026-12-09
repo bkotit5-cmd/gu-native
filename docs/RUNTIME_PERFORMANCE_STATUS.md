@@ -34,8 +34,14 @@ Additional commits in parent order:
 - `677d9f8fe6ff9820ad305ba2cfc674033b2587b3` — Tidy ASTC worker configuration section.
 - `64ccf800bb7ec6f2e733e256a8bad0a762d43510` — Clarify CPU decode upload memory trade-off comment.
 - `835f8528280cf5600fa6dcbc4e2f3fbf5998217a` — Document CPU-side GPU wait and one-frame GPU profiler.
+- `2bac2a7c0f19a4e86baf70c9e98688f181d60ac6` — Clarify ASTC guest capability versus native Vulkan fallback.
+- `4c05041c6b69d9588d3b5623c41521a7e73bcd66` — Add per-technique ReShade GPU timestamp markers.
+- `52b0e1ce4eaeda92ff260fcdc851388e62b03f98` — Instrument ReShade graphics and compute GPU pass timings.
+- `6c97e9731ef8e5f9c0f9ae2c63c8c84a0846de4c` — Format GPU profiler marker reporting loop.
+- `92b7d9299d890488715f0216a84f09c5f66cc2c1` — Document per-technique ReShade GPU timestamps.
+- `c2f1902c6c15b6c037220714675bedcf5b0959d8` — Clarify ReShade pass labels in GPU profiler log reference.
 
-Latest runtime-source snapshot: `64ccf800bb7ec6f2e733e256a8bad0a762d43510`; `835f852` updates documentation only. Every change targets only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `6c97e9731ef8e5f9c0f9ae2c63c8c84a0846de4c`; later commits in this segment update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -85,13 +91,13 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 | D. GPU rendering / Mali | A one-frame Vulkan timestamp profiler already exists (`MHGU_CONTROL` request `gpuprof`): it marks render-pass boundaries, resolves, selected MSAA/PS1/FSR operations and an explicit window-pass marker. No target-device capture/profile was available. | Capture on Mali-G720 and Intel UHD, interpret pass timings alongside CPU wait and submission costs, then investigate GPU utilization/fill-rate/bandwidth at fixed 30/60/90/120 FPS without changing visual settings. |
 | E. Vulkan memory allocation | Texture descriptor generation/lifetime guard and serialized finalization are in source. | Android/Windows long-session allocation/free, fragmentation, resource reuse, GPU memory growth, UAF and leak checks. |
 | F. ASTC / BC6H / BC7 | GPU BC compute remains BC1–BC5 only. BC6H and BC7 remain CPU-decoded. ASTC remains CPU LDR decode, now parallelized for large images; this is not an ASTC GPU decoder and does not add ASTC HDR support. | Verify BC6H/BC7 and ASTC fallback pixel/visual equivalence, fallback frequency, CPU/GPU costs and memory on Mali and Intel UHD. |
-| G. ReShade / GLSL | Vulkan pass timestamps and a window/device pass marker exist, but complete label coverage for every ReShade technique and custom GLSL effect is not confirmed. | Capture per-technique/pass timing, extra render-target/depth cost, copy/sync costs and same-scene comparison. Do not alter user presets. |
+| G. ReShade / GLSL | Source now marks every executed ReShade graphics and compute pass with its technique/pass name in the one-frame `gpuprof` path. Compute markers are omitted if the device does not expose timestamp support for compute+graphics. The separate non-ReShade GLSL path is not yet instrumented/verified. | Collect actual captures; confirm the correct pass labels and query ordering, then measure extra render-target/depth cost, copy/sync costs and same-scene comparisons. Do not alter user presets. |
 | H. Thermal / FPS stability | Android performance-monitor and thermal sampling code exists; this work has not changed FPS or thermal policy. | Cold-to-hot sessions, thermal throttling, frame-time percentiles and stable 30/60/90/120 FPS runs. |
 | I. Memory pressure / long session | Decoded texture cache and RAM-pressure cleanup exist; texture lifetime diagnostics have been strengthened. | Android/Windows sessions over one hour, process/GPU memory trends, cleanup, allocator exhaustion and corruption checks. |
 
 ## Existing Vulkan GPU timestamp profiler
 
-The source already has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at render-pass ends and selected operation boundaries (resolve, MSAA expansion, PS1 15-bit colour and FSR1); a device/window pass can provide its own marker. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time spent inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. Whether every ReShade/GLSL pass receives a useful label still needs verification from a capture.
+The source has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at guest render-pass ends and selected boundaries (resolve, MSAA expansion, PS1 15-bit colour, FSR1 and the device/window image). This branch now adds paired begin/end timestamps around each ReShade graphics and compute pass; the silent begin point is used to measure that pass alone, and the end point prints a label containing its technique and pass name. Compute markers require `timestampComputeAndGraphics`. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. The non-ReShade GLSL path has not been instrumented by this change.
 
 ## ASTC large-image CPU decode change
 
@@ -127,7 +133,8 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
-| Vulkan GPU timestamp profiler source path | Present in source; no target-device capture collected |
+| Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
+| ReShade graphics/compute pass timestamp markers | Added to source; no build or target-driver capture collected |
 | ASTC serial-vs-parallel pixel equivalence | Not run |
 | Isolated C hash equivalence harness | 170/170 tested sizes passed |
 | Android debug build | Not run |
@@ -150,7 +157,7 @@ No build or GitHub Actions workflow was started. No render scale, resolution, MS
 4. Verify all Detailed Log / Performance Monitor / MoveSync Log combinations in a fresh session.
 5. Run two-device MoveSync tests and verify visible remote animation correctness.
 6. Benchmark BC and ASTC texture decode/upload, including ASTC serial (`MHGU_ASTC_SERIAL=1`) versus parallel on every ASTC footprint and edge-size combinations, then cold/warm shader/pipeline paths.
-7. Use the one-frame `gpuprof` capture for GPU pass timing on Mali/Intel UHD; separately verify ReShade/GLSL label coverage, then compare at fixed user-selected settings.
+7. Use the one-frame `gpuprof` capture for guest and per-ReShade-pass GPU timing on Mali/Intel UHD; separately instrument/verify the non-ReShade GLSL path, then compare at fixed user-selected settings.
 8. Run thermal, memory-pressure and long-session checks at 30/60/90/120 FPS.
 
 Update this ledger only when corresponding build, log, benchmark or runtime evidence exists.
