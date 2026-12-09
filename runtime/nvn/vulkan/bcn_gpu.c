@@ -364,8 +364,14 @@ bool vk_bcn_gpu_decode(VkCommandBuffer cb, int kind, const uint8_t *src, uint32_
     }
 
     if (linear && stride) {
-        for (uint32_t y = 0; y < block_rows; y++)
-            memcpy((uint8_t *)blocks.ptr + (size_t)y * source_row, src + (uint64_t)y * stride, (size_t)source_row);
+        if (stride == source_row) {
+            // Tightly packed rows are one contiguous range; avoid a per-row copy loop.
+            memcpy(blocks.ptr, src, (size_t)source_size);
+        } else {
+            for (uint32_t y = 0; y < block_rows; y++)
+                memcpy((uint8_t *)blocks.ptr + (size_t)y * source_row,
+                       src + (uint64_t)y * stride, (size_t)source_row);
+        }
     } else {
         tegra_deswizzle(src, blocks.ptr, blocks_wide, block_rows, 1, bcn_block_bytes(kind),
                         block_height_log2, block_depth_log2);
