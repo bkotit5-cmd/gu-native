@@ -145,7 +145,7 @@ static size_t texslot_alive_hash(uint64_t id) {
     return (size_t)id & (TEXSLOT_ALIVE_CAP - 1);
 }
 
-static bool texslot_alive_set(uint64_t id, bool live, bool create) {
+static bool texslot_alive_set(uint64_t id, bool live, bool create, bool trace_finalize) {
     if (!id || (id & TEXSLOT_ALIVE_FLAG)) return false;
     uint64_t wanted = id | (live ? TEXSLOT_ALIVE_FLAG : 0);
     size_t start = texslot_alive_hash(id);
@@ -165,9 +165,13 @@ static bool texslot_alive_set(uint64_t id, bool live, bool create) {
                 uint64_t expected = state;
                 if (atomic_compare_exchange_strong_explicit(&a->state, &expected, wanted,
                                                             memory_order_acq_rel, memory_order_acquire)) {
-                    atomic_store_explicit(&a->finalize_sequence, nvn_texslot_event_sequence(), memory_order_relaxed);
-                    atomic_store_explicit(&a->finalize_uptime_ns, nvn_texslot_uptime_ns(), memory_order_relaxed);
-                    atomic_store_explicit(&a->finalize_thread, kernel_current_thread_handle(), memory_order_release);
+                    // The live bit is required by the allocator even with Detailed Log OFF.
+                    // The event/time/thread payload is diagnostic-only and is collected on opt-in.
+                    if (trace_finalize) {
+                        atomic_store_explicit(&a->finalize_sequence, nvn_texslot_event_sequence(), memory_order_relaxed);
+                        atomic_store_explicit(&a->finalize_uptime_ns, nvn_texslot_uptime_ns(), memory_order_relaxed);
+                        atomic_store_explicit(&a->finalize_thread, kernel_current_thread_handle(), memory_order_release);
+                    }
                 }
             }
             return true;
@@ -823,7 +827,7 @@ NVN(nvnTextureInitialize) {
     NvnTexture *t = texture_from_builder(A(1));
     t->screenshot = g_nvn_making_screenshot;
     // Generation liveness is runtime correctness state, not diagnostic history.
-    texslot_alive_set(t->debug_id, true, true);
+    texslot_alive_set(t->debug_id, true, true, false);
     if (nvn_texslot_diag_enabled()) {
         diag_log_detail("[texslot-life] CREATE texture_id=%llu texture=%p size=%ux%ux%u target=%u fmt=%#x thread=%x\n",
                         (unsigned long long)t->debug_id, (void *)t, t->width, t->height, t->depth,
@@ -839,8 +843,9 @@ NVN(nvnTextureInitialize) {
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
     if (t) {
-        texslot_alive_set(t->debug_id, false, false);
-        if (nvn_texslot_diag_enabled()) {
+        bool trace_lifecycle = nvn_texslot_diag_enabled();
+        texslot_alive_set(t->debug_id, false, false, trace_lifecycle);
+        if (trace_lifecycle) {
             bool live_now = true;
             uint64_t finalize_sequence = 0, finalize_uptime = 0;
             uint32_t finalize_thread = 0;
