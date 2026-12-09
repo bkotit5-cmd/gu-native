@@ -30,8 +30,12 @@ Additional commits in parent order:
 - `bd1264bec6347085ce5aa8e8643578a944b82c54` — Update optimization status for parallel ASTC decoding.
 - `65813619ed5c5a68748532551a14795fc992b3de` — Make ASTC worker override initialization thread-safe.
 - `e2c4d19887c31196db7216c1beae823fe7715ee6` — Clarify CPU decode upload memory trade-off.
+- `c72175a51c0eef257f8e83852588860c2294c964` — Record ASTC source review and outstanding validation.
+- `677d9f8fe6ff9820ad305ba2cfc674033b2587b3` — Tidy ASTC worker configuration section.
+- `64ccf800bb7ec6f2e733e256a8bad0a762d43510` — Clarify CPU decode upload memory trade-off comment.
+- `835f8528280cf5600fa6dcbc4e2f3fbf5998217a` — Document CPU-side GPU wait and one-frame GPU profiler.
 
-Latest runtime-source snapshot: `e2c4d19887c31196db7216c1beae823fe7715ee6`. This status file will be committed separately; all changes target only `feature/runtime-performance-optimization`, with `main` and other branches untouched.
+Latest runtime-source snapshot: `64ccf800bb7ec6f2e733e256a8bad0a762d43510`; `835f852` updates documentation only. Every change targets only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -78,12 +82,16 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 | A. CPU texture decoding | BC1–BC7 CPU decoder; up to three auxiliary workers for large BC jobs; aligned BC output writes directly to final storage. ASTC LDR decode now uses up to three auxiliary workers plus the caller for images of at least 4,096 ASTC blocks. Workers claim two block rows and write full blocks directly to final output; clipped edge blocks use bounded stack scratch. `MHGU_ASTC_SERIAL=1` disables the ASTC worker pool for comparison. | Android/Mali and Windows benchmarks for small/large textures, serial-vs-parallel pixel equivalence across all ASTC footprints and edge dimensions, CPU load, temporary RAM and area-transition stutter. |
 | B. Texture upload | Band-based texture work, staging copy and upload-worker paths exist; dynamic texture change detection hashes data before copying. | Upload size/frequency, staging reuse, synchronization stalls, frame-time spikes and bandwidth on both targets. |
 | C. Shader compilation | SPIR-V disk cache and per-thread shader compiler exist; shader/pipeline queue node reuse and synchronization changes are present. | Cold/warm area entry, repeated shader/pipeline builds, cache invalidation and multi-thread stress. |
-| D. GPU rendering / Mali | Vulkan renderer and pass diagnostics exist. No comprehensive Mali-G720 per-pass, fragment or bandwidth profile was available. | GPU utilization, pass timestamps, submission/sync cost at fixed 30/60/90/120 FPS without changing visual settings. |
+| D. GPU rendering / Mali | A one-frame Vulkan timestamp profiler already exists (`MHGU_CONTROL` request `gpuprof`): it marks render-pass boundaries, resolves, selected MSAA/PS1/FSR operations and an explicit window-pass marker. No target-device capture/profile was available. | Capture on Mali-G720 and Intel UHD, interpret pass timings alongside CPU wait and submission costs, then investigate GPU utilization/fill-rate/bandwidth at fixed 30/60/90/120 FPS without changing visual settings. |
 | E. Vulkan memory allocation | Texture descriptor generation/lifetime guard and serialized finalization are in source. | Android/Windows long-session allocation/free, fragmentation, resource reuse, GPU memory growth, UAF and leak checks. |
 | F. ASTC / BC6H / BC7 | GPU BC compute remains BC1–BC5 only. BC6H and BC7 remain CPU-decoded. ASTC remains CPU LDR decode, now parallelized for large images; this is not an ASTC GPU decoder and does not add ASTC HDR support. | Verify BC6H/BC7 and ASTC fallback pixel/visual equivalence, fallback frequency, CPU/GPU costs and memory on Mali and Intel UHD. |
-| G. ReShade / GLSL | ReShade and GLSL paths and pass diagnostics exist. | Per-technique/pass timing, extra render-target/depth cost, copy/sync costs and same-scene comparison. Do not alter user presets. |
+| G. ReShade / GLSL | Vulkan pass timestamps and a window/device pass marker exist, but complete label coverage for every ReShade technique and custom GLSL effect is not confirmed. | Capture per-technique/pass timing, extra render-target/depth cost, copy/sync costs and same-scene comparison. Do not alter user presets. |
 | H. Thermal / FPS stability | Android performance-monitor and thermal sampling code exists; this work has not changed FPS or thermal policy. | Cold-to-hot sessions, thermal throttling, frame-time percentiles and stable 30/60/90/120 FPS runs. |
 | I. Memory pressure / long session | Decoded texture cache and RAM-pressure cleanup exist; texture lifetime diagnostics have been strengthened. | Android/Windows sessions over one hour, process/GPU memory trends, cleanup, allocator exhaustion and corruption checks. |
+
+## Existing Vulkan GPU timestamp profiler
+
+The source already has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at render-pass ends and selected operation boundaries (resolve, MSAA expansion, PS1 15-bit colour and FSR1); a device/window pass can provide its own marker. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time spent inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. Whether every ReShade/GLSL pass receives a useful label still needs verification from a capture.
 
 ## ASTC large-image CPU decode change
 
@@ -119,6 +127,7 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
+| Vulkan GPU timestamp profiler source path | Present in source; no target-device capture collected |
 | ASTC serial-vs-parallel pixel equivalence | Not run |
 | Isolated C hash equivalence harness | 170/170 tested sizes passed |
 | Android debug build | Not run |
@@ -141,7 +150,7 @@ No build or GitHub Actions workflow was started. No render scale, resolution, MS
 4. Verify all Detailed Log / Performance Monitor / MoveSync Log combinations in a fresh session.
 5. Run two-device MoveSync tests and verify visible remote animation correctness.
 6. Benchmark BC and ASTC texture decode/upload, including ASTC serial (`MHGU_ASTC_SERIAL=1`) versus parallel on every ASTC footprint and edge-size combinations, then cold/warm shader/pipeline paths.
-7. Profile Mali GPU and ReShade/GLSL passes at fixed user-selected settings.
+7. Use the one-frame `gpuprof` capture for GPU pass timing on Mali/Intel UHD; separately verify ReShade/GLSL label coverage, then compare at fixed user-selected settings.
 8. Run thermal, memory-pressure and long-session checks at 30/60/90/120 FPS.
 
 Update this ledger only when corresponding build, log, benchmark or runtime evidence exists.
