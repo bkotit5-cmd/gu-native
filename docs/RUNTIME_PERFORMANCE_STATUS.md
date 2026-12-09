@@ -43,10 +43,10 @@ Additional commits in parent order:
 - `978b641daf54a73493be9d37300162f8e7cade40` — Bind ReShade GPU timestamps to the executing command buffer.
 - `825c41402561294dc856255ee02f743e76c0f029` — Pass the active command buffer to ReShade GPU markers.
 - `ffb2213f1236605cdfd5410a83bdd81a7ee5c753` — Expand GPU profiler query capacity for ReShade pass pairs.
-- `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc` — Name ASTC decode workers for performance diagnostics.
-- `518ab12ed53416326b7fe948c1e7e12e651a815b` — Reserve paired query slots for ReShade pass timing.
 - `bc1233de3b80172a6c1c466789938631f1e9b1ca` — Document one-shot MHGU_CONTROL GPU profiler invocation.
+- `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc` — Name ASTC decode workers for performance diagnostics.
 - `a8f27ba6bd153c8bb5657708a925aa690372172a` — Update ASTC worker diagnostics/status.
+- `518ab12ed53416326b7fe948c1e7e12e651a815b` — Reserve paired query slots for ReShade pass timing.
 
 Latest runtime-source snapshot: `518ab12ed53416326b7fe948c1e7e12e651a815b`. Later listed commits update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
