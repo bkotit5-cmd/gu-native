@@ -15,6 +15,8 @@ This repository is a fork of [KHORNE's gu-native](https://github.com/khorne-hub/
 - [Current application menu](#current-application-menu)
 - [Touch controls and controllers](#touch-controls-and-controllers)
 - [Graphics, audio and performance](#graphics-audio-and-performance)
+  - [Runtime performance status and validation checklist](docs/RUNTIME_PERFORMANCE_STATUS.md)
+  - [Performance Monitor guide](docs/PERFORMANCE_MONITOR.md)
 - [Custom GLSL and ReShade shaders](#custom-glsl-and-reshade-shaders)
   - [ReShade preset creation guide (this README)](#complete-reshade-preset-creation-guide)
   - [Extended ReShade technical guide](docs/USER_RESHADE_GUIDE.md)
@@ -25,6 +27,7 @@ This repository is a fork of [KHORNE's gu-native](https://github.com/khorne-hub/
 - [Mods, cheats and extra content](#mods-cheats-and-extra-content)
 - [Forge 2.0.0 plugin support](#forge-200-plugin-support)
 - [Multiplayer and lag compensation](#multiplayer-and-lag-compensation)
+  - [MoveSync animation synchronization guide](docs/MULTIPLAYER_MOVESET_SYNC.md)
 - [Saves, verification and the on-device builder](#saves-verification-and-the-on-device-builder)
 - [Detailed Log and diagnostics](#detailed-log-and-diagnostics)
   - [Normal vs Detailed Log guide](docs/LOGGING_GUIDE.md)
@@ -138,7 +141,7 @@ The renderer uses Vulkan. It probes device capabilities and logs relevant GPU fe
 
 Some game textures use BCn or ASTC compression. When the GPU cannot sample the required format, the renderer now attempts a Vulkan compute decoder for **BC1–BC5** and uploads the decoded result. If compute setup, device limits or buffer allocation prevent that path, the existing CPU decoder remains the fallback. **BC6H and BC7 remain CPU-decoded**; ASTC fallback is also unchanged. The expanded image still uses more memory than the compressed source, and compute decoding must be measured on the target GPU rather than assumed to improve every workload. The bounded CPU decoded-pixel cache is 64 MiB by default (`MHGU_TEX_DECODE_CACHE_MB`, 0–256 MiB). On Android, when system `MemAvailable` falls below `MHGU_LOWMEM_MB` (350 MiB by default), the cache is cleared and new entries are temporarily disabled; caching resumes after memory recovers. Detailed Log reports these transitions under `[tex-cache]`. For tightly packed linear inputs, the CPU fallback now decodes directly from guest memory without an intermediate source copy, and the BC compute path bulk-copies the packed input into its staging buffer. Padded or block-linear layouts keep their existing conversion paths. The CPU BC fallback also writes aligned textures directly into their final output and bypasses the extra per-block channel buffers for native R8/RG8 BC4/BC5 output. The ASTC fallback decodes full blocks directly into the final image using its row stride; only partial edge blocks use a temporary block buffer. The full texture hash now processes 64-byte batches while preserving the previous hash result, and shader/pipeline queues recycle completed job nodes to reduce repeated allocator traffic during shader prewarm and area loads.
 
-The runtime also includes texture upload workers, Vulkan resource tracking and NVN texture-slot protection. These systems are intended to improve robustness and make texture-related stalls or resource problems easier to diagnose. Their effect must be measured on the target device.
+The runtime also includes texture upload workers, Vulkan resource tracking and NVN texture-slot protection. These systems are intended to improve robustness and make texture-related stalls or resource problems easier to diagnose. Their effect must be measured on the target device. The current source-audit results, failure evidence, commit history and required device tests are tracked in the [runtime performance status and validation checklist](docs/RUNTIME_PERFORMANCE_STATUS.md). For the independent 30-second monitor, see the [Performance Monitor guide](docs/PERFORMANCE_MONITOR.md).
 
 ### Audio output timing
 
@@ -545,7 +548,7 @@ The HLE heap ends at `0x08000000`. The game's own heap begins separately at `HEA
 
 ## Multiplayer and lag compensation
 
-Multiplayer options include local-network play, internet hubs, supported crossplay modes, hub discovery, chat and friends features. Networking depends on compatible game versions and the selected backend.
+Multiplayer options include local-network play, internet hubs, supported crossplay modes, hub discovery, chat and friends features. Networking depends on compatible game versions and the selected backend. The optional MoveSync animation path and its two-device validation procedure are documented in the [MoveSync guide](docs/MULTIPLAYER_MOVESET_SYNC.md); animation synchronization is not considered verified until both clients display the modded motion correctly.
 
 The default internet hub is a community-operated service, not a service operated by this repository's maintainers. A hub server can see the connecting player's IP address. Review the online notice and connect only to servers you trust.
 
