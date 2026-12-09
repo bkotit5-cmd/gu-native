@@ -22,7 +22,7 @@ The feature has its own **System > Your game > Move Sync** On/Off setting. It is
 
 ## Matching mods are required
 
-A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting content, in effective mod load order.
+A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting content, in effective mod load order. Both clients must also run the same MoveSync protocol; protocol 3 is not compatible with protocol 2 builds.
 
 The fingerprint automatically includes only the standard hunter move data:
 - Player command ARC assets
@@ -62,7 +62,7 @@ Enable **System > Your game > MoveSync log** to record each local fingerprint co
 
 A useful two-player test is:
 
-1. Install the exact same versions of the moveset mod and its dependencies on both clients.
+1. Install the same MHGU Recomp build (MoveSync protocol 3) and the exact same versions of the moveset mod and its dependencies on both clients.
 2. Join the same quest or hub and confirm both clients log that the peer has matching move mods.
 3. Perform each custom move on player 1 and check the remote hunter on player 2, then reverse roles.
 4. Repeat with a changed mod file or disabled mod. The clients should report a fingerprint mismatch and leave normal multiplayer behavior unchanged.
