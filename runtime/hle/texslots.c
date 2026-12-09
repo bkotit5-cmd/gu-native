@@ -286,7 +286,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
     if (fn == FN_TEX_ALLOC && (int)c->r[0] == 0) {
         static _Atomic uint64_t alloc_failures;
         uint64_t failure = atomic_fetch_add_explicit(&alloc_failures, 1, memory_order_relaxed) + 1;
-        if (texslot_log_powered(failure, 8)) {
+        if (diag_detailed_log_enabled() && texslot_log_powered(failure, 8)) {
             uint64_t taken = 0;
             uint32_t nonempty_words = 0;
             for (uint32_t i = 0; i < 256; i++) {
