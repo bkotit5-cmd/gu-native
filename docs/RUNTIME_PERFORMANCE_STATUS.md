@@ -60,8 +60,9 @@ Additional commits in parent order:
 - `fb093db63d3d7230bfad825fa13eaf5ca8081e8f` — Clarify ASTC decode summary worker-pool metric.
 - `185dec4f4e6c7c317532cbf30c2897d65146a9cc` — Route nonfatal MoveSync setup status through opt-in diagnostics.
 - `1e26e1de8692901075b14df43460f06c38b92e8d` — Keep nonfatal MoveSync fingerprint errors out of default normal log.
+- `692650545686c9d4876944b58190412165d6e02b` — Skip nonfatal allocator diagnostic work when Detailed Log is off.
 
-Latest runtime-source snapshot: `1e26e1de8692901075b14df43460f06c38b92e8d`; later commits in this section update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `692650545686c9d4876944b58190412165d6e02b`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -81,7 +82,7 @@ No matching new Android log was present in the inspected Library or `important` 
 - Renderer lookups validate the independent texture-liveness table before dereferencing descriptor pointers. Confirmed-finalized or unverified entries are not dereferenced; the existing black dummy fallback is used and a bounded `[vk] skipped texture descriptor` diagnostic records handle, stage, pool slot and generation ID only when Detailed Log is enabled.
 - A thread-local positive lookup cache uses a global liveness epoch to avoid repeated liveness-table scans for unchanged live bindings.
 - The allocator live-slot sweep now examines the full 8,192-bit bitmap, not just 64 candidates. Only confirmed liveness result `0` is reusable; live and unknown/in-progress entries are conservatively preserved.
-- Nonfatal texture-view/type mismatch context, skipped stale/unverified descriptor warnings and `[texslots:error]` allocator-slot failure context are all routed through `diag_log_detail()` and are suppressed when Detailed Log is Off. Fatal renderer/application errors continue to use the normal log.
+- Nonfatal texture-view/type mismatch context, skipped stale/unverified descriptor warnings and `[texslots:error]` allocator-slot failure context are all routed through `diag_log_detail()` and are suppressed when Detailed Log is Off. Bitmap occupancy and allocator context are not collected for that warning while Detailed Log is Off. Fatal renderer/application errors continue to use the normal log.
 
 These changes improve source-level lifetime protection and diagnosis. The black-world issue, Windows allocator failure and crash remain **unresolved pending post-change builds and runtime tests** on Android/Mali and Windows/Intel UHD.
 
@@ -95,7 +96,7 @@ The settings/source audit confirms the UI order:
 
 The three stored settings are separate. Performance Monitor has its own 30-second summary path when Detailed Log is off; richer Detailed Log renderer output takes precedence when Detailed Log is on. The one-frame `gpuprof` request is ignored unless Detailed Log is active, and all `[gpuprof]` output uses the Detailed Log channel. MoveSync Log is intentionally independent of Detailed Log, defaults to Off, and supports the `MHGU_LOG_MOVESYNC=1` override.
 
-MoveSync packet-level diagnostics (fingerprint components, packet rejection, TX/RX, wait/apply and handshake traces) remain a separate opt-in channel behind MoveSync Log. Nonfatal setup/fingerprint/hook status uses Detailed Log when it is active; with Detailed Log Off, those status messages appear only when MoveSync Log is explicitly enabled. With both switches Off, no nonfatal MoveSync diagnostic is written to the always-on normal log. The MoveSync Log remains independent rather than being merged into Detailed Log.
+MoveSync packet-level diagnostics (fingerprint components, packet rejection, TX/RX, wait/apply and handshake traces) remain a separate opt-in channel behind MoveSync Log. Nonfatal setup/fingerprint/hook status uses Detailed Log when it is active; with Detailed Log Off, those status messages appear only when MoveSync Log is explicitly enabled. With both switches Off, no nonfatal MoveSync diagnostic is written to the always-on normal log. Performance Monitor also remains its own opt-in source of 30-second performance summaries when Detailed Log is Off. These separate switches are retained rather than merged into Detailed Log.
 
 The settings matrix has been checked against source/config/UI wiring only. It has not been exercised as a runtime test across all combinations.
 
@@ -150,7 +151,7 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 |---|---|
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
-| Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync retains its separate opt-in toggle |
+| Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync and Performance Monitor retain their separate opt-in toggles |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
 | ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
