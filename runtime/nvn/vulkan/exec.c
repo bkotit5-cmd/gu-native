@@ -5760,7 +5760,7 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
             uint32_t count = atomic_fetch_add_explicit(&skipped_stale_descriptors, 1, memory_order_relaxed) + 1;
             if (count <= 16 || (count & (count - 1)) == 0) {
                 uint64_t id = __atomic_load_n(&e->texture_id, __ATOMIC_ACQUIRE);
-                LOG("[vk] skipped texture descriptor: status=%s stage=%d shader_slot=%d handle=%016llx "
+                diag_log_detail("[vk] skipped texture descriptor: status=%s stage=%d shader_slot=%d handle=%016llx "
                     "pool_slot=%u texture_id=%llu; black dummy view bound\n",
                     live_state < 0 ? "unverified" : "finalized", stage, slot,
                     (unsigned long long)h, tic, (unsigned long long)id);
