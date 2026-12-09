@@ -6,6 +6,7 @@
 // endpoints for that partition only (as astcenc and the spec's LDR profile do).
 #include "astc.h"
 
+#include "../diag.h"
 #include "../platform.h"
 
 #include <pthread.h>
@@ -617,6 +618,55 @@ static void astc_workers_start(void) {
     if (!astc_pool.started) astc_pool.started = -1;
 }
 
+typedef struct {
+    atomic_uint_fast64_t calls, parallel_calls, compressed_bytes, output_bytes, blocks, decode_ns, max_ns;
+    atomic_uint_fast64_t last_report_ns;
+} AstcDecodeStats;
+static AstcDecodeStats astc_stats;
+
+static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t bx, uint32_t by,
+                                     uint64_t decode_ns, bool parallel) {
+    if (!diag_detailed_log_enabled()) return;
+    uint64_t block_count = (uint64_t)bx * by;
+    atomic_fetch_add_explicit(&astc_stats.calls, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.parallel_calls, parallel ? 1 : 0, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.compressed_bytes, block_count * 16, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.output_bytes, (uint64_t)width * height * 4, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.blocks, block_count, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.decode_ns, decode_ns, memory_order_relaxed);
+    uint64_t maximum = atomic_load_explicit(&astc_stats.max_ns, memory_order_relaxed);
+    while (decode_ns > maximum &&
+           !atomic_compare_exchange_weak_explicit(&astc_stats.max_ns, &maximum, decode_ns,
+                                                  memory_order_relaxed, memory_order_relaxed)) {}
+
+    uint64_t now = plat_now_ns();
+    uint64_t last = atomic_load_explicit(&astc_stats.last_report_ns, memory_order_relaxed);
+    if (!last) {
+        (void)atomic_compare_exchange_strong_explicit(&astc_stats.last_report_ns, &last, now,
+                                                       memory_order_relaxed, memory_order_relaxed);
+        return;
+    }
+    if (now < last || now - last < 60000000000ull) return;
+    if (!atomic_compare_exchange_strong_explicit(&astc_stats.last_report_ns, &last, now,
+                                                 memory_order_relaxed, memory_order_relaxed)) return;
+
+    uint64_t calls = atomic_exchange_explicit(&astc_stats.calls, 0, memory_order_relaxed);
+    uint64_t parallel_calls = atomic_exchange_explicit(&astc_stats.parallel_calls, 0, memory_order_relaxed);
+    uint64_t compressed = atomic_exchange_explicit(&astc_stats.compressed_bytes, 0, memory_order_relaxed);
+    uint64_t output = atomic_exchange_explicit(&astc_stats.output_bytes, 0, memory_order_relaxed);
+    uint64_t blocks = atomic_exchange_explicit(&astc_stats.blocks, 0, memory_order_relaxed);
+    uint64_t total_ns = atomic_exchange_explicit(&astc_stats.decode_ns, 0, memory_order_relaxed);
+    uint64_t max_ns = atomic_exchange_explicit(&astc_stats.max_ns, 0, memory_order_relaxed);
+    double seconds = (now - last) / 1e9;
+    diag_log_detail("[tex] ASTC CPU decode %.0fs: %llu image(s), %llu blocks, %.2f MiB compressed -> %.2f MiB RGBA; "
+                    "avg %.3f/max %.3f ms, parallel %llu, caller-only %llu\\n",
+                    seconds, (unsigned long long)calls, (unsigned long long)blocks,
+                    compressed / 1048576.0, output / 1048576.0,
+                    calls ? total_ns / 1e6 / calls : 0.0, max_ns / 1e6,
+                    (unsigned long long)parallel_calls,
+                    (unsigned long long)(calls - (parallel_calls < calls ? parallel_calls : calls)));
+}
+
 static pthread_once_t astc_decode_config_once = PTHREAD_ONCE_INIT;
 static bool astc_decode_serial;
 
@@ -633,6 +683,8 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
         .srgb = srgb
     };
     atomic_init(&job.next, 0);
+    bool detail = diag_detailed_log_enabled();
+    uint64_t decode_start_ns = detail ? plat_now_ns() : 0;
 
     // Thread creation/synchronization costs more than it saves for small images. A busy
     // concurrent caller falls back to its own rows instead of waiting on the pool.
@@ -641,6 +693,7 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
                     pthread_mutex_trylock(&astc_pool.one) == 0;
     if (!parallel) {
         astc_decode_rows(&job);
+        if (detail) astc_decode_stats_record(width, height, job.bx, job.by, plat_now_ns() - decode_start_ns, false);
         return;
     }
 
@@ -661,4 +714,5 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
         pthread_mutex_unlock(&astc_pool.mu);
     }
     pthread_mutex_unlock(&astc_pool.one);
+    if (detail) astc_decode_stats_record(width, height, job.bx, job.by, plat_now_ns() - decode_start_ns, astc_pool.started > 0);
 }
