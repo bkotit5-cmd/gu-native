@@ -1961,7 +1961,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
             uint64_t uptime = nvn_texslot_uptime_ns();
             uint64_t age_ms = history && uptime >= slot.register_uptime_ns
                 ? (uptime - slot.register_uptime_ns) / 1000000ull : 0;
-            LOG("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
+            diag_log_detail("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
                 "guest_pool=%08x host_pool=%p descriptor_slot=%u entry=%p entry_texture=%p history_texture=%p view_texture=%p "
                 "guest_thread=%x texture=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d gpu_owned=%u dynamic=%u "
                 "history=%u entry_matches_history=%u texture_id=%llu live=%d live_known=%u finalize_event=%llu "
@@ -2012,7 +2012,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
         }
     } else {
         static int nlog;
-        if (nlog++ < 30) LOG("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n",
+        if (nlog++ < 30) diag_log_detail("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n",
                              want, have, t->width, t->height, t->depth, t->target, t->format, b->layers);
     }
     return vk_dummy_view(want_textype);
