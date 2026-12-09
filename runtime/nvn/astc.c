@@ -608,6 +608,12 @@ static void astc_workers_start(void) {
     if (!astc_pool.started) astc_pool.started = -1;
 }
 
+static pthread_once_t astc_decode_config_once = PTHREAD_ONCE_INIT;
+static bool astc_decode_serial;
+
+static void astc_decode_config_init(void) {
+    astc_decode_serial = getenv("MHGU_ASTC_SERIAL") != NULL;
+}
 void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
                      bool srgb, uint8_t *rgba_out) {
     if (!blocks || !rgba_out || !width || !height || bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
@@ -620,9 +626,8 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
 
     // Thread creation/synchronization costs more than it saves for small images. A busy
     // concurrent caller falls back to its own rows instead of waiting on the pool.
-    static int serial = -1;
-    if (serial < 0) serial = getenv("MHGU_ASTC_SERIAL") != NULL;
-    bool parallel = !serial && (uint64_t)job.bx * job.by >= ASTC_BIG_BLOCKS &&
+    pthread_once(&astc_decode_config_once, astc_decode_config_init);
+    bool parallel = !astc_decode_serial && (uint64_t)job.bx * job.by >= ASTC_BIG_BLOCKS &&
                     pthread_mutex_trylock(&astc_pool.one) == 0;
     if (!parallel) {
         astc_decode_rows(&job);
