@@ -112,9 +112,8 @@ static int g_log = -1;
 
 // Recovered from the supplied MHGW APK's ARM64 huntaids_frame: three 16-bit values
 // read through weapon_hunter(), separate from the monster status block.
+// Stable candidate HP field; max HP, recoverable HP and stamina are validated separately below.
 #define HUNTER_HP             0x13d6u
-#define HUNTER_RECOVERABLE_HP 0x13d8u
-#define HUNTER_STAMINA        0x13dau
 #define HUNTER_STATUS_MAX     150
 #define HUNTER_HEAL_FLASH_NS  650000000ull
 #define QUEST_PHASE_OFFSET     0x50u
