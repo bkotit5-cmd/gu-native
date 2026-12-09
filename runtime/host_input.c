@@ -327,7 +327,10 @@ static void control_poll(void) {
                 continue;
             }
 #endif
-            if (!strcmp(cmd, "gpuprof")) { extern volatile int g_gpuprof_request; g_gpuprof_request = 1; continue; }
+            if (!strcmp(cmd, "gpuprof")) {
+                if (diag_detailed_log_enabled()) { extern volatile int g_gpuprof_request; g_gpuprof_request = 1; }
+                continue;
+            }
             if (!strcmp(cmd, "colour")) {  // colour <hue> <temperature> <tint> <brightness> <contrast> <saturation> <gamma>:
                 int v[7] = {0};            // the colour filter as if set in the menu (tests: runtime/colour_filter.h);
                 int n = sscanf(line, "%*s %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
