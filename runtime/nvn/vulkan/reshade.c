@@ -30,6 +30,7 @@ extern TexBackend *vk_present_depth_texture(void);
 extern const char *vk_present_depth_status(void);
 extern uint32_t vk_present_depth_level(void);
 extern uint32_t vk_present_depth_layer(void);
+extern void vk_gpuprof_reshade_mark(const char *technique, const char *pass, bool compute, bool begin);
 
 #define RESHADE_MAX_BINDINGS 96
 #define RESHADE_MAX_SAMPLERS 96
@@ -4935,8 +4936,10 @@ static bool execute_compute_pass(VkCommandBuffer cb, ReshadePass *pass,
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pass->pipeline);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pass->layout,
                             0, 3, sets, 0, NULL);
+    vk_gpuprof_reshade_mark(pass->technique_name, pass->pass_name, true, true);
     vkCmdDispatch(cb, pass->dispatch_x, pass->dispatch_y, pass->dispatch_z);
     vk_full_barrier(cb);
+    vk_gpuprof_reshade_mark(pass->technique_name, pass->pass_name, true, false);
 
     if (pass->generate_mipmaps) {
         for (size_t i = 0; i < pass->storage_binding_count; ++i) {
@@ -5182,6 +5185,7 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
         .renderArea = {{0, 0}, {output->width, output->height}}
     };
     vk_full_barrier(cb);
+    vk_gpuprof_reshade_mark(pass->technique_name, pass->pass_name, false, true);
     vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pass->pipeline);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pass->layout,
@@ -5192,6 +5196,7 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
     vkCmdSetScissor(cb, 0, 1, &scissor);
     vkCmdDraw(cb, pass->vertex_count, 1, 0, 0);
     vkCmdEndRenderPass(cb);
+    vk_gpuprof_reshade_mark(pass->technique_name, pass->pass_name, false, false);
     vk_full_barrier(cb);
 
     if (pass->generate_mipmaps) {
