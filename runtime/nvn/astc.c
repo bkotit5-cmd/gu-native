@@ -6,7 +6,14 @@
 // endpoints for that partition only (as astcenc and the spec's LDR profile do).
 #include "astc.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <SDL3/SDL_cpuinfo.h>
+#endif
 
 // Quantization levels QUANT_2 .. QUANT_256 (index 0..20): bits / trits / quints per level.
 static const uint8_t q_bits[21]   = {1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8};
