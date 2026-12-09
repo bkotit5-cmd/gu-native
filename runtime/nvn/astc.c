@@ -659,7 +659,7 @@ static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t b
     uint64_t max_ns = atomic_exchange_explicit(&astc_stats.max_ns, 0, memory_order_relaxed);
     double seconds = (now - last) / 1e9;
     diag_log_detail("[tex] ASTC CPU decode %.0fs: %llu image(s), %llu blocks, %.2f MiB compressed -> %.2f MiB RGBA; "
-                    "avg %.3f/max %.3f ms, parallel %llu, caller-only %llu\\n",
+                    "avg %.3f/max %.3f ms, parallel %llu, caller-only %llu\n",
                     seconds, (unsigned long long)calls, (unsigned long long)blocks,
                     compressed / 1048576.0, output / 1048576.0,
                     calls ? total_ns / 1e6 / calls : 0.0, max_ns / 1e6,
