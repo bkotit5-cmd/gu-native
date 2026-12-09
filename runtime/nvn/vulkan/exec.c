@@ -861,10 +861,10 @@ static void staging_trim(void) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("MHGU_VK_STAGING_TRIM"); on = !e || atoi(e) != 0; }
     uint64_t now = plat_now_ns();
-    if (!on || (now < next && !trim_now)) return;
+    if (now < next && !trim_now) return;
     next = now + 1000000000ull;
-    bool shrt = memory_short(now);  // also reclaims the decoded CPU cache when no staging chunk can be trimmed
-    if (nchunks <= 1) return;
+    bool shrt = memory_short(now);  // also reclaims the decoded CPU cache when staging trimming is disabled
+    if (!on || nchunks <= 1) return;
     uint64_t done = vk_completed_seq(), freed = 0, idle = trim_now ? 0 : shrt ? 2000000000ull : STAGING_IDLE_NS;
     int n = 0;
     for (int i = nchunks - 1; i >= 0 && nchunks > 1; i--) {
