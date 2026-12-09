@@ -363,13 +363,18 @@ static bool unpack_endpoints(int cem, const uint8_t *v, int e0[4], int e1[4]) {
 
 // ---- block ----
 
-static void fill_error(uint8_t *out, int texels) {
-    for (int i = 0; i < texels; i++) {
-        out[4 * i + 0] = 0xFF; out[4 * i + 1] = 0x00; out[4 * i + 2] = 0xFF; out[4 * i + 3] = 0xFF;
+static void fill_error(uint8_t *out, uint32_t bw, uint32_t bh, uint32_t out_stride) {
+    for (uint32_t y = 0; y < bh; y++) {
+        uint8_t *row = out + (size_t)y * out_stride;
+        for (uint32_t x = 0; x < bw; x++) {
+            row[4 * x + 0] = 0xFF; row[4 * x + 1] = 0x00;
+            row[4 * x + 2] = 0xFF; row[4 * x + 3] = 0xFF;
+        }
     }
 }
 
-bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
+static bool astc_decode_block_stride(const uint8_t block[16], uint32_t bw, uint32_t bh,
+                                     bool srgb, uint8_t *out, uint32_t out_stride) {
     if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return false;  // not an ASTC 2D footprint
     int texels = (int)(bw * bh);
     Bits128 b = {load64(block), load64(block + 8)};
@@ -383,7 +388,9 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
         bool all_ones = s0 == 0x1FFF && s1 == 0x1FFF && t0 == 0x1FFF && t1 == 0x1FFF;
         if ((s0 >= s1 || t0 >= t1) && !all_ones) goto error;
         uint8_t c[4] = {block[9], block[11], block[13], block[15]};  // top 8 bits of the UNORM16s
-        for (int i = 0; i < texels; i++) memcpy(out + 4 * i, c, 4);
+        for (uint32_t y = 0; y < bh; y++)
+            for (uint32_t x = 0; x < bw; x++)
+                memcpy(out + (size_t)y * out_stride + (size_t)x * 4, c, 4);
         return true;
     }
 
@@ -476,8 +483,8 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
     if (pcount > 1) part_init(&ps, (int)(b.lo >> 13 & 0x3FF), pcount);
     int small = texels < 32;
 
-    uint8_t *o = out;
     for (uint32_t y = 0; y < bh; y++) {
+        uint8_t *o = out + (size_t)y * out_stride;
         for (uint32_t x = 0; x < bw; x++, o += 4) {
             int fs = xf[x], ft = yf[y];
             int w11 = (fs * ft + 8) >> 4, w10 = fs - w11, w01 = ft - w11, w00 = 16 - fs - ft + w11;
@@ -498,8 +505,12 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
     return true;
 
 error:
-    fill_error(out, texels);
+    fill_error(out, bw, bh, out_stride);
     return false;
+}
+
+bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
+    return astc_decode_block_stride(block, bw, bh, srgb, out, bw * 4);
 }
 
 void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
@@ -512,10 +523,12 @@ void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uin
             const uint8_t *src = blocks + 16 * ((size_t)j * bx + i);
             uint32_t x0 = i * bw, y0 = j * bh;
             uint32_t cw = width - x0 < bw ? width - x0 : bw, ch = height - y0 < bh ? height - y0 : bh;
-            // decode in place when the block's rows are contiguous in the output
-            uint8_t *dst = width == bw && ch == bh ? rgba_out + (size_t)y0 * width * 4 : tmp;
-            astc_decode_block(src, bw, bh, srgb, dst);
-            if (dst == tmp) {
+            // Full blocks write directly into their final image position; only right/bottom edge blocks need clipping.
+            bool full_block = cw == bw && ch == bh;
+            uint8_t *dst = full_block ? rgba_out + ((size_t)y0 * width + x0) * 4 : tmp;
+            uint32_t dst_stride = full_block ? width * 4 : bw * 4;
+            astc_decode_block_stride(src, bw, bh, srgb, dst, dst_stride);
+            if (!full_block) {
                 for (uint32_t y = 0; y < ch; y++)
                     memcpy(rgba_out + ((size_t)(y0 + y) * width + x0) * 4, tmp + y * bw * 4, cw * 4);
             }
