@@ -123,16 +123,19 @@ static uint64_t keep_live_slots(Cpu *c) {
     uint32_t obj = c->r[0], first = LD32(obj + SLOT_FIRST), cur = LD32(obj + SLOT_TEXLAST) & 255;
     uint64_t kept = 0;
     bool diag = nvn_texslot_diag_enabled();
-    for (int guard = 0; guard < 64; guard++) {
+    // Scan the complete bitmap. Stopping after an arbitrary number of live entries could leave the next
+    // still-live descriptor unprotected for the game's allocator.
+    for (uint32_t guard = 0; guard < 8192; guard++) {
         uint32_t w = (cur + 1) & 255;
         while (w != cur && LD32(obj + SLOT_TEXBITS + 4 * w) == 0xffffffffu) w = (w + 1) & 255;
         if (w == cur) return kept;
         uint32_t word = LD32(obj + SLOT_TEXBITS + 4 * w), bit = (uint32_t)__builtin_ctz(~word);
         int slot = (int)(first + w * 32 + bit);
-        NvnTexture *t = nvn_texture_slot(obj + SLOT_POOL, slot);
-        if (!t) return kept;
-
         int live = nvn_texture_slot_liveness(obj + SLOT_POOL, slot);
+        // A missing pointer is not enough to prove that the entry is empty: the descriptor may be
+        // mid-registration (sequence odd) or its liveness identity may be unavailable. Only live==0
+        // is a safe reuse decision.
+        NvnTexture *t = nvn_texture_slot(obj + SLOT_POOL, slot);
         if (live == 0) {
             // Descriptor entry still contains a pointer, but its generation has been finalized.
             // Leave its bit clear so the game's original allocator can safely reuse this exact slot.
@@ -144,7 +147,7 @@ static uint64_t keep_live_slots(Cpu *c) {
             return kept;
         }
 
-        // live > 0 or unknown (< 0): preserve conservatively as before.
+        // live > 0 or unknown (< 0): preserve conservatively, even when the pointer snapshot is NULL.
         static _Atomic uint64_t nlogged;
         uint64_t n = atomic_fetch_add_explicit(&nlogged, 1, memory_order_relaxed) + 1;
         if (diag && texslot_log_powered(n, 64)) {
