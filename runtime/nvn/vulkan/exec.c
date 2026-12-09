@@ -2358,12 +2358,12 @@ void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submis
             double per = g_vk.props.limits.timestampPeriod / 1e6;
             bool ok = t[gp_n - 1] > t[0];
             for (int i = 1; i < gp_n; i++) ok = ok && t[i] >= t[i - 1];
-            if (!ok) LOG("[gpuprof] no usable timestamps this frame: ask again\n");
+            if (!ok) diag_log_detail("[gpuprof] no usable timestamps this frame: ask again\n");
             for (int i = 1; ok && i < gp_n; i++) {
                 if (gp_report[i])
-                    LOG("[gpuprof] %7.3f ms  %s\n", (t[i] - t[i - 1]) * per, gp_label[i]);
+                    diag_log_detail("[gpuprof] %7.3f ms  %s\n", (t[i] - t[i - 1]) * per, gp_label[i]);
             }
-            if (ok) LOG("[gpuprof] %7.3f ms  frame\n", (t[gp_n - 1] - t[0]) * per);
+            if (ok) diag_log_detail("[gpuprof] %7.3f ms  frame\n", (t[gp_n - 1] - t[0]) * per);
         }
     }
     if (g_gpuprof_request) {
