@@ -2323,14 +2323,28 @@ volatile int g_gpuprof_request;
 static int gp_active, gp_n, gp_pass;
 static VkQueryPool gp_pool;
 static char gp_label[256][64];
+static bool gp_report[256];
 
-static void gp_mark(const char *label) {
+static void gp_mark_ex(const char *label, bool report) {
     if (!gp_active || gp_n >= 256) return;
-    vkCmdWriteTimestamp(vk_cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gp_pool, (uint32_t)gp_n);
-    snprintf(gp_label[gp_n++], sizeof gp_label[0], "%s", label);
+    uint32_t index = (uint32_t)gp_n;
+    vkCmdWriteTimestamp(vk_cmd(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, gp_pool, index);
+    snprintf(gp_label[index], sizeof gp_label[0], "%s", label);
+    gp_report[index] = report;
+    gp_n++;
 }
 
+static void gp_mark(const char *label) { gp_mark_ex(label, true); }
+
 void vk_gpuprof_mark(const char *label) { gp_mark(label); }  // (device.c: the window image's pass)
+
+void vk_gpuprof_reshade_mark(const char *technique, const char *pass, bool compute, bool begin) {
+    if (!gp_active || (compute && !g_vk.props.limits.timestampComputeAndGraphics)) return;
+    char label[64];
+    snprintf(label, sizeof label, "ReShade %c %.21s/%.21s", compute ? 'C' : 'G',
+             technique ? technique : "?", pass ? pass : "?");
+    gp_mark_ex(label, !begin);  // only the end marker emits a duration (begin->end)
+}
 
 void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submission)
     if (gp_active) {
@@ -2342,7 +2356,7 @@ void vk_gpuprof_frame(void) {  // (device.c, after each presented frame's submis
             bool ok = t[gp_n - 1] > t[0];
             for (int i = 1; i < gp_n; i++) ok = ok && t[i] >= t[i - 1];
             if (!ok) LOG("[gpuprof] no usable timestamps this frame: ask again\n");
-            for (int i = 1; ok && i < gp_n; i++) LOG("[gpuprof] %7.3f ms  %s\n", (t[i] - t[i - 1]) * per, gp_label[i]);
+            for (int i = 1; ok && i < gp_n; i++) if (gp_report[i]) LOG("[gpuprof] %7.3f ms  %s\n", (t[i] - t[i - 1]) * per, gp_label[i]);
             if (ok) LOG("[gpuprof] %7.3f ms  frame\n", (t[gp_n - 1] - t[0]) * per);
         }
     }
