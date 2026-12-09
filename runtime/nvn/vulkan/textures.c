@@ -1057,14 +1057,23 @@ static void run_job(const UpJob *j) {
         return;
     }
     uint64_t row = (uint64_t)j->wb * j->bpb, n = (uint64_t)j->wb * j->hb * j->d;
-    uint8_t *lin = j->conv == CV_NONE ? j->dst : malloc(row * j->hb * j->d + 1);
+    // Tightly packed linear input is already in the decoder's expected layout: read it in place instead of
+    // allocating a temporary buffer and copying every compressed block. Padded linear and block-linear
+    // inputs still get a contiguous scratch buffer before conversion / decode.
+    bool direct_source = j->conv != CV_NONE && j->stride && j->stride == row;
+    bool own_lin = j->conv != CV_NONE && !direct_source;
+    uint8_t *lin = j->conv == CV_NONE ? j->dst
+                 : direct_source ? (uint8_t *)j->src
+                                 : malloc(row * j->hb * j->d + 1);
     if (!lin) {
         diag_log_detail("[tex] CPU decode skipped: temporary allocation failed (%ux%u, %llu source bytes)\n",
                         j->w, j->h, (unsigned long long)j->len);
         return;  // (out of memory: the level keeps what it had)
     }
-    if (j->stride) for (uint32_t y = 0; y < j->hb; y++) memcpy(lin + y * row, j->src + (uint64_t)y * j->stride, row);
-    else tegra_deswizzle(j->src, lin, j->wb, j->hb, j->d, j->bpb, j->bh, j->bd);
+    if (j->stride && lin != j->src)
+        for (uint32_t y = 0; y < j->hb; y++) memcpy(lin + y * row, j->src + (uint64_t)y * j->stride, row);
+    else if (!j->stride)
+        tegra_deswizzle(j->src, lin, j->wb, j->hb, j->d, j->bpb, j->bh, j->bd);
     if (j->conv == CV_RGB8) {
         uint8_t *o = j->dst;
         for (uint64_t i = 0; i < n; i++) { o[i * 4] = lin[i * 3]; o[i * 4 + 1] = lin[i * 3 + 1]; o[i * 4 + 2] = lin[i * 3 + 2]; o[i * 4 + 3] = 255; }
@@ -1073,7 +1082,7 @@ static void run_job(const UpJob *j) {
     } else if (j->conv == CV_ASTC) {
         astc_decode_ldr(lin, j->w, j->h, j->abw, j->abh, j->srgb, j->dst);
     }
-    if (lin != j->dst) free(lin);
+    if (own_lin) free(lin);
     uint64_t elapsed = (detail || cacheable) ? plat_now_ns() - detail_t0 : 0;
     if (cacheable) decoded_cache_put(j, cache_key, elapsed);
     if (software_decode && decoded_cache_budget) decoded_cache_report();
