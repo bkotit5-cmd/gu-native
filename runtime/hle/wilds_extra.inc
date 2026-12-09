@@ -101,7 +101,7 @@ static void wilds_extra_read(HunterHud *h, uint64_t now) {
     if (g_hunter_status_log &&
         (!last_raw_log || now < last_raw_log || now - last_raw_log >= 2000000000ull)) {
         LOG("[hunt/hud] raw hunter=%08x hp@13d6=%d hpA@13d8=%d hpB@13da=%d stamina@13e0=%.5f stamina@13e4=%.5f sPlayer=%08x playerBits=%04x playerId=%u weapon=%08x type=%u sharp=%u/%u\n",
-            hunter, hp, a, b, s0, s1, sp, player_bits, player_id, wpn, type, sharp_cur, sharp_max);
+            hunter, hp, a, b, s0, s1, sp, (unsigned)player_bits, (unsigned)player_id, wpn, type, sharp_cur, sharp_max);
         last_raw_log = now;
     }
 
