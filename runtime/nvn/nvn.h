@@ -85,6 +85,7 @@ typedef struct {
     NvnTexture *tex;
     NvnTextureView view;
     bool has_view;
+    uint64_t texture_id;  // generation-safe identity; never dereference tex to check slot liveness
 } NvnTexEntry;
 
 typedef struct NvnDescPool {

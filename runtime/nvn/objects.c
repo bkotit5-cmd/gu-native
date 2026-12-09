@@ -11,7 +11,7 @@
 #include "nvn.h"
 
 
-static uint64_t next_debug_id = 1;
+static _Atomic uint64_t next_debug_id = 1;
 
 #define TEXSLOT_HISTORY_CAP 16384u
 #define TEXSLOT_ALIVE_CAP   65536u
@@ -476,12 +476,19 @@ int nvn_texture_slot_liveness(uint32_t guest_pool, int id) {
     NvnDescPool *d = HOST(NvnDescPool, guest_pool);
     if (!d || !d->entries || id < 0 || id >= d->count) return -1;
     NvnTexEntry *entry = &((NvnTexEntry *)d->entries)[id];
-    NvnTexture *registered = entry->tex;
-    TexSlotSnapshot s;
-    if (!texslot_history_read(entry, &s)) return registered ? -1 : 0;
-    if ((uintptr_t)registered != s.texture) return -1;
-    if (!s.current_live_known) return -1;
-    return s.current_live ? 1 : 0;
+
+    // The pointer can remain in the descriptor after nvnTextureFinalize. Read it only as an identity,
+    // then consult the independently maintained generation table.
+    NvnTexture *registered = __atomic_load_n(&entry->tex, __ATOMIC_ACQUIRE);
+    if (!registered) return 0;
+    uint64_t texture_id = __atomic_load_n(&entry->texture_id, __ATOMIC_ACQUIRE);
+    if (!texture_id) return -1;
+    // A concurrent descriptor replacement makes this sample uncertain; keep the slot conservatively.
+    if (registered != __atomic_load_n(&entry->tex, __ATOMIC_ACQUIRE) ||
+        texture_id != __atomic_load_n(&entry->texture_id, __ATOMIC_ACQUIRE)) return -1;
+    bool live = false;
+    if (!texslot_alive_read(texture_id, &live, NULL, NULL, NULL)) return -1;
+    return live ? 1 : 0;
 }
 
 // ================================================================== device
@@ -681,7 +688,7 @@ NVN(nvnBufferInitialize) {
     G(uint64_t, A(0), 8) = pool;
     G(uint64_t, A(0), 0x10) = off;
     G(uint64_t, A(0), 0x18) = G(uint64_t, A(1), 0x18);
-    G(uint64_t, A(0), 0x20) = next_debug_id++;
+    G(uint64_t, A(0), 0x20) = atomic_fetch_add_explicit(&next_debug_id, 1, memory_order_relaxed);
     RET(1);
 }
 NVN(nvnBufferFinalize) { (void)c; }
@@ -806,7 +813,7 @@ static NvnTexture *texture_from_builder(uint64_t b) {
     t->pool_offset = G(uint64_t, b, 0x40);
     t->addr = t->pool ? t->pool->storage + t->pool_offset : 0;
     builder_layout(b, &t->layout);
-    t->debug_id = next_debug_id++;
+    t->debug_id = atomic_fetch_add_explicit(&next_debug_id, 1, memory_order_relaxed);
     return t;
 }
 
@@ -815,8 +822,9 @@ _Thread_local bool g_nvn_making_screenshot;
 NVN(nvnTextureInitialize) {
     NvnTexture *t = texture_from_builder(A(1));
     t->screenshot = g_nvn_making_screenshot;
+    // Generation liveness is runtime correctness state, not diagnostic history.
+    texslot_alive_set(t->debug_id, true, true);
     if (nvn_texslot_diag_enabled()) {
-        texslot_alive_set(t->debug_id, true, true);
         diag_log_detail("[texslot-life] CREATE texture_id=%llu texture=%p size=%ux%ux%u target=%u fmt=%#x thread=%x\n",
                         (unsigned long long)t->debug_id, (void *)t, t->width, t->height, t->depth,
                         t->target, t->format, kernel_current_thread_handle());
@@ -831,8 +839,8 @@ NVN(nvnTextureInitialize) {
 NVN(nvnTextureFinalize) {
     NvnTexture *t = HOST(NvnTexture, A(0));
     if (t) {
+        texslot_alive_set(t->debug_id, false, false);
         if (nvn_texslot_diag_enabled()) {
-            texslot_alive_set(t->debug_id, false, false);
             bool live_now = true;
             uint64_t finalize_sequence = 0, finalize_uptime = 0;
             uint32_t finalize_thread = 0;
@@ -1041,7 +1049,7 @@ NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id) {
     if (!guest_pool) return NULL;
     NvnDescPool *d = HOST(NvnDescPool, guest_pool);
     if (!d || !d->entries || id < 0 || id >= d->count) return NULL;
-    return ((NvnTexEntry *)d->entries)[id].tex;
+    return __atomic_load_n(&((NvnTexEntry *)d->entries)[id].tex, __ATOMIC_ACQUIRE);
 }
 
 static NvnDescPool *desc_pool_init(uint64_t guest, uint64_t pool, uint64_t off, int count, size_t entry, NvnDescPool **reg) {
@@ -1072,7 +1080,9 @@ static void register_texture(NvnArgs *na_) {
     if (id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
     NvnTexture *new_texture = HOST(NvnTexture, A(2));
-    e->tex = new_texture;
+    // Publish ID before pointer: an acquire reader that sees the new pointer also sees its generation.
+    __atomic_store_n(&e->texture_id, new_texture ? new_texture->debug_id : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&e->tex, new_texture, __ATOMIC_RELEASE);
     e->has_view = A(3) != 0;
     if (e->has_view) memcpy(&e->view, AP(3), sizeof e->view);
     texslot_history_register(e, d, (uint32_t)A(0), id, new_texture);

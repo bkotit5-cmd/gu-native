@@ -116,36 +116,47 @@ static void texslots_check_place(Cpu *c) {
     g_last_place_state = state;
 }
 
-// Before the game's texture search runs (under the lock): if the candidate bit is clear but the descriptor entry is
-// non-null, the existing safety rule sets the bit again and lets the search look elsewhere. A non-null pointer is
-// not, by itself, proof that the object is still live; Detailed Log records that distinction without changing this rule.
-// a texture in use never loses its slot to a new one.
+// Before the game's texture search runs (under the lock), preserve slots whose descriptor still points to a live
+// texture. A non-null descriptor pointer alone is insufficient: it may remain after nvnTextureFinalize.
+// Finalized descriptors are safe to reuse; unknown liveness is preserved conservatively.
 static uint64_t keep_live_slots(Cpu *c) {
     uint32_t obj = c->r[0], first = LD32(obj + SLOT_FIRST), cur = LD32(obj + SLOT_TEXLAST) & 255;
     uint64_t kept = 0;
+    bool diag = nvn_texslot_diag_enabled();
     for (int guard = 0; guard < 64; guard++) {
         uint32_t w = (cur + 1) & 255;
         while (w != cur && LD32(obj + SLOT_TEXBITS + 4 * w) == 0xffffffffu) w = (w + 1) & 255;
-        if (w == cur) return kept;  // (none free: the game's own answer)
+        if (w == cur) return kept;
         uint32_t word = LD32(obj + SLOT_TEXBITS + 4 * w), bit = (uint32_t)__builtin_ctz(~word);
         int slot = (int)(first + w * 32 + bit);
         NvnTexture *t = nvn_texture_slot(obj + SLOT_POOL, slot);
         if (!t) return kept;
-        static uint64_t nlogged;
-        uint64_t n = ++nlogged;
-        bool diag = nvn_texslot_diag_enabled();
+
+        int live = nvn_texture_slot_liveness(obj + SLOT_POOL, slot);
+        if (live == 0) {
+            // Descriptor entry still contains a pointer, but its generation has been finalized.
+            // Leave its bit clear so the game's original allocator can safely reuse this exact slot.
+            static _Atomic uint64_t stale_candidates;
+            uint64_t n = atomic_fetch_add_explicit(&stale_candidates, 1, memory_order_relaxed) + 1;
+            if (diag && texslot_log_powered(n, 8))
+                diag_log_detail("[texslots] finalized descriptor candidate slot=%d word=%u bit=%u; allow slot reuse\n",
+                                slot, w, bit);
+            return kept;
+        }
+
+        // live > 0 or unknown (< 0): preserve conservatively as before.
+        static _Atomic uint64_t nlogged;
+        uint64_t n = atomic_fetch_add_explicit(&nlogged, 1, memory_order_relaxed) + 1;
         if (diag && texslot_log_powered(n, 64)) {
             NvnTextureSlotDiag info = {0};
             bool have_history = nvn_texture_slot_diag_read_index(obj + SLOT_POOL, slot, &info);
-            diag_log_detail("[texslots] free-bit candidate slot=%d word=%u bit=%u bit_before=0 entry_texture=%p "
-                            "history_texture=%p history=%d live=%d live_known=%d entry_matches=%d texture_id=%llu "
-                            "register_event=%llu finalize_event=%llu; existing keep-live rule checks non-null entry pointer\n",
-                            slot, w, bit, have_history ? (void *)info.entry_texture : NULL,
-                            have_history ? (void *)info.history_texture : NULL, have_history,
-                            have_history ? info.current_live : 0, have_history ? info.current_live_known : 0,
-                            have_history ? info.entry_matches_history : 0, (unsigned long long)(have_history ? info.texture_id : 0),
-                            (unsigned long long)(have_history ? info.register_sequence : 0),
-                            (unsigned long long)(have_history ? info.current_finalize_sequence : 0));
+            diag_log_detail("[texslots] preserve live/unknown candidate slot=%d word=%u bit=%u entry_texture=%p "
+                            "liveness=%d history=%d history_live=%d live_known=%d entry_matches=%d texture_id=%llu\n",
+                            slot, w, bit, have_history ? (void *)info.entry_texture : (void *)t,
+                            live, have_history, have_history ? info.current_live : 0,
+                            have_history ? info.current_live_known : 0,
+                            have_history ? info.entry_matches_history : 0,
+                            (unsigned long long)(have_history ? info.texture_id : 0));
         }
         ST32(obj + SLOT_TEXBITS + 4 * w, word | 1u << bit);
         if (diag) {
