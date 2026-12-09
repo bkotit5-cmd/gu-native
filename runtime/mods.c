@@ -592,14 +592,21 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
         // Other custom Forge plugins and ExeFS patches are included only when declared by the mod.
         if (ok) ok = movesync_hash_manifest(&one, mod, &files, &bytes);
         if (!ok) {
-            LOG("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",
-                g_names[i]);
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",
+                                g_names[i]);
+            else if (log_details)
+                LOG("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",
+                    g_names[i]);
             return false;
         }
         if (!files) continue;
         if (files > MOVESYNC_HASH_TOTAL_FILES - total_files ||
             bytes > MOVESYNC_HASH_TOTAL_BYTES - total_bytes) {
-            LOG("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
+            else if (log_details)
+                LOG("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
             return false;
         }
         total_files += files;
