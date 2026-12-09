@@ -6,8 +6,11 @@
 // endpoints for that partition only (as astcenc and the spec's LDR profile do).
 #include "astc.h"
 
+#include "../platform.h"
+
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -575,6 +578,12 @@ static struct {
 
 static void *astc_worker(void *unused) {
     (void)unused;
+    {
+        static _Atomic int n;
+        char name[16];
+        snprintf(name, sizeof name, "astc-%d", atomic_fetch_add_explicit(&n, 1, memory_order_relaxed));
+        plat_thread_name(name);
+    }
     uint64_t seen = 0;
     pthread_mutex_lock(&astc_pool.mu);
     for (;;) {
