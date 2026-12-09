@@ -543,7 +543,7 @@ static bool movesync_hash_manifest(Sha256 *hash, const char *mod, int *files, ui
     return ok;
 }
 
-bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
+bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
     if (!out || !has_mods) return false;
     out[0] = 0;
     *has_mods = false;
@@ -606,8 +606,9 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
         total_bytes += bytes;
         char part[65];
         sha256_hex(&one, part);
-        LOG("[movesync] fingerprint component %s: %d file(s), %.1f MiB, sha256=%.*s\n",
-            g_names[i], files, bytes / 1048576.0, 8, part);
+        if (log_details)
+            LOG("[movesync] fingerprint component %s: %d file(s), %.1f MiB, sha256=%.*s\n",
+                g_names[i], files, bytes / 1048576.0, 8, part);
         uint8_t order[4] = {(uint8_t)included, (uint8_t)(included >> 8),
                             (uint8_t)(included >> 16), (uint8_t)(included >> 24)};
         sha256_update(&all, order, sizeof order);
@@ -616,7 +617,8 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
     }
     sha256_hex(&all, out);
     *has_mods = included != 0;
-    LOG("[movesync] fingerprinted %d move-affecting mod(s)%s\n", included,
-        *has_mods ? "" : "; no move ARC data or movesync.txt declarations found");
+    if (log_details)
+        LOG("[movesync] fingerprinted %d move-affecting mod(s)%s\n", included,
+            *has_mods ? "" : "; no move ARC data or movesync.txt declarations found");
     return true;
 }

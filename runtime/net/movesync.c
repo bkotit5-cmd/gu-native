@@ -515,7 +515,7 @@ void movesync_init(void) {
     g_log_override_set = log != NULL;
     g_log_override = log && atoi(log) != 0;
     bool has_mods = false;
-    if (!mods_movesync_fingerprint(g_fingerprint, &has_mods)) {
+    if (!mods_movesync_fingerprint(g_fingerprint, &has_mods, movesync_log_enabled())) {
         LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
         return;
     }
