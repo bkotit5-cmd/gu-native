@@ -57,8 +57,11 @@ Additional commits in parent order:
 - `590973011b520c629dcec469e75277b95d2c8d55` — Clarify Detailed Log routing for nonfatal optimization diagnostics.
 - `439a30052d08a8a232f7baf154deacd1491a1d15` — Update log prefix levels for optimization diagnostics.
 - `291e20bc9f4d8a4baf443e85b51e96cdaec5f3d2` — Document Detailed Log requirement for GPU timestamp profiling.
+- `fb093db63d3d7230bfad825fa13eaf5ca8081e8f` — Clarify ASTC decode summary worker-pool metric.
+- `185dec4f4e6c7c317532cbf30c2897d65146a9cc` — Route nonfatal MoveSync setup status through opt-in diagnostics.
+- `1e26e1de8692901075b14df43460f06c38b92e8d` — Keep nonfatal MoveSync fingerprint errors out of default normal log.
 
-Latest runtime-source snapshot: `0020e808c486ed7d15dcc9ab874753811916d6eb`; the later three commits update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `1e26e1de8692901075b14df43460f06c38b92e8d`; later commits in this section update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -92,7 +95,7 @@ The settings/source audit confirms the UI order:
 
 The three stored settings are separate. Performance Monitor has its own 30-second summary path when Detailed Log is off; richer Detailed Log renderer output takes precedence when Detailed Log is on. The one-frame `gpuprof` request is ignored unless Detailed Log is active, and all `[gpuprof]` output uses the Detailed Log channel. MoveSync Log is intentionally independent of Detailed Log, defaults to Off, and supports the `MHGU_LOG_MOVESYNC=1` override.
 
-MoveSync diagnostics remain a separate opt-in channel by design: per-mod fingerprint components, packet rejection, TX/RX, handshake and other MoveSync details follow MoveSync Log rather than being folded into Detailed Log. This preserves the independent switch; the MoveSync trace is not emitted when that switch is Off.
+MoveSync packet-level diagnostics (fingerprint components, packet rejection, TX/RX, wait/apply and handshake traces) remain a separate opt-in channel behind MoveSync Log. Nonfatal setup/fingerprint/hook status uses Detailed Log when it is active; with Detailed Log Off, those status messages appear only when MoveSync Log is explicitly enabled. With both switches Off, no nonfatal MoveSync diagnostic is written to the always-on normal log. The MoveSync Log remains independent rather than being merged into Detailed Log.
 
 The settings matrix has been checked against source/config/UI wiring only. It has not been exercised as a runtime test across all combinations.
 
@@ -147,6 +150,7 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 |---|---|
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
+| Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync retains its separate opt-in toggle |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
 | ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
