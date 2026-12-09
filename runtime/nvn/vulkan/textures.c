@@ -713,8 +713,11 @@ static TexBackend *tex_backend(NvnTexture *t) {
     return b;
 }
 
+void backend_texture_table_lock(void) { vk_lock(); }
+void backend_texture_table_unlock(void) { vk_unlock(); }
+
 void backend_texture_destroyed(NvnTexture *t) {
-    vk_lock();
+    // Caller holds the table lock through the backend resource release and free(t).
     uint64_t t0 = HITCH_ON ? plat_now_ns() : 0;
     TexBackend *b = t->backend;
     if (b) {
@@ -725,7 +728,6 @@ void backend_texture_destroyed(NvnTexture *t) {
     }
     t->backend = NULL;
     if (HITCH_ON) hitch_add(HC_TEX_DESTROY, plat_now_ns() - t0, 0);
-    vk_unlock();
 }
 
 // ================================================================== page write tracking

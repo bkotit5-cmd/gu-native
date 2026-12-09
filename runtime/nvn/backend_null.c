@@ -13,6 +13,8 @@ void backend_present(NvnTexture *tex) {
     plat_sleep_until_ns(plat_now_ns() + 16666667);
 }
 void backend_texture_destroyed(NvnTexture *tex) { (void)tex; }
+void backend_texture_table_lock(void) {}
+void backend_texture_table_unlock(void) {}
 void backend_pool_written(uint64_t addr, uint64_t size) { (void)addr; (void)size; }
 void backend_program_created(const NvnProgram *p) { (void)p; }
 void backend_photo_requested(void) {}

@@ -82,6 +82,7 @@ typedef struct {
 } NvnTextureView;  // our layout of the guest NVNtextureView (0x28 bytes)
 
 typedef struct {
+    uint32_t sequence;  // odd while tex, texture_id and view are being replaced
     NvnTexture *tex;
     NvnTextureView view;
     bool has_view;
@@ -130,6 +131,8 @@ enum {
 
 NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id);
 int nvn_texture_slot_liveness(uint32_t guest_pool, int id);
+/* Caller holds backend_texture_table_lock(); returns 1 live, 0 empty/finalized, -1 unknown. */
+int nvn_texture_entry_get_live(const NvnTexEntry *entry, NvnTexture **out);
 bool nvn_texslot_diag_enabled(void);
 uint64_t nvn_texslot_uptime_ns(void);
 uint64_t nvn_texslot_event_sequence(void);
@@ -220,7 +223,9 @@ typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t re
 void backend_init(void);
 void backend_execute(uint64_t handle);            // run a recorded command list (guest address of its first record)
 void backend_present(NvnTexture *tex);            // show a texture in the window
-void backend_texture_destroyed(NvnTexture *tex);
+void backend_texture_destroyed(NvnTexture *tex);  // caller holds backend_texture_table_lock()
+void backend_texture_table_lock(void);
+void backend_texture_table_unlock(void);
 void backend_pool_written(uint64_t addr, uint64_t size);
 void backend_program_created(const NvnProgram *p);  // nvnProgramSetShaders (the renderer may prepare it ahead of use)
 void backend_photo_requested(void);  // the game asked for its quest photo (tools/gen.py: 0xa6f97c): drawn in the next frames

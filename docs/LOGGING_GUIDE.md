@@ -95,7 +95,17 @@ When comparing records, correlate **the same pool and exact slot index**, then f
 
 **Capture timing matters:** lifecycle history created before Detailed Log was enabled may be incomplete. The log explicitly reports when lifecycle capture starts and warns that earlier objects/registrations may not have history. A trace enabled only after the game or hunt has loaded may therefore be insufficient to prove the slot's earlier history.
 
-The instrumentation is observational. It records the existing lifecycle and bitmap state; it is not intended to alter allocator output, descriptor-cache behavior, the texture-view return value or renderer behavior.
+The Detailed Log lifecycle trace itself remains observational: it records existing lifecycle and bitmap state without changing allocator output or descriptor allocation. Separately, the renderer validates descriptor generation/liveness before dereferencing a texture entry; see the safety note below.
+
+### Renderer descriptor-lifetime safety
+
+The Vulkan command path reads texture descriptors under the same backend lock used by descriptor registration and texture finalization. Finalization keeps that lock from marking the texture dead through backend-resource destruction and freeing the host object. Descriptor fields (texture pointer, generation ID and view) are published as one sequence so lock-free allocator auditing can reject an update in progress.
+
+Before a Vulkan draw dereferences a registered texture, it checks the descriptor generation against the independent texture-liveness table. A confirmed-finalized or unverified entry is not dereferenced; the renderer binds its existing 1×1 black dummy view and emits a bounded `[vk] skipped texture descriptor` warning. A small thread-local positive cache is invalidated by a global liveness epoch when texture state changes, avoiding a full liveness-table lookup on repeated binds.
+
+This is a use-after-finalize safety guard, not proof that the black-world issue is fixed. It does not reinterpret a 2D image as a cubemap, repair a wrong shader handle, or solve bitmap allocator exhaustion. For example, `want=3 have=1` denotes a cube texture requested by the shader but a 2D Vulkan image view supplied by the descriptor; the cause of that mismatch still needs a complete trace from before the hunt loads.
+
+**Validation status:** source-level change only. Android/Mali and Windows runtime tests, long-session stability, descriptor exhaustion and black-world reproduction remain required. No build is implied by this documentation.
 
 ## 5. What Detailed Log does not guarantee
 

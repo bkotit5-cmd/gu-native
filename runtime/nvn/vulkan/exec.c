@@ -4777,7 +4777,9 @@ static NvnTexture *shader_texture_object(int stage, ShaderTexture *t) {
     uint64_t h = (slot >= 0 && slot < 32) ? st.tex[stage][slot] : 0;
     uint32_t tic = h & 0xFFFFF;
     if (!h || !st.tpool || tic >= (uint32_t)st.tpool->count) return NULL;
-    return ((NvnTexEntry *)st.tpool->entries)[tic].tex;
+    NvnTexture *texture = NULL;
+    return nvn_texture_entry_get_live(&((NvnTexEntry *)st.tpool->entries)[tic], &texture) == 1
+        ? texture : NULL;
 }
 
 static void reshade_order_trace_draw(Prog *pr, const PipeKey *k) {
@@ -5703,47 +5705,55 @@ static bool ps1_cutout;
 
 static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out) {
     ShaderTexture *stx = &si->tex[i];
-    int slot = ((int)stx->handle_offset - 0x20) / 8;  // 64-bit handles from offset 0x20
+    int slot = ((int)stx->handle_offset - 0x20) / 8;
     uint64_t h = (slot >= 0 && slot < 32) ? st.tex[stage][slot] : 0;
     VkImageView view = VK_NULL_HANDLE;
     VkSampler smp = VK_NULL_HANDLE;
     VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
     uint32_t tic = h & 0xFFFFF, tsc = (uint32_t)(h >> 20) & 0xFFF;
-    TexBackend *tb = NULL;  // (pixelated textures: the texture's image)
+    TexBackend *tb = NULL;
     if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
         NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-        if (e->tex) {
-            if (ps1_level) tb = e->tex->backend;
+        NvnTexture *texture = NULL;
+        int live_state = nvn_texture_entry_get_live(e, &texture);
+        if (live_state == 1) {
+            if (ps1_level) tb = texture->backend;
             if (nvn_texslot_diag_enabled())
-                view = vk_view_sampled(g_fsr_on ? vk_fsr_map(e->tex, false) : e->tex, &e->view, e->has_view,
-                                       stx->type, stage, slot, h, tic, st.tpool, e->tex,
-                                       kernel_current_thread_handle(), e);  // (FSR)
+                view = vk_view_sampled(g_fsr_on ? vk_fsr_map(texture, false) : texture, &e->view, e->has_view,
+                                       stx->type, stage, slot, h, tic, st.tpool, texture,
+                                       kernel_current_thread_handle(), e);
             else
-                view = vk_view(g_fsr_on ? vk_fsr_map(e->tex, false) : e->tex, &e->view, e->has_view, false, stx->type);
+                view = vk_view(g_fsr_on ? vk_fsr_map(texture, false) : texture, &e->view, e->has_view, false, stx->type);
             for (int k = 0; k < nfeedback; k++)
-                if (e->tex == feedback_tex[k] && (stx->type == TEXTYPE_2D || stx->type == TEXTYPE_2D_ARRAY)) {
-                    if (stx->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);  // (as a copy's has always been)
+                if (texture == feedback_tex[k] && (stx->type == TEXTYPE_2D || stx->type == TEXTYPE_2D_ARRAY)) {
+                    if (stx->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);
                     else if (!feedback_ro[k]) view = feedback_view[k];
-                    else if (pass_ro_depth && view) layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;  // (the target
-                    else {                                                             // itself, in the pass's layout for it)
+                    else if (pass_ro_depth && view) layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                    else {
                         static int nlog;
                         if (nlog++ < 4) LOG("[vk] read-only depth: the pass is not read-only, a black texture instead\n");
                         view = vk_dummy_view(TEXTYPE_2D);
                     }
                 }
+        } else if (live_state < 0 || __atomic_load_n(&e->tex, __ATOMIC_ACQUIRE)) {
+            static _Atomic uint32_t skipped_stale_descriptors;
+            uint32_t count = atomic_fetch_add_explicit(&skipped_stale_descriptors, 1, memory_order_relaxed) + 1;
+            if (count <= 16 || (count & (count - 1)) == 0) {
+                uint64_t id = __atomic_load_n(&e->texture_id, __ATOMIC_ACQUIRE);
+                LOG("[vk] skipped texture descriptor: status=%s stage=%d shader_slot=%d handle=%016llx "
+                    "pool_slot=%u texture_id=%llu; black dummy view bound\n",
+                    live_state < 0 ? "unverified" : "finalized", stage, slot,
+                    (unsigned long long)h, tic, (unsigned long long)id);
+            }
         }
     }
     if (h && st.spool && tsc < (uint32_t)st.spool->count) {
         NvnSamplerDesc *sd = &((NvnSamplerDesc *)st.spool->entries)[tsc];
-        // (a map's baked shading - the fragment stage's third texture, BC1 sampled without anisotropic filtering: the
-        // village's 256x256 and 128x256 - stays the game's: at level 5 one of its texels was a flat dark trapezoid metres
-        // wide under the fence (PC). Quests 101, 203 and 305 look the same with or without this. MHGU_PS1_BAKED=0: it is
-        // pixelated as the others, for tests)
         static int baked = -1;
         if (baked < 0) baked = !getenv("MHGU_PS1_BAKED") || atoi(getenv("MHGU_PS1_BAKED")) != 0;
         bool shading = baked && tb && stage == 1 && i == 2 && sd->max_aniso <= 1 &&
                        (tb->format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || tb->format == VK_FORMAT_BC1_RGB_UNORM_BLOCK);
-        if (tb && view && !tb->gpu_owned && sd->min_filter > 1 && !sd->compare_mode && !shading)  // (pixelated: see ps1_level)
+        if (tb && view && !tb->gpu_owned && sd->min_filter > 1 && !sd->compare_mode && !shading)
             smp = vk_sampler_ps1(sd, (ps1_cutout ? ps1_level - PS1_CUTOUT_LEVELS : ps1_level) - tb->mip_skip);
         else
             smp = vk_sampler(sd);
@@ -5752,7 +5762,6 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
     if (!smp) smp = vk_default_sampler(true);
     *out = (VkDescriptorImageInfo){smp, view, layout};
 }
-
 // Writes the descriptor set of one stage. gx..gz: compute group counts (driver constants).
 // A set already written in this submission with the same contents is used again: allocating and writing one is driver
 // work on every draw (most of the render thread's time inside the driver, on a Mali and an Adreno alike), and draws in a
@@ -5939,8 +5948,8 @@ static void tex_bind_trace_draw(Prog *pr, const PipeKey *k, uint32_t mode, uint3
             if (!handle || !st.tpool || texture_slot >= (uint32_t)st.tpool->count) continue;
 
             NvnTexEntry *entry = &((NvnTexEntry *)st.tpool->entries)[texture_slot];
-            NvnTexture *texture = entry->tex;
-            if (!texture) continue;
+            NvnTexture *texture = NULL;
+            if (nvn_texture_entry_get_live(entry, &texture) != 1) continue;
             NvnTexture *sampled = g_fsr_on ? vk_fsr_map(texture, false) : texture;
             if (!sampled) sampled = texture;
             TexBackend *tb = sampled->backend;
