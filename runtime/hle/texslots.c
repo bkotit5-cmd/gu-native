@@ -211,18 +211,19 @@ static void run_locked(Cpu *c, uint32_t fn) {
     }
     atomic_store(&g_inside_fn, fn);
     atomic_store(&g_inside_thread, me);
+    uint64_t kept_for_alloc = 0;
     if (fn == FN_TEX_ALLOC && g_keep) {
-        uint64_t kept = keep_live_slots(c);
-        if (kept) {
-            if (nvn_texslot_diag_enabled()) __atomic_fetch_add(&g_keep_total, kept, __ATOMIC_RELAXED);
-            if (detail) __atomic_fetch_add(&g_diag_kept, kept, __ATOMIC_RELAXED);
+        kept_for_alloc = keep_live_slots(c);
+        if (kept_for_alloc) {
+            if (nvn_texslot_diag_enabled()) __atomic_fetch_add(&g_keep_total, kept_for_alloc, __ATOMIC_RELAXED);
+            if (detail) __atomic_fetch_add(&g_diag_kept, kept_for_alloc, __ATOMIC_RELAXED);
         }
     }
     uint32_t alloc_bits_before[256];
     uint32_t alloc_obj = c->r[0];
-    uint32_t alloc_first = 0;
+    uint32_t alloc_requested_texture = c->r[1];
+    uint32_t alloc_first = fn == FN_TEX_ALLOC ? LD32(alloc_obj + SLOT_FIRST) : 0;
     if (fn == FN_TEX_ALLOC && detail) {
-        alloc_first = LD32(alloc_obj + SLOT_FIRST);
         for (uint32_t i = 0; i < 256; i++)
             alloc_bits_before[i] = LD32(alloc_obj + SLOT_TEXBITS + 4 * i);
     }
@@ -279,6 +280,26 @@ static void run_locked(Cpu *c, uint32_t fn) {
             diag_log_detail("[texslots] slots freed: %d with their texture registered, %d after it was finalized\n", live, dead);
     }
     fnhook_call_original(c, fn);
+    if (fn == FN_TEX_ALLOC && (int)c->r[0] == 0) {
+        static _Atomic uint64_t alloc_failures;
+        uint64_t failure = atomic_fetch_add_explicit(&alloc_failures, 1, memory_order_relaxed) + 1;
+        if (texslot_log_powered(failure, 8)) {
+            uint64_t taken = 0;
+            uint32_t nonempty_words = 0;
+            for (uint32_t i = 0; i < 256; i++) {
+                uint32_t word = LD32(alloc_obj + SLOT_TEXBITS + 4 * i);
+                taken += (uint32_t)__builtin_popcount(word);
+                nonempty_words += word != 0;
+            }
+            uint32_t cursor = LD32(alloc_obj + SLOT_TEXLAST);
+            LOG("[texslots:error] texture descriptor allocator returned slot 0 (occurrence=%llu, pool=%08x, "
+                "first=%u, cursor=%u raw=%#x, bitmap_taken=%llu/8192, nonempty_words=%u, "
+                "preserved_live=%llu, keep_live=%d, requested_texture=%08x, thread=%x)\n",
+                (unsigned long long)failure, alloc_obj + SLOT_POOL, alloc_first, cursor & 255u, cursor,
+                (unsigned long long)taken, nonempty_words, (unsigned long long)kept_for_alloc,
+                g_keep, alloc_requested_texture, me);
+        }
+    }
     if (fn == FN_TEX_ALLOC && detail) {
         int slot = (int)c->r[0];
         if (slot > 0 && slot >= (int)alloc_first && (uint32_t)(slot - (int)alloc_first) < 8192u) {
