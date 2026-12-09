@@ -87,6 +87,7 @@ static void wilds_extra_read(HunterHud *h, uint64_t now) {
     const float s1 = ws_float(hunter + 0x13e4);
     const float smax = s0 > s1 ? s0 : s1;
     const float scur = s0 < s1 ? s0 : s1;
+    g_wx.s0 = s0, g_wx.s1 = s1, g_wx.a = a, g_wx.b = b;
 
     if (g_hunter_status_log < 0)
         g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;

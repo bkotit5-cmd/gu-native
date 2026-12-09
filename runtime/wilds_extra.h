@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-typedef struct { int sharp_cur, sharp_max; uint16_t th[7]; int draining, cold; } WildsExtra;
+typedef struct { int sharp_cur, sharp_max; uint16_t th[7]; int draining, cold; float s0, s1; int a, b; } WildsExtra;
 #ifdef __cplusplus
 extern "C" {
 #endif
