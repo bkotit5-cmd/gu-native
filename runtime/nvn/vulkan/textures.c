@@ -1124,8 +1124,8 @@ static void run_job(const UpJob *j) {
 // nothing is drawn early or half uploaded. The same data: a write the CPU makes later in the same list (ClearBuffer,
 // CopyBufferToBuffer, UpdateUniformBuffer) over memory a queued band has yet to read waits for the bands first
 // (vk_upload_jobs_guard), so the draw before it sees the old contents. A texture under UP_ASYNC is done on the spot, as
-// before: queuing it costs more than it saves. So is one decoded on the CPU (a BCn fallback, ASTC): bcn.c already spreads
-// a big one over threads of its own, and three decodes at once would hold three times its buffers (a phone's memory).
+// before: queuing it costs more than it saves. So is one decoded on the CPU (a BCn fallback, ASTC): bcn.c and astc.c each spread large decodes
+// over a small worker pool, and three concurrent decodes would multiply their temporary memory (a phone's memory).
 // MHGU_TEX_ASYNC=0: everything on the spot (for comparisons).
 #define UP_WORKERS 3         // (besides the render thread, as bcn.c's)
 #define UP_ASYNC (256u << 10)
