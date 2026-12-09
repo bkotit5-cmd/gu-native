@@ -43,8 +43,9 @@ Additional commits in parent order:
 - `978b641daf54a73493be9d37300162f8e7cade40` — Bind ReShade GPU timestamps to the executing command buffer.
 - `825c41402561294dc856255ee02f743e76c0f029` — Pass the active command buffer to ReShade GPU markers.
 - `ffb2213f1236605cdfd5410a83bdd81a7ee5c753` — Expand GPU profiler query capacity for ReShade pass pairs.
+- `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc` — Name ASTC decode workers for performance diagnostics.
 
-Latest runtime-source snapshot: `ffb2213f1236605cdfd5410a83bdd81a7ee5c753`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -88,7 +89,7 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 
 | Area | Source status found | Validation still required |
 |---|---|---|
-| A. CPU texture decoding | BC1–BC7 CPU decoder; up to three auxiliary workers for large BC jobs; aligned BC output writes directly to final storage. ASTC LDR decode now uses up to three auxiliary workers plus the caller for images of at least 4,096 ASTC blocks. Workers claim two block rows and write full blocks directly to final output; clipped edge blocks use bounded stack scratch. `MHGU_ASTC_SERIAL=1` disables the ASTC worker pool for comparison. | Android/Mali and Windows benchmarks for small/large textures, serial-vs-parallel pixel equivalence across all ASTC footprints and edge dimensions, CPU load, temporary RAM and area-transition stutter. |
+| A. CPU texture decoding | BC1–BC7 CPU decoder; up to three auxiliary workers for large BC jobs; aligned BC output writes directly to final storage. ASTC LDR decode now uses up to three named auxiliary workers (`astc-0`..`astc-2`) plus the caller for images of at least 4,096 ASTC blocks. Workers claim two block rows and write full blocks directly to final output; clipped edge blocks use bounded stack scratch. `MHGU_ASTC_SERIAL=1` disables the ASTC worker pool for comparison. | Android/Mali and Windows benchmarks for small/large textures, serial-vs-parallel pixel equivalence across all ASTC footprints and edge dimensions, CPU load, temporary RAM and area-transition stutter. |
 | B. Texture upload | Band-based texture work, staging copy and upload-worker paths exist; dynamic texture change detection hashes data before copying. | Upload size/frequency, staging reuse, synchronization stalls, frame-time spikes and bandwidth on both targets. |
 | C. Shader compilation | SPIR-V disk cache and per-thread shader compiler exist; shader/pipeline queue node reuse and synchronization changes are present. | Cold/warm area entry, repeated shader/pipeline builds, cache invalidation and multi-thread stress. |
 | D. GPU rendering / Mali | A one-frame Vulkan timestamp profiler already exists (`MHGU_CONTROL` request `gpuprof`): it marks render-pass boundaries, resolves, selected MSAA/PS1/FSR operations and an explicit window-pass marker. No target-device capture/profile was available. | Capture on Mali-G720 and Intel UHD, interpret pass timings alongside CPU wait and submission costs, then investigate GPU utilization/fill-rate/bandwidth at fixed 30/60/90/120 FPS without changing visual settings. |
