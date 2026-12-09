@@ -60,7 +60,11 @@ static uint64_t g_last_hello, g_last_motion_send, g_local_changed_at;
 static LastPlay g_last_play[4];
 static uint32_t g_wait_logged_seq[4];
 static uint8_t g_wait_logged_reason[4];
+static uint32_t g_last_rejected_seq[4];
+static uint64_t g_last_rejected_log_at[4];
+static uint8_t g_last_rejected_reason[4];
 enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION };
+enum { REJECT_NONE, REJECT_STALE_APPLIED, REJECT_DUPLICATE_PENDING, REJECT_OLDER_THAN_PENDING };
 
 static bool movesync_log_enabled(void) {
     return g_log_override_set ? g_log_override : config_live_movesync_log() != 0;
@@ -82,6 +86,9 @@ static void movesync_clear_session(void) {
     memset(g_last_play, 0, sizeof g_last_play);
     memset(g_wait_logged_seq, 0, sizeof g_wait_logged_seq);
     memset(g_wait_logged_reason, 0, sizeof g_wait_logged_reason);
+    memset(g_last_rejected_seq, 0, sizeof g_last_rejected_seq);
+    memset(g_last_rejected_log_at, 0, sizeof g_last_rejected_log_at);
+    memset(g_last_rejected_reason, 0, sizeof g_last_rejected_reason);
     g_local.valid = false;
     g_local_slot = -1;
     g_local_changed_at = 0;
@@ -234,6 +241,9 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         if (new_session) {
             g_pending[slot].valid = false;
             g_last_applied[slot] = 0;
+            g_last_rejected_seq[slot] = 0;
+            g_last_rejected_log_at[slot] = 0;
+            g_last_rejected_reason[slot] = REJECT_NONE;
             memset(&g_last_play[slot], 0, sizeof g_last_play[slot]);
         }
         g_peer_nonce[slot] = nonce;
@@ -273,11 +283,30 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             pthread_mutex_unlock(&g_lock);
             return;
         }
-        if (seq_after(s.seq, g_last_applied[slot]) &&
-            (!g_pending[slot].valid || seq_after(s.seq, g_pending[slot].seq))) {
+        bool newer_than_applied = seq_after(s.seq, g_last_applied[slot]);
+        bool newer_than_pending = !g_pending[slot].valid || seq_after(s.seq, g_pending[slot].seq);
+        if (newer_than_applied && newer_than_pending) {
             g_pending[slot] = s;
             if (movesync_log_enabled()) LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                            slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+        } else if (movesync_log_enabled()) {
+            uint8_t reason = !newer_than_applied ? REJECT_STALE_APPLIED
+                               : (s.seq == g_pending[slot].seq ? REJECT_DUPLICATE_PENDING
+                                                               : REJECT_OLDER_THAN_PENDING);
+            const char *why = reason == REJECT_STALE_APPLIED ? "stale-applied"
+                            : reason == REJECT_DUPLICATE_PENDING ? "duplicate-pending"
+                                                                  : "older-than-pending";
+            bool changed = g_last_rejected_seq[slot] != s.seq || g_last_rejected_reason[slot] != reason;
+            bool interval = now < g_last_rejected_log_at[slot] ||
+                            now - g_last_rejected_log_at[slot] >= 1000000000ull;
+            if (changed || interval) {
+                LOG("[movesync] REJECT slot=%u reason=%s seq=%u applied=%u pending=%u pending_valid=%d nonce=%u\n",
+                    slot, why, s.seq, g_last_applied[slot], g_pending[slot].seq,
+                    g_pending[slot].valid, g_peer_nonce[slot]);
+                g_last_rejected_seq[slot] = s.seq;
+                g_last_rejected_reason[slot] = reason;
+                g_last_rejected_log_at[slot] = now;
+            }
         }
     }
     pthread_mutex_unlock(&g_lock);
