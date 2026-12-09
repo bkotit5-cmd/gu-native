@@ -619,17 +619,17 @@ static void astc_workers_start(void) {
 }
 
 typedef struct {
-    atomic_uint_fast64_t calls, parallel_calls, compressed_bytes, output_bytes, blocks, decode_ns, max_ns;
+    atomic_uint_fast64_t calls, pool_path_calls, compressed_bytes, output_bytes, blocks, decode_ns, max_ns;
     atomic_uint_fast64_t last_report_ns;
 } AstcDecodeStats;
 static AstcDecodeStats astc_stats;
 
 static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t bx, uint32_t by,
-                                     uint64_t decode_ns, bool parallel) {
+                                     uint64_t decode_ns, bool pool_path) {
     if (!diag_detailed_log_enabled()) return;
     uint64_t block_count = (uint64_t)bx * by;
     atomic_fetch_add_explicit(&astc_stats.calls, 1, memory_order_relaxed);
-    atomic_fetch_add_explicit(&astc_stats.parallel_calls, parallel ? 1 : 0, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.pool_path_calls, pool_path ? 1 : 0, memory_order_relaxed);
     atomic_fetch_add_explicit(&astc_stats.compressed_bytes, block_count * 16, memory_order_relaxed);
     atomic_fetch_add_explicit(&astc_stats.output_bytes, (uint64_t)width * height * 4, memory_order_relaxed);
     atomic_fetch_add_explicit(&astc_stats.blocks, block_count, memory_order_relaxed);
@@ -651,7 +651,7 @@ static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t b
                                                  memory_order_relaxed, memory_order_relaxed)) return;
 
     uint64_t calls = atomic_exchange_explicit(&astc_stats.calls, 0, memory_order_relaxed);
-    uint64_t parallel_calls = atomic_exchange_explicit(&astc_stats.parallel_calls, 0, memory_order_relaxed);
+    uint64_t pool_path_calls = atomic_exchange_explicit(&astc_stats.pool_path_calls, 0, memory_order_relaxed);
     uint64_t compressed = atomic_exchange_explicit(&astc_stats.compressed_bytes, 0, memory_order_relaxed);
     uint64_t output = atomic_exchange_explicit(&astc_stats.output_bytes, 0, memory_order_relaxed);
     uint64_t blocks = atomic_exchange_explicit(&astc_stats.blocks, 0, memory_order_relaxed);
@@ -659,12 +659,12 @@ static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t b
     uint64_t max_ns = atomic_exchange_explicit(&astc_stats.max_ns, 0, memory_order_relaxed);
     double seconds = (now - last) / 1e9;
     diag_log_detail("[tex] ASTC CPU decode %.0fs: %llu image(s), %llu blocks, %.2f MiB compressed -> %.2f MiB RGBA; "
-                    "avg %.3f/max %.3f ms, parallel %llu, caller-only %llu\n",
+                    "avg %.3f/max %.3f ms, pool path %llu, caller-only %llu\n",
                     seconds, (unsigned long long)calls, (unsigned long long)blocks,
                     compressed / 1048576.0, output / 1048576.0,
                     calls ? total_ns / 1e6 / calls : 0.0, max_ns / 1e6,
-                    (unsigned long long)parallel_calls,
-                    (unsigned long long)(calls - (parallel_calls < calls ? parallel_calls : calls)));
+                    (unsigned long long)pool_path_calls,
+                    (unsigned long long)(calls - (pool_path_calls < calls ? pool_path_calls : calls)));
 }
 
 static pthread_once_t astc_decode_config_once = PTHREAD_ONCE_INIT;
