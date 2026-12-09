@@ -295,7 +295,7 @@ static void run_locked(Cpu *c, uint32_t fn) {
                 nonempty_words += word != 0;
             }
             uint32_t cursor = LD32(alloc_obj + SLOT_TEXLAST);
-            LOG("[texslots:error] texture descriptor allocator returned slot 0 (occurrence=%llu, pool=%08x, "
+            diag_log_detail("[texslots:error] texture descriptor allocator returned slot 0 (occurrence=%llu, pool=%08x, "
                 "first=%u, cursor=%u raw=%#x, bitmap_taken=%llu/8192, nonempty_words=%u, "
                 "preserved_live=%llu, keep_live=%d, requested_texture=%08x, thread=%x)\n",
                 (unsigned long long)failure, alloc_obj + SLOT_POOL, alloc_first, cursor & 255u, cursor,
