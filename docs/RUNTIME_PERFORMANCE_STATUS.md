@@ -44,8 +44,11 @@ Additional commits in parent order:
 - `825c41402561294dc856255ee02f743e76c0f029` — Pass the active command buffer to ReShade GPU markers.
 - `ffb2213f1236605cdfd5410a83bdd81a7ee5c753` — Expand GPU profiler query capacity for ReShade pass pairs.
 - `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc` — Name ASTC decode workers for performance diagnostics.
+- `518ab12ed53416326b7fe948c1e7e12e651a815b` — Reserve paired query slots for ReShade pass timing.
+- `bc1233de3b80172a6c1c466789938631f1e9b1ca` — Document one-shot MHGU_CONTROL GPU profiler invocation.
+- `a8f27ba6bd153c8bb5657708a925aa690372172a` — Update ASTC worker diagnostics/status.
 
-Latest runtime-source snapshot: `920e6a0bb6bb6d2df26f19224cfb5741d27c87dc`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `518ab12ed53416326b7fe948c1e7e12e651a815b`. Later listed commits update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -101,7 +104,7 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 
 ## Existing Vulkan GPU timestamp profiler
 
-The source has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at guest render-pass ends and selected boundaries (resolve, MSAA expansion, PS1 15-bit colour, FSR1 and the device/window image). This branch adds paired begin/end timestamps around each ReShade graphics and compute pass; the silent begin point is used to measure that pass alone, and the end point prints a label containing its technique and pass name. Compute markers require `timestampComputeAndGraphics`. The query pool was increased from 256 to 512 entries to accommodate both timestamps for up to 128 ReShade passes plus guest/internal markers. Profiling remains bounded at 512 marks; excess markers are skipped rather than overrunning the query arrays. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. Its query capacity is bounded at 512 timestamps. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. The non-ReShade GLSL path has not been instrumented by this change.
+The source has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at guest render-pass ends and selected boundaries (resolve, MSAA expansion, PS1 15-bit colour, FSR1 and the device/window image). This branch adds paired begin/end timestamps around each ReShade graphics and compute pass; the silent begin point is used to measure that pass alone, and the end point prints a label containing its technique and pass name. Compute markers require `timestampComputeAndGraphics`. The query pool was increased from 256 to 512 entries to accommodate both timestamps for up to 128 ReShade passes plus guest/internal markers. ReShade begin/end markers reserve both slots before recording either, so a full query pool cannot emit an unmatched pass endpoint. Profiling remains bounded at 512 marks; excess markers are skipped rather than overrunning the query arrays. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. Its query capacity is bounded at 512 timestamps. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. The non-ReShade GLSL path has not been instrumented by this change.
 
 ## ASTC large-image CPU decode change
 
