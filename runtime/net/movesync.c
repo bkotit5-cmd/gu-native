@@ -17,7 +17,7 @@
 #define PL_ACT_ST 0x2506u
 #define PL_ACT_NO 0x250au
 #define MOTION_MAGIC "MHMS"
-#define MOTION_VERSION 2u
+#define MOTION_VERSION 3u
 #define HELLO_NS 1000000000ull
 #define PEER_TIMEOUT_NS 4000000000ull
 #define MOTION_SEND_NS 50000000ull
@@ -213,7 +213,13 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         !packet || !data || packet->proto != VPROTO_UDP ||
         packet->dst_port != MOTION_PORT || packet->src_port != MOTION_PORT || len < 8) return;
     const uint8_t *p = data;
-    if (memcmp(p, MOTION_MAGIC, 4) || p[4] != MOTION_VERSION) return;
+    if (memcmp(p, MOTION_MAGIC, 4)) return;
+    if (p[4] != MOTION_VERSION) {
+        if (movesync_log_enabled())
+            LOG("[movesync] peer protocol mismatch (local=%u peer=%u); both clients must use the same MoveSync build\n",
+                MOTION_VERSION, p[4]);
+        return;
+    }
     uint8_t kind = p[5], slot = p[6];
     if (slot >= 4) return;
     uint64_t now = plat_now_ns();

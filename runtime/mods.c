@@ -462,6 +462,18 @@ static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, i
     return ok;
 }
 
+static bool movesync_hash_optional_mod_path(Sha256 *hash, const char *mod, const char *rel,
+                                          int *files, uint64_t *bytes) {
+    char path[1800];
+    int pn = snprintf(path, sizeof path, "%s/%s", mod, rel);
+    if (pn < 0 || (size_t)pn >= sizeof path) return false;
+    struct stat st;
+    if (stat(path, &st)) return errno == ENOENT;
+    if (S_ISDIR(st.st_mode)) return movesync_hash_tree(hash, path, rel, 0, files, bytes);
+    if (S_ISREG(st.st_mode)) return movesync_hash_file(hash, path, rel, files, bytes);
+    return false;
+}
+
 // Extra executable content that changes hunter motion must be declared in <mod>/movesync.txt.
 // Each non-comment line is a path relative to the mod folder, e.g. romfs/nativeNX/plugins/my_moves.nro
 // or exefs/my_moves.pchtxt. Entries are sorted before hashing.
@@ -568,7 +580,16 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
                 ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
             }
         }
-        // Non-movement Forge plugins and ExeFS patches are intentionally excluded by default.
+        // Known motion plugins used by the app's current Rise-style mods are included automatically.
+        // The probe plugin is intentionally excluded: it reports test events but does not select/play motions.
+        static const char *const known_move_plugins[] = {
+            "romfs/nativeNX/plugins/mhgu_rise_drink_test1.nro",
+            "romfs/nativeNX/plugins/rise_style.nro",
+            "romfs/nativeNX/plugins/style_registry.nro",
+        };
+        for (size_t k = 0; ok && k < sizeof known_move_plugins / sizeof known_move_plugins[0]; k++)
+            ok = movesync_hash_optional_mod_path(&one, mod, known_move_plugins[k], &files, &bytes);
+        // Other custom Forge plugins and ExeFS patches are included only when declared by the mod.
         if (ok) ok = movesync_hash_manifest(&one, mod, &files, &bytes);
         if (!ok) {
             LOG("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",

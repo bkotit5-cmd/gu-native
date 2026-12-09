@@ -30,9 +30,9 @@ The fingerprint automatically includes only the standard hunter move data:
 - Player quest and weapon ARC assets
 - Weapon ARC assets
 
-It deliberately does **not** hash every Forge plugin or every ExeFS patch. Those folders often contain HUD, skin, quality-of-life, or other unrelated code, and hashing all of them can reject two players whose actual move data is identical.
+It deliberately does **not** hash every Forge plugin or every ExeFS patch. Those folders often contain HUD, skin, quality-of-life, or other unrelated code, and hashing all of them can reject two players whose actual move data is identical. The known motion plugins `mhgu_rise_drink_test1.nro`, `rise_style.nro`, and `style_registry.nro` are included automatically; the diagnostic-only `rgs_probe.nro` is not.
 
-A mod that changes hunter motion through a Forge plugin or an ExeFS patch must declare the relevant files in a text file named `movesync.txt` at that mod folder's root. Each non-comment line is a path relative to that mod folder. For example:
+A mod that changes hunter motion through another Forge plugin or an ExeFS patch must declare the relevant files in a text file named `movesync.txt` at that mod folder's root. Each non-comment line is a path relative to that mod folder. For example:
 
 ```text
 # The plugin that changes hunter animations
@@ -42,7 +42,7 @@ romfs/nativeNX/plugins/my_moves.nro
 exefs/my_moves.pchtxt
 ```
 
-A directory may be listed to include all files beneath it. Do not list unrelated HUD, skin, audio, or quality-of-life plugins. The manifest is sorted before hashing, so line order does not matter. The log prints one fingerprint component per included mod, including its file count, size, and short SHA-256 prefix; compare these lines on both devices to locate a remaining mismatch. Missing manifest paths, invalid paths, unreadable files, or scan-limit failures fail closed and are reported explicitly.
+A directory may be listed to include all files beneath it. Do not list unrelated HUD, skin, audio, or quality-of-life plugins. The manifest and its listed files are read when MoveSync initializes; restart the game on both devices after adding or changing the manifest. The manifest is sorted before hashing, so line order does not matter. The log prints one fingerprint component per included mod, including its file count, size, and short SHA-256 prefix; compare these lines on both devices to locate a remaining mismatch. Missing manifest paths, invalid paths, unreadable files, or scan-limit failures fail closed and are reported explicitly.
 
 The fingerprint ignores mod folder names and unrelated mod positions; the relative order of mods that actually contribute move data is preserved. A true move-content or order mismatch disables visual motion synchronization for that peer, but it does not block multiplayer or alter the normal game network protocol.
 
