@@ -614,6 +614,7 @@ static bool astc_decode_serial;
 static void astc_decode_config_init(void) {
     astc_decode_serial = getenv("MHGU_ASTC_SERIAL") != NULL;
 }
+
 void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
                      bool srgb, uint8_t *rgba_out) {
     if (!blocks || !rgba_out || !width || !height || bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
