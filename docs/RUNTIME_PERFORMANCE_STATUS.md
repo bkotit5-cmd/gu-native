@@ -40,8 +40,11 @@ Additional commits in parent order:
 - `6c97e9731ef8e5f9c0f9ae2c63c8c84a0846de4c` — Format GPU profiler marker reporting loop.
 - `92b7d9299d890488715f0216a84f09c5f66cc2c1` — Document per-technique ReShade GPU timestamps.
 - `c2f1902c6c15b6c037220714675bedcf5b0959d8` — Clarify ReShade pass labels in GPU profiler log reference.
+- `978b641daf54a73493be9d37300162f8e7cade40` — Bind ReShade GPU timestamps to the executing command buffer.
+- `825c41402561294dc856255ee02f743e76c0f029` — Pass the active command buffer to ReShade GPU markers.
+- `ffb2213f1236605cdfd5410a83bdd81a7ee5c753` — Expand GPU profiler query capacity for ReShade pass pairs.
 
-Latest runtime-source snapshot: `6c97e9731ef8e5f9c0f9ae2c63c8c84a0846de4c`; later commits in this segment update documentation only. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `ffb2213f1236605cdfd5410a83bdd81a7ee5c753`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -97,7 +100,7 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 
 ## Existing Vulkan GPU timestamp profiler
 
-The source has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at guest render-pass ends and selected boundaries (resolve, MSAA expansion, PS1 15-bit colour, FSR1 and the device/window image). This branch now adds paired begin/end timestamps around each ReShade graphics and compute pass; the silent begin point is used to measure that pass alone, and the end point prints a label containing its technique and pass name. Compute markers require `timestampComputeAndGraphics`. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. The non-ReShade GLSL path has not been instrumented by this change.
+The source has a separate one-frame GPU timestamp profile request (`MHGU_CONTROL` command `gpuprof`). It places timestamps at guest render-pass ends and selected boundaries (resolve, MSAA expansion, PS1 15-bit colour, FSR1 and the device/window image). This branch adds paired begin/end timestamps around each ReShade graphics and compute pass; the silent begin point is used to measure that pass alone, and the end point prints a label containing its technique and pass name. Compute markers require `timestampComputeAndGraphics`. The query pool was increased from 256 to 512 entries to accommodate both timestamps for up to 128 ReShade passes plus guest/internal markers. Profiling remains bounded at 512 marks; excess markers are skipped rather than overrunning the query arrays. The profile prints `[gpuprof]` durations for the captured frame. This is distinct from Performance Monitor's `GPU wait`, which is CPU time inside a semaphore/fence wait, not actual GPU execution time. The profiler obtains results with `VK_QUERY_RESULT_WAIT_BIT`, so it can block for the captured frame and distort that frame's timing. Its query capacity is bounded at 512 timestamps. It should not be used to collect an unperturbed 30-second FPS/thermal baseline. The non-ReShade GLSL path has not been instrumented by this change.
 
 ## ASTC large-image CPU decode change
 
@@ -134,7 +137,7 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
-| ReShade graphics/compute pass timestamp markers | Added to source; no build or target-driver capture collected |
+| ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
 | ASTC serial-vs-parallel pixel equivalence | Not run |
 | Isolated C hash equivalence harness | 170/170 tested sizes passed |
 | Android debug build | Not run |
