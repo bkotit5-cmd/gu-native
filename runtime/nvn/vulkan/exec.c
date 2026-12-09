@@ -849,7 +849,7 @@ static bool memory_short(uint64_t now) {
             vk_tex_decode_cache_pressure(shrt);
         }
     }
-    if (shrt && !said) LOG("[vk] memory short (%ld MB available): idle staging, vertex cache and decoded CPU cache memory is reclaimed\n", kb >> 10);
+    if (kb >= 0 && shrt && !said) LOG("[vk] memory short (%ld MB available): idle staging, vertex cache and decoded CPU cache memory is reclaimed\\n", kb >> 10);
     said |= shrt;
     return shrt;
 }
