@@ -22,15 +22,31 @@ The feature has its own **System > Your game > Move Sync** On/Off setting. It is
 
 ## Matching mods are required
 
-A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting mod content. The fingerprint includes, in effective load order:
+A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting content, in effective mod load order.
 
-- Player command, motion, quest, and weapon ARC content (including weapon ARC assets)
-- Forge plugins under nativeNX/plugins
-- ExeFS patches and code modules
+The fingerprint automatically includes only the standard hunter move data:
+- Player command ARC assets
+- Player motion ARC assets
+- Player quest and weapon ARC assets
+- Weapon ARC assets
 
-The fingerprint uses the content and relative order of mods that actually contain move-affecting data. It does not include mod folder names or the positions of unrelated cosmetic-only mods, so renaming a folder or adding a texture-only mod does not create a false mismatch. A true content/order mismatch, unreadable file, or scan-limit failure disables visual motion synchronization for that peer. It does not block multiplayer or alter the normal game network protocol.
+It deliberately does **not** hash every Forge plugin or every ExeFS patch. Those folders often contain HUD, skin, quality-of-life, or other unrelated code, and hashing all of them can reject two players whose actual move data is identical.
 
-The first version scans at most 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. The limits deliberately fail closed rather than accepting an incomplete fingerprint.
+A mod that changes hunter motion through a Forge plugin or an ExeFS patch must declare the relevant files in a text file named `movesync.txt` at that mod folder's root. Each non-comment line is a path relative to that mod folder. For example:
+
+```text
+# The plugin that changes hunter animations
+romfs/nativeNX/plugins/my_moves.nro
+
+# Or an ExeFS patch that changes hunter motion
+exefs/my_moves.pchtxt
+```
+
+A directory may be listed to include all files beneath it. Do not list unrelated HUD, skin, audio, or quality-of-life plugins. The manifest is sorted before hashing, so line order does not matter. The log prints one fingerprint component per included mod, including its file count, size, and short SHA-256 prefix; compare these lines on both devices to locate a remaining mismatch. Missing manifest paths, invalid paths, unreadable files, or scan-limit failures fail closed and are reported explicitly.
+
+The fingerprint ignores mod folder names and unrelated mod positions; the relative order of mods that actually contribute move data is preserved. A true move-content or order mismatch disables visual motion synchronization for that peer, but it does not block multiplayer or alter the normal game network protocol.
+
+The scan is limited to 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. These limits deliberately fail closed rather than accepting an incomplete fingerprint.
 
 ## Automatic support and adapter boundary
 
@@ -42,7 +58,7 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Enable **System > Your game > MoveSync log** to record the peer compatibility handshake (including short fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. This diagnostic toggle is independent of the **Move Sync** feature toggle and Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
+Enable **System > Your game > MoveSync log** to record each local fingerprint component, the peer compatibility handshake (including short fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. A fresh fingerprint mismatch remains an incompatible peer and is no longer mislabeled as a timeout; timeout is logged only after HELLO packets actually stop arriving. This diagnostic toggle is independent of the **Move Sync** feature toggle and Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
 
 A useful two-player test is:
 

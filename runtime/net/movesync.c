@@ -395,10 +395,19 @@ void movesync_tick(Cpu *c) {
     uint64_t local_changed_at;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < 4; i++) {
-        compatible[i] = g_peer_compatible[i] && g_peer_seen[i] && now - g_peer_seen[i] <= PEER_TIMEOUT_NS;
-        if (g_peer_seen[i] && !compatible[i]) {
-            if (movesync_log_enabled())
-                LOG("[movesync] peer slot=%d timed out; compatibility handshake expired\n", i);
+        bool peer_fresh = g_peer_seen[i] && now >= g_peer_seen[i] &&
+                          now - g_peer_seen[i] <= PEER_TIMEOUT_NS;
+        compatible[i] = peer_fresh && g_peer_compatible[i];
+        // A fresh fingerprint mismatch is an incompatible peer, not a timeout.
+        // Retain its HELLO timestamp so repeated HELLO packets do not get cleared
+        // and misreported as a new peer session on every game tick.
+        if (g_peer_seen[i] && !peer_fresh) {
+            if (movesync_log_enabled()) {
+                if (g_peer_compatible[i])
+                    LOG("[movesync] peer slot=%d heartbeat timed out after compatibility was established\n", i);
+                else
+                    LOG("[movesync] peer slot=%d stopped sending HELLO; last status was incompatible\n", i);
+            }
             g_peer_seen[i] = 0;
             g_peer_compatible[i] = false;
             g_pending[i].valid = false;
