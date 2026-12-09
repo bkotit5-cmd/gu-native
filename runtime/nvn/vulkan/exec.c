@@ -1327,6 +1327,7 @@ typedef struct {
     int busy, watch;
     uint64_t watch_t0, watch_jobs;
     int queued;  // (jobs in the two lists: vk_shader_progress)
+    Job *spare;  // completed job nodes, reused to avoid per-pipeline malloc/free churn
 } JobQueue;
 static JobQueue compile_q = {NULL, NULL, NULL, NULL, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, false, 0};
 static JobQueue translate_q = {NULL, NULL, NULL, NULL, PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, false, 1};
@@ -1456,8 +1457,9 @@ static void *worker(void *a) {
         q->busy++;
         pthread_mutex_unlock(&q->lock);
         j->fn(j->arg);
-        free(j);
         pthread_mutex_lock(&q->lock);
+        j->fn = NULL, j->arg = NULL;
+        j->next = q->spare, q->spare = j;
         q->busy--;
         if (q->watch) q->watch_jobs++, queue_caught_up(q);
         pthread_mutex_unlock(&q->lock);
@@ -1485,7 +1487,9 @@ static void enqueue(JobQueue *q, bool low, void (*fn)(void *), void *arg) {
         int n = q->threads ? q->threads : compile_workers();
         for (int i = 0; i < n; i++) { pthread_t t; pthread_create(&t, NULL, worker, q); }
     }
-    Job *j = malloc(sizeof *j);
+    Job *j = q->spare;
+    if (j) q->spare = j->next;
+    else j = malloc(sizeof *j);
     j->fn = fn; j->arg = arg; j->next = NULL;
     Job **head = low ? &q->lhead : &q->head, **tail = low ? &q->ltail : &q->tail;
     if (*tail) (*tail)->next = j; else *head = j;
