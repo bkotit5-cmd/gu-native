@@ -4,7 +4,7 @@ The **Application > Performance Monitor** toggle is independent of **Detailed Lo
 
 When enabled with Detailed Log off:
 - The Vulkan execution thread samples frame intervals and renderer counters in short internal windows.
-- One `[perf-monitor] 30s` line is written every 30 seconds with FPS, frame-time percentiles, renderer CPU time, GPU wait time, upload time, draw/pass counts, shader/pipeline builds, vertex-cache traffic, and copied image data.
+- One `[perf-monitor] 30s` line is written every 30 seconds with FPS, frame-time percentiles, renderer CPU time, CPU-side GPU wait time, upload time, draw/pass counts, shader/pipeline builds, vertex-cache traffic, and copied image data. GPU wait is time the CPU spends waiting for a submission/fence; it is not the GPU's execution duration.
 - Android records busiest-thread CPU work in a separate 30-second summary.
 - Android thermal status/headroom, battery temperature, and readable CPU/GPU clocks are sampled once per minute on the existing low-priority performance worker.
 
@@ -20,3 +20,10 @@ PerformanceMonitor = Off
 Default: Off. Enable it when collecting a normal-game performance log; keep Detailed Log off unless investigating a specific subsystem or error.
 
 Note: a device or Android kernel may deny access to some clock sysfs nodes. Unavailable frequencies are reported as `?`, not inferred.
+
+
+## GPU execution-time profiling
+
+The Vulkan renderer also contains a separate one-frame GPU timestamp profiler requested through the `MHGU_CONTROL` command `gpuprof`. It marks guest render-pass boundaries and selected internal operations such as resolves, MSAA expansion, PS1 colour conversion and FSR1. The device/window rendering path can also add a pass marker. Results are written as `[gpuprof]` lines for the captured frame.
+
+This is not the same as the 30-second Performance Monitor. The timestamp path reads query results with `VK_QUERY_RESULT_WAIT_BIT`, so it may wait for the profiled frame's GPU work to complete and perturb that one frame. Use it only for targeted pass breakdowns, not as a normal FPS/thermal baseline. Coverage of every ReShade technique and custom GLSL effect still needs a real capture to confirm.
