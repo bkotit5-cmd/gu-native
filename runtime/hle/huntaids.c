@@ -128,7 +128,7 @@ static int g_log = -1;
 #define HUNTER_ITEM_EMPTY      0x28u
 static atomic_int g_wilds_timer_valid;
 static uint32_t g_hunter_status_ptr;
-static int g_hunter_last_hp, g_hunter_last_red, g_hunter_last_stamina;
+static int g_hunter_last_hp;
 static int g_hunter_hit_damage, g_hunter_heal_amount;
 static uint64_t g_hunter_hit_ns, g_hunter_heal_ns;
 static bool g_hunter_status_seen;
@@ -275,8 +275,8 @@ static void forget(void) {
     g_hunter_hit_ns = g_hunter_heal_ns = 0;
 }
 
-// Read the local hunter once per game update. The APK's HUDTestDebug text identifies the
-// three fields as HP, red/recoverable HP, and stamina. Reject loading/uninitialised values.
+// Read the stable HP field and hit transitions. The extended reader immediately after
+// this function validates the candidate max-HP and float-stamina fields before the HUD is enabled.
 static void hunter_hud_read(HuntView *view, uint64_t now) {
     atomic_store_explicit(&g_wilds_timer_valid, 0, memory_order_relaxed);
     if (!config_live_hunter_hud()) {
@@ -286,23 +286,22 @@ static void hunter_hud_read(HuntView *view, uint64_t now) {
         g_hunter_hit_ns = g_hunter_heal_ns = 0;
         return;
     }
-    uint32_t hunter = weapon_hunter();
+    const uint32_t hunter = weapon_hunter();
     if (!sane(hunter)) {
         g_hunter_status_seen = false;
         g_hunter_status_ptr = 0;
         return;
     }
     const int hp = (int)LD16(hunter + HUNTER_HP);
-    const int red = (int)LD16(hunter + HUNTER_RECOVERABLE_HP);
-    const int stamina = (int)LD16(hunter + HUNTER_STAMINA);
-    if (hp > HUNTER_STATUS_MAX || red > HUNTER_STATUS_MAX || stamina > HUNTER_STATUS_MAX) {
+    if (hp > HUNTER_STATUS_MAX) {
         g_hunter_status_seen = false;
         g_hunter_status_ptr = 0;
         if (g_hunter_status_log < 0)
             g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;
-        if (g_hunter_status_log) LOG("[hunt/hud] ignored out-of-range status: hp=%d red=%d stamina=%d\n", hp, red, stamina);
+        if (g_hunter_status_log) LOG("[hunt/hud] rejected base HP sample: hunter=%08x hp=%d\n", hunter, hp);
         return;
     }
+
     // Main 1.4.0 quest countdown: phase 2 is the active hunt and +0x1c stores 1/60-second ticks.
     const uint32_t quest = LD32(G_SQUEST);
     if (sane(quest) && LD8(quest + QUEST_PHASE_OFFSET) == QUEST_PHASE_HUNT) {
@@ -313,44 +312,41 @@ static void hunter_hud_read(HuntView *view, uint64_t now) {
             atomic_store_explicit(&g_wilds_timer_valid, 1, memory_order_relaxed);
         }
     }
+
     const bool same_hunter = g_hunter_status_seen && g_hunter_status_ptr == hunter;
-    const bool changed = !same_hunter || hp != g_hunter_last_hp || red != g_hunter_last_red || stamina != g_hunter_last_stamina;
+    const bool changed = !same_hunter || hp != g_hunter_last_hp;
     if (!same_hunter) {
         g_hunter_status_ptr = hunter;
         g_hunter_status_seen = true;
         g_hunter_hit_damage = g_hunter_heal_amount = 0;
         g_hunter_hit_ns = g_hunter_heal_ns = 0;
-    } else {
-        if (hp < g_hunter_last_hp) {
-            g_hunter_hit_damage = g_hunter_last_hp - hp;
-            g_hunter_hit_ns = now;
-        } else if (hp > g_hunter_last_hp) {
-            g_hunter_heal_amount = hp - g_hunter_last_hp;
-            g_hunter_heal_ns = now;
-        }
+    } else if (hp < g_hunter_last_hp) {
+        g_hunter_hit_damage = g_hunter_last_hp - hp;
+        g_hunter_hit_ns = now;
+    } else if (hp > g_hunter_last_hp) {
+        g_hunter_heal_amount = hp - g_hunter_last_hp;
+        g_hunter_heal_ns = now;
     }
     g_hunter_last_hp = hp;
-    g_hunter_last_red = red;
-    g_hunter_last_stamina = stamina;
     if (g_hunter_hit_ns && now >= g_hunter_hit_ns && now - g_hunter_hit_ns > HUNTER_HIT_WAVE_NS)
         g_hunter_hit_damage = 0, g_hunter_hit_ns = 0;
     if (g_hunter_heal_ns && now >= g_hunter_heal_ns && now - g_hunter_heal_ns > HUNTER_HEAL_FLASH_NS)
         g_hunter_heal_amount = 0, g_hunter_heal_ns = 0;
 
     view->hunter.hp = hp;
-    view->hunter.recoverable_hp = red;
-    view->hunter.stamina = stamina;
+    view->hunter.recoverable_hp = 0;
+    view->hunter.stamina = 0;
     view->hunter.max_hp = HUNTER_STATUS_MAX;
     view->hunter.max_stamina = HUNTER_STATUS_MAX;
     view->hunter.hit_damage = g_hunter_hit_damage;
     view->hunter.heal_amount = g_hunter_heal_amount;
     view->hunter.hit_ns = g_hunter_hit_ns;
     view->hunter.heal_ns = g_hunter_heal_ns;
-    view->hunter.valid = true;
+    view->hunter.valid = false;  // enabled only by wilds_extra_read() after validating all candidate fields
     if (g_hunter_status_log < 0)
         g_hunter_status_log = getenv("MHGU_HUNTER_HUD_LOG") && atoi(getenv("MHGU_HUNTER_HUD_LOG")) > 0;
     if (g_hunter_status_log && changed)
-        LOG("[hunt/hud] hunter %08x: hp=%d red=%d stamina=%d\n", hunter, hp, red, stamina);
+        LOG("[hunt/hud] hunter %08x: hp=%d (awaiting max-HP/stamina validation)\n", hunter, hp);
 }
 
 // p (world) on the game's picture this frame: x, y 0..1 from its left and top; false behind the camera
@@ -376,6 +372,8 @@ static void wilds_itembar_read(ItemBarHud *view) {
     view->expanded = (bits & HUNTER_BAR_OPEN) != 0;
     view->valid = true;
 }
+
+#include "wilds_extra.inc"
 
 static void step(uint64_t now) {
     bool map = config_live_monsters_on_map(), numbers = config_live_damage_numbers();
@@ -412,6 +410,7 @@ static void step(uint64_t now) {
     memset(&v->hunter, 0, sizeof v->hunter);
     memset(&v->itembar, 0, sizeof v->itembar);
     hunter_hud_read(v, now);
+    wilds_extra_read(&v->hunter, now);
     wilds_itembar_read(&v->itembar);
     for (int k = 0; sane(sen) && k < SLOTS; k++) {
         uint32_t en = LD32(sen + 0x1c + 4u * (uint32_t)k), info = sane(en) ? LD32(en + EN_INFO) : 0;

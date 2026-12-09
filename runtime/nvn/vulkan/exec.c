@@ -49,6 +49,9 @@
 bool nvn_texslot_diag_enabled(void);
 int config_live_hunter_hud(void);
 int hunt_wilds_timer_valid(void);
+void wilds_bars_seen(void);
+int wilds_sharp_ok(void);
+int wilds_status_ok(void);
 VkImageView vk_view_sampled(NvnTexture *t, const NvnTextureView *v, bool has_view, int want_textype,
                             int stage, int slot, uint64_t handle, uint32_t pool_index, const void *pool,
                             const void *pool_texture, uint32_t guest_thread, const void *entry);
@@ -5398,10 +5401,22 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                         }
                     }
                     if (window_piece) hud_window_piece(new_pos_x, new_pos_y);
-                    // Replace hunter HP/stamina and the quest clock only when a valid countdown is available.
-                    if (hunt_hud && !town && config_live_hunter_hud() &&
-                        (part == HP_BARS || (part == HP_CLOCK && hunt_wilds_timer_valid())))
-                        hud_hidden = true, part_custom = true;
+                    // Gate replacement on both a native HUD draw and validated memory samples.
+                    // Existing "hudtrace" records original draw coordinates; do not widen HP_BARS
+                    // for hit markers until a trace proves that those quads belong to that part.
+                    if (hunt_hud && !town && config_live_hunter_hud()) {
+                        if (part == HP_BARS) {
+                            wilds_bars_seen();
+                            if (wilds_status_ok()) hud_hidden = true, part_custom = true;
+                        }
+                        if (part == HP_CLOCK && wilds_status_ok() && hunt_wilds_timer_valid())
+                            hud_hidden = true, part_custom = true;
+                        // Hide only the two documented sharpness anchors. Preserve Valor and other gauges.
+                        if (part == HP_GAUGES && wilds_sharp_ok() &&
+                            ((fabsf(pos_x - 110.0f) <= 1.0f && fabsf(pos_y - 38.0f) <= 1.0f) ||
+                             (fabsf(pos_x - 116.0f) <= 1.0f && fabsf(pos_y - 32.0f) <= 1.0f)))
+                            hud_hidden = true, part_custom = true;
+                    }
                     {  // (a part moved from the game's place: where it went, and not drawn while it lies on a menu's window)
                         // (the touch arrangement moves all but the minimap)
                         int p = part >= 0 && ((prof == HUD_TOUCH && part != HP_MAP) || part_custom) ? part : -1;

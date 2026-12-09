@@ -11,6 +11,7 @@
 #include <initializer_list>
 
 #include "hud_parts.h"
+#include "wilds_extra.h"
 #include "config.h"
 #include "hunt_aids.h"
 #include "imgui.h"
@@ -146,45 +147,13 @@ bool part_box(int part, const Pic &p, float w, float h, float r[4]) {
 // The item pouch is a single small framed slot at the right end of HP_ITEMS, not a frame
 // around the entire wide touch/input region. Native button prompts and the item name remain visible.
 void wilds_itembar_draw(ImDrawList *dl, const ItemBarHud &v, const Pic &p, float w, float h, uint64_t now) {
-    if (!v.valid || !dl) return;
-    float box[4];
-    if (!part_box(HP_ITEMS, p, w, h, box)) return;
-    const float unit = p.h / 720.0f;
-    const float size = std::min(43.0f * unit, (box[3] - box[1]) * .42f);
-    // In the reference image the pouch tile sits near the right edge, above the item-name text.
-    const float x = box[0] + (box[2] - box[0]) * .70f;
-    const float y = box[1] + (box[3] - box[1]) * .20f;
-    const ImVec2 p0(x, y), p1(x + size, y + size);
-    dl->PushClipRect(ImVec2(p.x0, p.y0), ImVec2(p.x0 + p.w, p.y0 + p.h), true);
-
-    const bool has_item = v.selected_slot >= 0 && v.selected_slot < 0x28;
-    if (has_item) {
-        const float pulse = v.turn_flags ? .84f + .16f * (float)std::sin((double)now / 92000000.0) : 1.0f;
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 358, 327, 114, 114, p0, p1,
-                                    alpha_of(IM_COL32(255, 255, 255, 255), pulse));
-    } else {
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 229, 329, 110, 110, p0, p1,
-                                    IM_COL32(255, 255, 255, 248));
-    }
-
-    // The open pouch v2 adds the cream rule and knot tips below the selected tile.
-    if (v.expanded) {
-        const float ornament_h = std::max(6.5f, 10.0f * unit);
-        const float knot_w = ornament_h * (30.0f / 21.0f);
-        const float line_w = std::min(size * 2.0f, 212.0f * unit);
-        const float whole = knot_w * 2.0f + line_w;
-        const float gx = p0.x + (size - whole) * .5f;
-        const float gy = p1.y + 2.0f * unit;
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 1, 452, 30, 21,
-            ImVec2(gx, gy), ImVec2(gx + knot_w, gy + ornament_h), IM_COL32(255, 255, 255, 238));
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 1, 329, 212, 18,
-            ImVec2(gx + knot_w, gy + ornament_h * .18f),
-            ImVec2(gx + knot_w + line_w, gy + ornament_h * .82f), IM_COL32(255, 255, 255, 238));
-        wilds_hud_atlas_draw_region(dl, WHA_FRAMES, 34, 452, 30, 21,
-            ImVec2(gx + knot_w + line_w, gy), ImVec2(gx + whole, gy + ornament_h),
-            IM_COL32(255, 255, 255, 238));
-    }
-    dl->PopClipRect();
+    // The temporary lime WildsItemBar frame is disabled until its art and placement are corrected.
+    (void)dl;
+    (void)v;
+    (void)p;
+    (void)w;
+    (void)h;
+    (void)now;
 }
 
 #include "wilds_status_v2.inc"
