@@ -2,6 +2,7 @@
 // Ported from LAS Recomp's runtime/nvn/vulkan/shaders.c (without its post-processing passes).
 #include <pthread.h>
 #include <shaderc/shaderc.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,6 +12,18 @@
 #include "../../diag.h"
 
 extern bool maxwell_no_int64;  // (nvn/maxwell/translate.c)
+
+static pthread_once_t shader_cache_once = PTHREAD_ONCE_INIT;
+static bool shader_cache_disabled;
+static _Atomic int shader_compile_fail_logs, shader_int64_logs;
+
+static void shader_cache_init(void) {
+    shader_cache_disabled = getenv("MHGU_VK_NO_SPIRV_CACHE") != NULL;
+    if (!shader_cache_disabled) {
+        mkdir("cache", 0755);
+        mkdir("cache/spirv", 0755);
+    }
+}
 
 void vk_shaders_init(void) {  // (compilers are per thread: check shaderc works at all)
     shaderc_compiler_t c = shaderc_compiler_initialize();
@@ -47,11 +60,10 @@ static uint32_t *cache_load(uint64_t h, size_t *nwords) {
 }
 
 static void cache_store(uint64_t h, const uint32_t *spv, size_t nwords) {
-    static int made;
-    if (!made) { made = 1; mkdir("cache", 0755); mkdir("cache/spirv", 0755); }
     char path[64], tmp[80];
     snprintf(path, sizeof path, "cache/spirv/%016llx.spv", (unsigned long long)h);
-    snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)&made ^ (unsigned long long)(uintptr_t)spv);
+    snprintf(tmp, sizeof tmp, "%s.%llx", path,
+             (unsigned long long)(uintptr_t)&shader_cache_once ^ (unsigned long long)(uintptr_t)spv);
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
     bool ok = fwrite(spv, 4, nwords, f) == nwords;
@@ -143,8 +155,8 @@ static uint32_t *glsl_compile(const char *src, size_t srclen, int stage, const c
             for (const char *p = defs[i]; ; p++) { h ^= (uint8_t)*p; h *= 0x100000001B3ull; if (!*p) break; }
     }
     if (!g_vk.api12) h ^= 0x5D1F0B2C7A914E63ull;  // (SPIR-V 1.3, not 1.5: other entries in the disk cache)
-    static int nocache = -1;
-    if (nocache < 0) nocache = getenv("MHGU_VK_NO_SPIRV_CACHE") != NULL;
+    pthread_once(&shader_cache_once, shader_cache_init);
+    bool nocache = shader_cache_disabled;
     bool detail = diag_detailed_log_enabled();
     uint64_t detail_t0 = detail ? plat_now_ns() : 0;
     uint64_t t0 = HITCH_ON ? plat_now_ns() : 0;
@@ -175,8 +187,8 @@ static uint32_t *glsl_compile(const char *src, size_t srclen, int stage, const c
     shaderc_compilation_result_t r = shaderc_compile_into_spv(comp, src, srclen, kind_of(stage), name, "main", o);
     shaderc_compile_options_release(o);
     if (shaderc_result_get_compilation_status(r) != shaderc_compilation_status_success) {
-        static int nlog;
-        if (nlog++ < 20) LOG("[shader] %s: GLSL compile failed:\n%s\n%s\n", name, shaderc_result_get_error_message(r), ndefs ? "" : src);
+        if (atomic_fetch_add_explicit(&shader_compile_fail_logs, 1, memory_order_relaxed) < 20)
+            LOG("[shader] %s: GLSL compile failed:\n%s\n%s\n", name, shaderc_result_get_error_message(r), ndefs ? "" : src);
     } else {
         size_t n = shaderc_result_get_length(r);
         out = malloc(n);
@@ -184,9 +196,10 @@ static uint32_t *glsl_compile(const char *src, size_t srclen, int stage, const c
         *nwords = n / 4;
         if (stage == STAGE_VERTEX) out = no_contraction(out, nwords);
         if (maxwell_no_int64) {  // (a shader that still asks for them would not run on such a driver)
-            static int nlog;
             for (size_t i = 5; i + 1 < *nwords && (out[i] & 0xFFFF) == 17; i += 2)  // (OpCapability, first in a module)
-                if (out[i + 1] == 11 && nlog++ < 5) LOG("[shader] %s still uses 64-bit integers\n", name);
+                if (out[i + 1] == 11 &&
+                    atomic_fetch_add_explicit(&shader_int64_logs, 1, memory_order_relaxed) < 5)
+                    LOG("[shader] %s still uses 64-bit integers\n", name);
         }
         if (!nocache) cache_store(h, out, *nwords);
     }
