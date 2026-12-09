@@ -28,9 +28,9 @@ Legend:
 | \`[shader]\` | Mixed | Shader selection, translation/compilation and important renderer state; ReShade/FSR internals are detailed diagnostics. |
 | \`[shader][reshade]\` | Detailed | ReShade resource, target, pass, technique, depth, external-texture and execution diagnostics. |
 | \`[fsr]\` | Detailed | FSR/upscaler setup, frame routing, motion vectors, history, fallbacks and related profiling. |
-| \`[tex]\` | Mixed | Compact texture errors remain normal; Detailed Log adds decoding, fallback, upload, hashing and texture profiling. |
+| \`[tex]\` | Mixed / Detailed | Fatal or important texture backend errors remain normal; nonfatal view-type mismatch context and ASTC CPU-decode interval summaries are Detailed Log-only. |
 | \`[tex-cache]\` | Detailed | CPU-decoded texture cache configuration and hit/miss/eviction/resident-memory summaries. |
-| `[texslots:error]` | Normal | Bounded texture descriptor allocation failures with bitmap occupancy and search-cursor context; visible with Detailed Log off. |
+| `[texslots:error]` | Detailed | Nonfatal texture descriptor allocation failures with bitmap occupancy and search-cursor context. Fatal application/renderer errors remain in the normal log. |
 | \`[texslots]\` | Detailed | NVN descriptor-slot allocation/free summaries, lock contention and slot-preservation information. |
 | \`[texslot-life]\` | Detailed | Per-event texture-slot lifecycle history: create/register/overwrite/finalize/allocate/free/reclaim. |
 | `[movesync]` | Normal / on demand | Readiness and critical errors remain normal; handshake, fingerprint, packet, capture, wait, apply and rejection detail follows MoveSync Log or `MHGU_LOG_MOVESYNC=1`. |
@@ -70,7 +70,7 @@ Legend:
 | --- | --- | --- |
 | \`[hud]\` | On demand / Mixed | HUD draw/layout and pass information when a HUD trace or related diagnostic is active. |
 | \`[dump]\` | On demand | Render-pass/texture dump diagnostics when a capture/dump action is requested. |
-| \`[gpuprof]\` | On demand | One-frame GPU timestamp profile for Vulkan guest passes, selected internal operations and ReShade graphics/compute technique passes when requested and supported. |
+| \`[gpuprof]\` | Detailed / on demand | One-frame GPU timestamp profile for Vulkan guest passes, selected internal operations and ReShade graphics/compute technique passes; request is accepted only while Detailed Log is enabled. |
 | \`[vk-pass-order]\` | On demand / Detailed | One-frame Vulkan pass-order trace when that trace is armed or Detailed Log capture requests it. |
 
 ## Runtime and developer diagnostics
