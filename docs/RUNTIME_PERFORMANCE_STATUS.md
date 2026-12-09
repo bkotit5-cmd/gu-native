@@ -22,8 +22,13 @@ Additional commits in parent order:
 - `48851acfe581464378f7133d4b02dad279d23122` — Log rejected stale and duplicate MoveSync packets.
 - `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef` — Preserve unknown descriptors during full texture slot sweep.
 - `0c21fec83c9ec6a4aac4c38cfa897033cf56bf11` — Document runtime optimization status and validation gaps (documentation-only snapshot).
+- `db523632ff9da60e4b442cf33f31beac050b0a0b` — Clarify runtime and documentation snapshot commits.
+- `0ff26f8de824a9eb404295bfaf3ed53dba572536` — Initial ASTC CPU worker implementation (its source line endings were subsequently restored).
+- `e0e03fa271414ed365ff5cf1f02b4dc85dc6a9e0` — Restore ASTC source formatting while retaining worker implementation.
+- `5d31ced10c68de1b3d74adb4725a45b8ebda88de` — Add portable ASTC worker dependencies.
+- `8cbbee2896648e22c0ed76c05cc823cdab51a056` — Document ASTC decode worker memory policy.
 
-Latest runtime-source head represented by this audit: `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef`; the subsequent `0c21fec` commit only adds status documentation, README links and log-prefix documentation. No other branch or `main` was changed.
+Latest branch source at this snapshot: `8cbbee2896648e22c0ed76c05cc823cdab51a056`. All changes in this continuation target only `feature/runtime-performance-optimization`; `main` and other branches were not changed.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -67,15 +72,21 @@ The settings matrix has been checked against source/config/UI wiring only. It ha
 
 | Area | Source status found | Validation still required |
 |---|---|---|
-| A. CPU texture decoding | BC1–BC7 CPU decoder; up to three auxiliary workers for large BC jobs; aligned BC output writes directly to final storage. ASTC LDR writes full blocks directly and clips edge blocks through a temporary block buffer. | Android/Mali and Windows benchmarks for small/large textures, CPU load, temporary RAM and area-transition stutter. |
+| A. CPU texture decoding | BC1–BC7 CPU decoder; up to three auxiliary workers for large BC jobs; aligned BC output writes directly to final storage. ASTC LDR decode now uses up to three auxiliary workers plus the caller for images of at least 4,096 ASTC blocks. Workers claim two block rows and write full blocks directly to final output; clipped edge blocks use bounded stack scratch. `MHGU_ASTC_SERIAL=1` disables the ASTC worker pool for comparison. | Android/Mali and Windows benchmarks for small/large textures, serial-vs-parallel pixel equivalence across all ASTC footprints and edge dimensions, CPU load, temporary RAM and area-transition stutter. |
 | B. Texture upload | Band-based texture work, staging copy and upload-worker paths exist; dynamic texture change detection hashes data before copying. | Upload size/frequency, staging reuse, synchronization stalls, frame-time spikes and bandwidth on both targets. |
 | C. Shader compilation | SPIR-V disk cache and per-thread shader compiler exist; shader/pipeline queue node reuse and synchronization changes are present. | Cold/warm area entry, repeated shader/pipeline builds, cache invalidation and multi-thread stress. |
 | D. GPU rendering / Mali | Vulkan renderer and pass diagnostics exist. No comprehensive Mali-G720 per-pass, fragment or bandwidth profile was available. | GPU utilization, pass timestamps, submission/sync cost at fixed 30/60/90/120 FPS without changing visual settings. |
 | E. Vulkan memory allocation | Texture descriptor generation/lifetime guard and serialized finalization are in source. | Android/Windows long-session allocation/free, fragmentation, resource reuse, GPU memory growth, UAF and leak checks. |
-| F. ASTC / BC6H / BC7 | GPU compute decode is explicitly BC1–BC5 only. BC6H and BC7 remain CPU-decoded. ASTC is CPU LDR decode. | Verify output/visual equivalence, fallback frequency, CPU/GPU costs and memory on Mali and Intel UHD. |
+| F. ASTC / BC6H / BC7 | GPU BC compute remains BC1–BC5 only. BC6H and BC7 remain CPU-decoded. ASTC remains CPU LDR decode, now parallelized for large images; this is not an ASTC GPU decoder and does not add ASTC HDR support. | Verify BC6H/BC7 and ASTC fallback pixel/visual equivalence, fallback frequency, CPU/GPU costs and memory on Mali and Intel UHD. |
 | G. ReShade / GLSL | ReShade and GLSL paths and pass diagnostics exist. | Per-technique/pass timing, extra render-target/depth cost, copy/sync costs and same-scene comparison. Do not alter user presets. |
 | H. Thermal / FPS stability | Android performance-monitor and thermal sampling code exists; this work has not changed FPS or thermal policy. | Cold-to-hot sessions, thermal throttling, frame-time percentiles and stable 30/60/90/120 FPS runs. |
 | I. Memory pressure / long session | Decoded texture cache and RAM-pressure cleanup exist; texture lifetime diagnostics have been strengthened. | Android/Windows sessions over one hour, process/GPU memory trends, cleanup, allocator exhaustion and corruption checks. |
+
+## ASTC large-image CPU decode change
+
+The software ASTC LDR decoder now shares independent block rows across a bounded persistent worker pool when an image contains at least 4,096 ASTC blocks. It uses up to three auxiliary workers plus the calling thread, claims two block rows at a time, and writes complete blocks directly to the final RGBA output. Only clipped right/bottom edge blocks use a small per-call stack buffer. Small images stay on the caller thread, and a concurrent decode that cannot acquire the pool runs on its own caller instead of waiting for the pool. Set `MHGU_ASTC_SERIAL=1` to force serial operation for A/B comparison.
+
+The block decoder itself, format mapping, sRGB handling and error-block output were not changed. This source-level implementation has not been compiled, pixel-compared against the serial path, or benchmarked on Android/Mali or Windows/Intel UHD. The worker threshold and row-chunk size therefore remain unvalidated tuning values, not proven performance wins.
 
 ## Additional verification
 
