@@ -58,7 +58,7 @@ jobs:
           $licenseAnswers | & $manager.FullName "--sdk_root=$sdk" "--licenses"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          & $manager.FullName "--sdk_root=$sdk" "cmake;3.22.1"
+          & $manager.FullName "--sdk_root=$sdk" "cmake;3.22.1" "ndk;27.0.12077973"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           "ANDROID_HOME=$sdk" >> $env:GITHUB_ENV
@@ -66,7 +66,11 @@ jobs:
 
           foreach ($required in @(
             (Join-Path $sdk 'cmake\3.22.1\bin\cmake.exe'),
-            (Join-Path $sdk 'cmake\3.22.1\bin\ninja.exe')
+            (Join-Path $sdk 'cmake\3.22.1\bin\ninja.exe'),
+            (Join-Path $sdk 'ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-ar.exe'),
+            (Join-Path $sdk 'ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-nm.exe'),
+            (Join-Path $sdk 'ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-ranlib.exe'),
+            (Join-Path $sdk 'ndk\27.0.12077973\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe')
           )) {
             if (-not (Test-Path $required)) {
               throw "Windows build tool is missing: $required"
