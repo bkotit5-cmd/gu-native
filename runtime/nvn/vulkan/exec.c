@@ -2341,6 +2341,8 @@ void vk_gpuprof_mark(const char *label) { gp_mark(label); }  // (device.c: the w
 
 void vk_gpuprof_reshade_mark(VkCommandBuffer cb, const char *technique, const char *pass, bool compute, bool begin) {
     if (!gp_active || !cb || (compute && !g_vk.props.limits.timestampComputeAndGraphics)) return;
+    // Reserve both timestamps before accepting either half of a pass pair.
+    if (gp_n > (int)GPUPROF_QUERY_CAP - 2) return;
     char label[64];
     snprintf(label, sizeof label, "ReShade %c %.21s/%.21s", compute ? 'C' : 'G',
              technique ? technique : "?", pass ? pass : "?");
