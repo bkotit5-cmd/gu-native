@@ -33,7 +33,7 @@ Legend:
 | `[texslots:error]` | Detailed | Nonfatal texture descriptor allocation failures with bitmap occupancy and search-cursor context. Fatal application/renderer errors remain in the normal log. |
 | \`[texslots]\` | Detailed | NVN descriptor-slot allocation/free summaries, lock contention and slot-preservation information. |
 | \`[texslot-life]\` | Detailed | Per-event texture-slot lifecycle history: create/register/overwrite/finalize/allocate/free/reclaim. |
-| `[movesync]` | Normal / on demand | Readiness and critical errors remain normal; handshake, fingerprint, packet, capture, wait, apply and rejection detail follows MoveSync Log or `MHGU_LOG_MOVESYNC=1`. |
+| `[movesync]` | Detailed / MoveSync Log | Nonfatal setup/fingerprint status uses Detailed Log when active; packet, handshake, TX/RX, wait, apply and rejection traces use the separate MoveSync Log opt-in (`MHGU_LOG_MOVESYNC=1` override). With both switches Off, these diagnostics do not enter the always-on normal log. |
 | \`[vk-texlabel]\` | Detailed | Texture resource labels and identifying metadata when labels change. |
 | \`[vk-texbind]\` | Detailed | Bounded texture-binding trace used to investigate descriptor and shader resource bindings. |
 | \`[ww]\` | Detailed | Texture write-watch verification, reported/missed page writes and hash-check results. |
