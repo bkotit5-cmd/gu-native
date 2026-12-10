@@ -3405,7 +3405,7 @@ void user_shader_rows(std::vector<Row> &r) {
 #ifdef __ANDROID__
                        ui_request_activity("showShaderPresetExport");
 #else
-                       pc_export_reshade_preset(selected_preset.c_str());
+                       ui_request_shader_preset_export(selected_preset.c_str());
 #endif
                    });
             r.back().help = en_es(
