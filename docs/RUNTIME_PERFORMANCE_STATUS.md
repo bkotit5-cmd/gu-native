@@ -69,8 +69,9 @@ Additional commits in parent order:
 - `8a11ef1d458d758c87512d18b2cf19c2345de955` — Document cached MoveSync fingerprint logging.
 - `97a066c4dcd8da85ae9563123ea90a026239f5ba` — Fingerprint all successfully loaded Forge NRO plugins for MoveSync.
 - `5b71e7a6102e65e5989d3f69a0240edab562957f` — Preserve original Forge source line endings after the NRO fingerprint change.
+- `3b061e92e1768ef8a890cc29a2063a7bdd3d7156` — Add the POSIX string declarations and record automatic NRO fingerprint validation status.
 
-Latest runtime-source snapshot: `5b71e7a6102e65e5989d3f69a0240edab562957f`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `3b061e92e1768ef8a890cc29a2063a7bdd3d7156`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
