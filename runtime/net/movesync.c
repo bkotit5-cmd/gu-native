@@ -48,7 +48,10 @@ typedef struct {
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_initialized, g_has_mods, g_log_override_set, g_log_override;
 static bool g_enabled_active;  // game-thread owned; the hook remains installed while the feature is toggled
+static bool g_log_was_enabled; // game-thread owned; detects MoveSync Log being enabled after startup
 static char g_fingerprint[65];
+static uint8_t g_rejected_protocol[4];
+static uint32_t g_rejected_protocol_nonce[4];
 static bool g_peer_compatible[4];
 static uint64_t g_peer_seen[4];
 static uint32_t g_last_applied[4];
@@ -95,6 +98,8 @@ static void movesync_clear_session(void) {
     memset(g_last_rejected_seq, 0, sizeof g_last_rejected_seq);
     memset(g_last_rejected_log_at, 0, sizeof g_last_rejected_log_at);
     memset(g_last_rejected_reason, 0, sizeof g_last_rejected_reason);
+    memset(g_rejected_protocol, 0, sizeof g_rejected_protocol);
+    memset(g_rejected_protocol_nonce, 0, sizeof g_rejected_protocol_nonce);
     g_local.valid = false;
     g_local_slot = -1;
     g_local_changed_at = 0;
@@ -227,16 +232,29 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         packet->dst_port != MOTION_PORT || packet->src_port != MOTION_PORT || len < 8) return;
     const uint8_t *p = data;
     if (memcmp(p, MOTION_MAGIC, 4)) return;
-    if (p[4] != MOTION_VERSION) {
-        MOVESYNC_STATUS_LOG("[movesync] peer protocol mismatch (local=%u peer=%u); both clients must use the same MoveSync build\n",
-                             MOTION_VERSION, p[4]);
-        return;
-    }
     uint8_t kind = p[5], slot = p[6];
     if (slot >= 4) return;
     uint64_t now = plat_now_ns();
+    if (p[4] != MOTION_VERSION) {
+        uint32_t nonce = len >= 12 ? get32(p + 8) : 0;
+        bool report = false;
+        pthread_mutex_lock(&g_lock);
+        if (g_rejected_protocol[slot] != p[4] ||
+            g_rejected_protocol_nonce[slot] != nonce) {
+            g_rejected_protocol[slot] = p[4];
+            g_rejected_protocol_nonce[slot] = nonce;
+            report = true;
+        }
+        pthread_mutex_unlock(&g_lock);
+        if (report)
+            MOVESYNC_STATUS_LOG("[movesync] slot %u uses protocol %u; this build uses protocol %u. Update every multiplayer client to the same MHGU Recomp build; ignoring this peer\n",
+                                slot, p[4], MOTION_VERSION);
+        return;
+    }
     pthread_mutex_lock(&g_lock);
     if ((int)slot == g_local_slot) { pthread_mutex_unlock(&g_lock); return; }
+    g_rejected_protocol[slot] = 0;
+    g_rejected_protocol_nonce[slot] = 0;
     if (kind == M_HELLO && len == HELLO_SIZE && (p[7] & 1)) {
         uint32_t nonce = get32(p + 8);
         if (!nonce) { pthread_mutex_unlock(&g_lock); return; }
@@ -262,11 +280,11 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             if (match) {
                 LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
             } else {
-                char peer_prefix[9];
-                memcpy(peer_prefix, p + 12, 8);
-                peer_prefix[8] = 0;
+                char peer_prefix[17];
+                memcpy(peer_prefix, p + 12, 16);
+                peer_prefix[16] = 0;
                 LOG("[movesync] slot %u has different move mods (local=%.*s peer=%s); visual motion sync disabled for that peer\n",
-                    slot, 8, g_fingerprint, peer_prefix);
+                    slot, 16, g_fingerprint, peer_prefix);
             }
         }
         pthread_mutex_unlock(&g_lock);
@@ -384,6 +402,14 @@ static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
 
 void movesync_tick(Cpu *c) {
     if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !c) return;
+
+    bool log_now = movesync_log_enabled();
+    if (log_now && !g_log_was_enabled) {
+        LOG("[movesync] diagnostic logging enabled; protocol %u; motion hook active; local fingerprint details follow\n",
+            MOTION_VERSION);
+        mods_movesync_fingerprint_log();
+    }
+    g_log_was_enabled = log_now;
 
     // The setting is live. Keep the hook installed, but stop all MoveSync traffic/capture while Off.
     if (!config_live_movesync_enabled()) {
@@ -548,6 +574,7 @@ void movesync_init(void) {
     const char *log = ENV("MHGU_LOG_MOVESYNC");
     g_log_override_set = log != NULL;
     g_log_override = log && atoi(log) != 0;
+    g_log_was_enabled = movesync_log_enabled();
     bool has_mods = false;
     if (!mods_movesync_fingerprint(g_fingerprint, &has_mods, movesync_log_enabled())) {
         MOVESYNC_STATUS_LOG("[movesync] move-mod fingerprint unavailable; visual sync disabled\n");
