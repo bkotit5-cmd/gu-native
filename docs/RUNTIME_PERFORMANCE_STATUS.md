@@ -61,8 +61,14 @@ Additional commits in parent order:
 - `185dec4f4e6c7c317532cbf30c2897d65146a9cc` — Route nonfatal MoveSync setup status through opt-in diagnostics.
 - `1e26e1de8692901075b14df43460f06c38b92e8d` — Keep nonfatal MoveSync fingerprint errors out of default normal log.
 - `692650545686c9d4876944b58190412165d6e02b` — Skip nonfatal allocator diagnostic work when Detailed Log is off.
+- `731222912c86a1bf8c834ec9551a0729b078735b` — Cache per-mod MoveSync fingerprint components for later diagnostics.
+- `6fbc8bb48b7d9b468f581e94afe7437e12b1d2a7` — Expose cached MoveSync fingerprint diagnostics.
+- `1e40397f35f1530bbd9f064960ea57640a2fcabe` — Rate-limit MoveSync protocol mismatch diagnostics.
+- `a407d6a2bf09eee26a911258a4f0f8619695fbf7` — Defer MoveSync peer diagnostics until logging is enabled.
+- `c6b15f1e4f73c9fee29f6e4c573101c0b306f6e3` — Document MoveSync protocol rejection and cached diagnostics.
+- `8a11ef1d458d758c87512d18b2cf19c2345de955` — Document cached MoveSync fingerprint logging.
 
-Latest runtime-source snapshot: `692650545686c9d4876944b58190412165d6e02b`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `a407d6a2bf09eee26a911258a4f0f8619695fbf7`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -143,7 +149,11 @@ This is output-equivalence evidence for those harness cases. It is not an applic
 
 The source contains protocol-3 handshake/fingerprint checks, a hook on the common hunter motion function, capture of motion ID/starting frame/playback rate/action state, outgoing/incoming sequence handling, and apply/skip/wait paths. Fingerprint mismatch prevents compatibility. Mods that bypass the common motion function or change bones, pose, IK or their own animation runtime may need an adapter.
 
-MoveSync is **not runtime-verified**. It requires two devices with the same build and mod/dependency versions, testing both directions: attack, dodge, charge, healing, starting frame/rate, action-state mismatch, packet loss/latency, retransmission, stale packets, fingerprint match/mismatch and MoveSync disabled. The result must be the correct modded animation on the remote hunter—not merely successful TX/RX logs.
+**Latest uploaded test-log findings:** the Rise-like drinking plugin was loaded, and the local observer captured the modded motion IDs `2245` and `2243`. The network portion did not pass compatibility: the log reported a peer fingerprint mismatch (`c88f5987` vs `13f95a86`) and also contained peers sending protocol 2 to this protocol-3 build. The protocol-2 warning was repeated 1,557 times. No `TX`, `RX`, `APPLY`, `SKIP` or `WAIT` motion records were found in the uploaded log. This means local capture worked, but the captured session did not establish a compatible peer for motion exchange.
+
+**Source follow-up now present:** per-mod fingerprint hashes/file counts/sizes are cached during startup and printed when MoveSync Log is enabled later, without rescanning the mod directory during gameplay. The local aggregate and peer fingerprint prefixes are 16 characters for comparison. Protocol mismatch output is limited to one record per peer slot/session nonce and is not marked as already logged while both diagnostic channels are Off; peer compatibility status is likewise emitted once when MoveSync Log is subsequently enabled. Protocol 3 remains intentionally incompatible with protocol 2, because their fingerprint rules differ. Every participant must use the same MHGU Recomp build before comparing mod fingerprints.
+
+MoveSync is still **not runtime-verified**. The next test requires two devices with the same protocol-3 build and identical move-affecting mod files/dependencies/load order, testing both directions: attack, dodge, charge, healing, starting frame/rate, action-state mismatch, packet loss/latency, retransmission, stale packets, fingerprint match/mismatch and MoveSync disabled. The result must be the correct modded animation on the remote hunter—not merely successful TX/RX logs.
 
 ## Build and runtime validation ledger
 
@@ -152,6 +162,7 @@ MoveSync is **not runtime-verified**. It requires two devices with the same buil
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
 | Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync and Performance Monitor retain their separate opt-in toggles |
+| MoveSync failure-log follow-up | Cached local fingerprint breakdown, deferred peer-status reporting and one-per-session protocol mismatch logging reviewed in source; not built or runtime-tested |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
 | ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
