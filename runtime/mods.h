@@ -26,6 +26,7 @@ void mods_patch_module(struct Module *m, const uint8_t build_id[32]);  // exefs 
 void mods_patch_code(void);  // then the patches of main's and sdk's code: once the dispatch tables are set up
 // Stable fingerprint of player ARC assets plus extra plugin/ExeFS files explicitly listed in a mod's movesync.txt.
 bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details);
+void mods_movesync_fingerprint_log(void);  // emits the cached component breakdown when MoveSync Log is enabled later
 // Bytes of a mod's whole module that differ from the game's (loader.c), applied as a patch; counts: data, code, outside
 void mods_patch_bytes(struct Module *m, const char *mod, const char *file, uint32_t off, const uint8_t *bytes, uint32_t len,
                       int counts[3]);
