@@ -445,6 +445,7 @@ const uint64_t RUN_X_WAIT = 400 * 1000000ull;  // (X pressed: no run's R until t
 ImVec2 lock_spot(float bx, float by, float r, float h) { return ImVec2(bx, std::max(by - LOCK_AT * r, LOCK_R * r + LOCK_EDGE * h)); }
 const float CAMERA_COUNTS = 1150.0f; // mouse counts for a drag the screen's height (hle/mousecam.c: 0.08 degrees each)
 const uint64_t MS = 1000000ull;
+const uint64_t R3_STICK_HOLD_NS = 300 * MS;  // R3 tap remains a button; a hold changes it into a virtual right stick
 
 // What a control of the ranged layout presses. Out, a bowgun: A fires, X reloads, R aims (a tap the scope, held the quick
 // aim), X + A crouching fire; a bow: the game's Bow Controls say which of X and R draws (held, let go it shoots) and which
@@ -1341,6 +1342,7 @@ struct Finger {
     uint64_t t0;
     float swipe, swipe_y;  // the item bar, a menu's cursor: pixels swiped since the last step
     bool moved, done;
+    bool r3_analog;       // C_R3: a hold turned this button into a virtual right stick
     uint64_t repeat_ns;    // an ammo arrow held: its next step then
     uint64_t btn;          // a control's stored button mask (ranged controls or the linked L/R connector
     int link_peer;          // the second L/R control when this finger starts on their shared connector, else -1
@@ -1355,6 +1357,13 @@ struct Finger {
     bool hold_ok;          // it landed where no control is, the only finger: held still, it hides or shows the controls
                            // ([Touch] HoldToHide, touch_input); moved or joined by another finger, no longer
 };
+
+// The held R3 control expands into a right stick. The thumb may travel this far from its landing point.
+float r3_stick_base_radius(const Layout &l, float w, float h) {
+    Geo g = place(l, C_R3, w, h);
+    return std::max(g.r * 2.0f, .09f * h);
+}
+
 struct Pulse {
     uint64_t buttons, from, until;  // (held from .. until: a sequence starts some later)
     bool menu;                      // the menu's (the menu pad's, a drag's step): dropped as the menu closes...
@@ -1754,6 +1763,7 @@ uint64_t finger_buttons(const Finger &f) {
           : of_mpad(f.ctl) ? mpad_buttons(f.ctl, f.sent)
           : is_dpad(f.ctl) ? dpad_buttons(f.part)
           : is_combo(f.ctl) ? (uint64_t)config_live_touch_combo(f.ctl - C_COMBO)
+          : f.ctl == C_R3 ? 0  // R3 is deferred until release, or becomes an analog stick when held
           : f.ctl == C_LIGHT && f.part ? PILL_BUTTONS[2]
           : f.btn || f.ctl == C_ZL ? f.btn
           : DEFS[f.ctl].buttons;
@@ -1938,7 +1948,7 @@ const char *T(const char *english) { return settings_text(g_language, english); 
 // port's the same
 bool holdable(int i) {
     if (!laid(i)) return false;
-    return !(i == C_ATTACK || i == C_CORNER || i == C_STICK || is_dpad(i) || i == C_MPAD || i == C_SETTINGS || i == C_LOCKON || i == C_MAPTOG ||
+    return !(i == C_ATTACK || i == C_CORNER || i == C_STICK || i == C_R3 || is_dpad(i) || i == C_MPAD || i == C_SETTINGS || i == C_LOCKON || i == C_MAPTOG ||
              i == C_ITEML || i == C_ITEMR || i == C_RUNLOCK || i == C_AMMO_UP || i == C_AMMO_DOWN || i == C_RAIM);
 }
 // A picture of the player's (Layout.image) can be on every control the editor places (1.0.1, the owner's call: the round
@@ -3064,6 +3074,14 @@ extern "C" bool touch_event(const SDL_Event *e) {
     // A bow's: its button enters the aiming mode, which stays until it is pressed again (0010:012, the game's Bow
     // Controls say which button: f->btn): a tap enters it; held or slid, the thumb aims and letting go leaves it
     uint64_t held_ns = now - f->t0;
+    if (f->kind == F_BUTTON && f->ctl == C_R3 && !f->done && !cancel) {
+        if (held_ns >= R3_STICK_HOLD_NS || f->r3_analog) {
+            diag_log_detail("[touch] R3 released: virtual right stick returned to neutral\\n");
+        } else {
+            pulse(s, B(BTN_RSTICK), MIN_PRESS);
+            diag_log_detail("[touch] R3 short press: BTN_RSTICK sent\\n");
+        }
+    }
     bool aim_hold = f->kind == F_BUTTON && f->ctl == C_RAIM && !s.menu && !cancel && s.drawn == 1 && (f->moved || held_ns >= AIM_TAP);
     if (aim_hold && g_ranged.load() == WEAPON_BOWGUN && (f->btn & B(BTN_R)) && held_ns < aim_hold_ns())
         pulse(s, B(BTN_R), aim_hold_ns() - held_ns);
@@ -3104,8 +3122,8 @@ extern "C" bool touch_event(const SDL_Event *e) {
     return true;
 }
 
-extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, int *lx, int *ly, float *cam_dx,
-                            float *cam_dy) {
+extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, int *lx, int *ly, int *rx, int *ry,
+                            float *cam_dx, float *cam_dy) {
     TapAfterUnlock tap_after;  // (declared first: it runs after the lock is released)
     std::lock_guard<std::mutex> l(g_lock);
     State &s = g_s;
@@ -3395,6 +3413,32 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
     }
     s.cam_dx = s.cam_dy = 0;
     if (!visible || s.edit) return;
+
+    // A short R3 press is emitted on release. Holding for 300 ms turns the same control into
+    // a virtual right stick; its origin is where the finger first landed on the R3 button.
+    if (rx && ry) {
+        for (Finger &f : s.f) {
+            if (f.kind != F_BUTTON || f.done || f.ctl != C_R3) continue;
+            if (!f.r3_analog && now - f.t0 >= R3_STICK_HOLD_NS) {
+                f.r3_analog = true;
+                diag_log_detail("[touch] R3 long press: virtual right stick engaged\\n");
+            }
+            if (f.r3_analog) {
+                float base_r = r3_stick_base_radius(s.layout, s.w, s.h);
+                float travel = base_r * (1.0f - KNOB);
+                float dx = f.x - f.x0, dy = f.y - f.y0, d = hypotf(dx, dy);
+                float magnitude = d > 0.0f ? std::min(1.0f, d / travel) : 0.0f;
+                const float dead = .10f;
+                if (magnitude > dead && d > 0.0f) {
+                    float strength = (magnitude - dead) / (1.0f - dead);
+                    *rx += (int)lroundf(dx / d * strength * 32767.0f);
+                    *ry -= (int)lroundf(dy / d * strength * 32767.0f);  // screen Y is down; stick Y is up
+                }
+            }
+            break;  // one virtual R3 stick at a time
+        }
+    }
+
     *buttons |= s.held | s.tapped;
     s.tapped = 0;
     if (s.menu) g_menu_buttons |= s.pad_held;
@@ -4921,6 +4965,18 @@ int kept_mask(int i, uint64_t keep) {
 void control_face(ImDrawList *dl, ImFont *font, const Layout &l, int i, float w, float h, const State &s, float a) {
     Geo g = place(l, i, w, h);
     bool held = (s.latched >> i & 1) != 0;  // (a tap holds it down: lit)
+    if (i == C_R3 && !s.edit) {
+        for (const Finger &f : s.f) {
+            if (f.kind != F_BUTTON || f.done || f.ctl != C_R3 || !f.r3_analog) continue;
+            float base_r = r3_stick_base_radius(l, w, h);
+            float travel = base_r * (1.0f - KNOB);
+            float dx = f.x - f.x0, dy = f.y - f.y0, d = hypotf(dx, dy);
+            float k = d > travel && d > 0.0f ? travel / d : 1.0f;
+            ImVec2 base(f.x0, f.y0), knob(base.x + dx * k, base.y + dy * k);
+            stick(dl, base, knob, base_r, a, true);
+            return;
+        }
+    }
     if (i == C_ITEML || i == C_ITEMR) {  // (the editor's: in a hunt they go with the item bar)
         if (!pic_face(dl, l, i, g, 0.0f, a)) item_arrow_disc(dl, g, i == C_ITEML ? -1 : 1, false, a);
         return;
