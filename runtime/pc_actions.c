@@ -827,6 +827,94 @@ void pc_import_shader(void) {
     SDL_ShowOpenFileDialog(shader_picked, NULL, ui_window(), filters, 1, NULL, false);
 }
 
+// ---- ReShade preset export: the exact selected INI; its FX library and textures remain separate.
+static char g_reshade_export_source[1400];
+static char g_reshade_export_default[512];
+
+static bool safe_reshade_preset_path(const char *name) {
+    if (!name || !*name || strlen(name) > 480 || name[0] == '/' || name[0] == '\\') return false;
+    const char *segment = name, *leaf = name;
+    for (const char *p = name;; ++p) {
+        if (*p == '/' || *p == '\\' || *p == '\0') {
+            size_t length = (size_t)(p - segment);
+            if (!length || (length == 1 && segment[0] == '.') ||
+                (length == 2 && segment[0] == '.' && segment[1] == '.')) return false;
+            if (*p == '\0') break;
+            segment = p + 1;
+            leaf = segment;
+        } else if ((unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f || *p == ':') {
+            return false;
+        }
+    }
+    size_t leaf_length = strlen(leaf);
+    return leaf_length > 4 && SDL_strcasecmp(leaf + leaf_length - 4, ".ini") == 0;
+}
+
+static void SDLCALL reshade_preset_export_picked(void *ud, const char *const *list, int filter) {
+    (void)ud, (void)filter;
+    if (!list) {
+        notice("Export ReShade preset", SDL_GetError());
+        return;
+    }
+    if (!list[0]) return;  // cancelled
+
+    char output[1400], message[1500];
+    size_t length = SDL_strlen(list[0]);
+    if (!length || length >= sizeof output - 5) {
+        notice("Export ReShade preset", "The selected destination path is too long.");
+        return;
+    }
+    snprintf(output, sizeof output, "%s", list[0]);
+    if (length < 4 || SDL_strcasecmp(output + length - 4, ".ini") != 0)
+        strcat(output, ".ini");
+    if (SDL_strcasecmp(output, g_reshade_export_source) == 0) {
+        notice("Export ReShade preset", "Choose a destination outside the app's preset folder.");
+        return;
+    }
+    if (!SDL_CopyFile(g_reshade_export_source, output)) {
+        notice("Export ReShade preset", SDL_GetError());
+        return;
+    }
+    snprintf(message, sizeof message, "Done: %s", output);
+    notice("Export ReShade preset", message);
+}
+
+void pc_export_reshade_preset(const char *name) {
+    if (!safe_reshade_preset_path(name)) {
+        notice("Export ReShade preset", "The selected preset name is invalid.");
+        return;
+    }
+
+    const char *home = getenv("MHGU_HOME");
+    char shader_root[1100];
+    int root_length = home && *home
+        ? snprintf(shader_root, sizeof shader_root, "%s/shaders", home)
+        : snprintf(shader_root, sizeof shader_root, "%s", "shaders");
+    if (root_length <= 0 || (size_t)root_length >= sizeof shader_root) {
+        notice("Export ReShade preset", "The shader folder path is too long.");
+        return;
+    }
+    int source_length = snprintf(g_reshade_export_source, sizeof g_reshade_export_source,
+                                 "%s/presets/%s", shader_root, name);
+    if (source_length <= 0 || (size_t)source_length >= sizeof g_reshade_export_source) {
+        notice("Export ReShade preset", "The selected preset path is too long.");
+        return;
+    }
+    if (!exists(g_reshade_export_source, SDL_PATHTYPE_FILE)) {
+        notice("Export ReShade preset", "The selected preset INI could not be found.");
+        return;
+    }
+
+    const char *leaf = name;
+    for (const char *p = name; *p; ++p)
+        if (*p == '/' || *p == '\\') leaf = p + 1;
+    snprintf(g_reshade_export_default, sizeof g_reshade_export_default, "%s", leaf);
+    static SDL_DialogFileFilter filters[1];  // kept until the asynchronous dialog completes
+    filters[0] = (SDL_DialogFileFilter){T("ReShade preset (.ini)"), "ini"};
+    SDL_ShowSaveFileDialog(reshade_preset_export_picked, NULL, ui_window(), filters, 1,
+                           g_reshade_export_default);
+}
+
 // ---- the layout editor's Add pictures: the player's own pictures for the touch buttons (PNG or BMP, which the runtime
 // reads; Android's PicturesActivity takes JPG and WebP too, made PNG) copied into the layout profiles' images folder,
 // where the editor's window lists them (it reads the folder again while it is open). Their own responsibility
