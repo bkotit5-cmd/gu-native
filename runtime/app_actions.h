@@ -35,6 +35,7 @@ void pc_open_log_folder(void);
 void pc_import_cheats(void);
 void pc_import_mod(void);
 void pc_import_pictures(void);  // (the layout profiles' images folder: touch_pictures_dir)
+void pc_export_reshade_preset(const char *name);  // save a copy of a selected ReShade INI preset
 void ui_request_shader_import(void);  // schedule the native desktop file dialog on the SDL host thread
 void pc_import_shader(void);  // copy a user GLSL fragment shader or ReShade file
 void pc_mod_dialog(bool zip);  // (any thread) the dialog the next pc_import_mod opens: the mod's .zip, else its folder
