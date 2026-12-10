@@ -67,8 +67,10 @@ Additional commits in parent order:
 - `a407d6a2bf09eee26a911258a4f0f8619695fbf7` — Defer MoveSync peer diagnostics until logging is enabled.
 - `c6b15f1e4f73c9fee29f6e4c573101c0b306f6e3` — Document MoveSync protocol rejection and cached diagnostics.
 - `8a11ef1d458d758c87512d18b2cf19c2345de955` — Document cached MoveSync fingerprint logging.
+- `97a066c4dcd8da85ae9563123ea90a026239f5ba` — Fingerprint all successfully loaded Forge NRO plugins for MoveSync.
+- `5b71e7a6102e65e5989d3f69a0240edab562957f` — Preserve original Forge source line endings after the NRO fingerprint change.
 
-Latest runtime-source snapshot: `a407d6a2bf09eee26a911258a4f0f8619695fbf7`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
+Latest runtime-source snapshot: `5b71e7a6102e65e5989d3f69a0240edab562957f`. All modifications target only `feature/runtime-performance-optimization`; `main` and other branches remain untouched.
 
 ## Priority 0 — black world, texture mismatch, descriptor lifetime and allocator failure
 
@@ -153,6 +155,8 @@ The source contains protocol-3 handshake/fingerprint checks, a hook on the commo
 
 **Source follow-up now present:** per-mod fingerprint hashes/file counts/sizes are cached during startup and printed when MoveSync Log is enabled later, without rescanning the mod directory during gameplay. The local aggregate and peer fingerprint prefixes are 16 characters for comparison. Protocol mismatch output is limited to one record per peer slot/session nonce and is not marked as already logged while both diagnostic channels are Off; peer compatibility status is likewise emitted once when MoveSync Log is subsequently enabled. Protocol 3 remains intentionally incompatible with protocol 2, because their fingerprint rules differ. Every participant must use the same MHGU Recomp build before comparing mod fingerprints.
 
+**Automatic Forge NRO fingerprinting now present:** Forge records the exact source path for every NRO that it successfully loads after RomFS layer/override resolution. MoveSync hashes the complete binary and filename for each loaded plugin automatically, in Forge's effective load order; the old three-plugin allowlist is removed. The diagnostic-only `rgs_probe.nro` remains excluded. `movesync.txt` is retained only for external sidecar motion assets and ExeFS patches. This is deliberately conservative: a different HUD, skin, or quality-of-life NRO can also reject a peer even when the moveset files themselves match. Plugin order is not rewritten by this change, so the fingerprint follows the loader's actual order. This is source-reviewed only and does not establish successful multiplayer synchronization.
+
 MoveSync is still **not runtime-verified**. The next test requires two devices with the same protocol-3 build and identical move-affecting mod files/dependencies/load order, testing both directions: attack, dodge, charge, healing, starting frame/rate, action-state mismatch, packet loss/latency, retransmission, stale packets, fingerprint match/mismatch and MoveSync disabled. The result must be the correct modded animation on the remote hunter—not merely successful TX/RX logs.
 
 ## Build and runtime validation ledger
@@ -162,7 +166,7 @@ MoveSync is still **not runtime-verified**. The next test requires two devices w
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
 | Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync and Performance Monitor retain their separate opt-in toggles |
-| MoveSync failure-log follow-up | Cached local fingerprint breakdown, deferred peer-status reporting and one-per-session protocol mismatch logging reviewed in source; not built or runtime-tested |
+| MoveSync fingerprint follow-up | Cached diagnostics plus automatic SHA-256 hashing of every successfully loaded Forge NRO reviewed in source; sidecar/ExeFS manifest remains; not built or runtime-tested |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
 | ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
