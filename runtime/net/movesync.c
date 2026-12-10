@@ -53,6 +53,7 @@ static char g_fingerprint[65];
 static uint8_t g_rejected_protocol[4];
 static uint32_t g_rejected_protocol_nonce[4];
 static bool g_peer_compatible[4];
+static bool g_peer_status_logged[4];
 static uint64_t g_peer_seen[4];
 static uint32_t g_last_applied[4];
 static MotionState g_pending[4];
@@ -88,6 +89,7 @@ static uint32_t new_session_nonce(void) {
 static void movesync_clear_session(void) {
     pthread_mutex_lock(&g_lock);
     memset(g_peer_compatible, 0, sizeof g_peer_compatible);
+    memset(g_peer_status_logged, 0, sizeof g_peer_status_logged);
     memset(g_peer_seen, 0, sizeof g_peer_seen);
     memset(g_peer_nonce, 0, sizeof g_peer_nonce);
     memset(g_pending, 0, sizeof g_pending);
@@ -236,19 +238,22 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
     if (slot >= 4) return;
     uint64_t now = plat_now_ns();
     if (p[4] != MOTION_VERSION) {
-        uint32_t nonce = len >= 12 ? get32(p + 8) : 0;
-        bool report = false;
-        pthread_mutex_lock(&g_lock);
-        if (g_rejected_protocol[slot] != p[4] ||
-            g_rejected_protocol_nonce[slot] != nonce) {
-            g_rejected_protocol[slot] = p[4];
-            g_rejected_protocol_nonce[slot] = nonce;
-            report = true;
+        // Do not consume the once-per-session report while both diagnostic channels are Off.
+        if (movesync_log_enabled() || diag_detailed_log_enabled()) {
+            uint32_t nonce = len >= 12 ? get32(p + 8) : 0;
+            bool report = false;
+            pthread_mutex_lock(&g_lock);
+            if (g_rejected_protocol[slot] != p[4] ||
+                g_rejected_protocol_nonce[slot] != nonce) {
+                g_rejected_protocol[slot] = p[4];
+                g_rejected_protocol_nonce[slot] = nonce;
+                report = true;
+            }
+            pthread_mutex_unlock(&g_lock);
+            if (report)
+                MOVESYNC_STATUS_LOG("[movesync] slot %u uses protocol %u; this build uses protocol %u. Update every multiplayer client to the same MHGU Recomp build; ignoring this peer\n",
+                                    slot, p[4], MOTION_VERSION);
         }
-        pthread_mutex_unlock(&g_lock);
-        if (report)
-            MOVESYNC_STATUS_LOG("[movesync] slot %u uses protocol %u; this build uses protocol %u. Update every multiplayer client to the same MHGU Recomp build; ignoring this peer\n",
-                                slot, p[4], MOTION_VERSION);
         return;
     }
     pthread_mutex_lock(&g_lock);
@@ -261,6 +266,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         bool new_session = g_peer_seen[slot] == 0 || g_peer_nonce[slot] != nonce;
         bool match = g_has_mods && !memcmp(p + 12, g_fingerprint, 64);
         bool changed = new_session || g_peer_compatible[slot] != match;
+        if (changed) g_peer_status_logged[slot] = false;
         if (new_session) {
             g_pending[slot].valid = false;
             g_last_applied[slot] = 0;
@@ -276,7 +282,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             g_pending[slot].valid = false;
             g_last_applied[slot] = 0;
         }
-        if (changed && movesync_log_enabled()) {
+        if (!g_peer_status_logged[slot] && movesync_log_enabled()) {
             if (match) {
                 LOG("[movesync] slot %u has matching move mods; visual motion sync enabled\n", slot);
             } else {
@@ -286,6 +292,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
                 LOG("[movesync] slot %u has different move mods (local=%.*s peer=%s); visual motion sync disabled for that peer\n",
                     slot, 16, g_fingerprint, peer_prefix);
             }
+            g_peer_status_logged[slot] = true;
         }
         pthread_mutex_unlock(&g_lock);
         return;
@@ -435,6 +442,7 @@ void movesync_tick(Cpu *c) {
     if (!ldn_net_up() || me < 0) {
         pthread_mutex_lock(&g_lock);
         memset(g_peer_compatible, 0, sizeof g_peer_compatible);
+        memset(g_peer_status_logged, 0, sizeof g_peer_status_logged);
         memset(g_peer_seen, 0, sizeof g_peer_seen);
         memset(g_pending, 0, sizeof g_pending);
         memset(g_last_applied, 0, sizeof g_last_applied);
@@ -476,6 +484,7 @@ void movesync_tick(Cpu *c) {
             }
             g_peer_seen[i] = 0;
             g_peer_compatible[i] = false;
+            g_peer_status_logged[i] = false;
             g_pending[i].valid = false;
             g_last_applied[i] = 0;
             g_peer_nonce[i] = 0;
