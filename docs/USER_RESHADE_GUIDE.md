@@ -58,6 +58,14 @@ A ReShade INI is a configuration file, not a shader pack. It contains technique 
 
 The preset resolver reads `Techniques`, `TechniqueSorting`, `EffectSearchPaths`, `TextureSearchPaths` and effect parameter sections. Presets remain under `shaders/presets/`; effect sources remain under `shaders/library/`.
 
+### Export a selected preset
+
+1. Open **Settings → Shader → ReShade → Presets**.
+2. Select the preset to export. Its name appears above the technique list.
+3. Choose **Export selected ReShade preset (.ini)** and select a destination and filename in Android's document picker or the desktop save dialog.
+
+Export creates a copy of the selected INI, including its current `Techniques=` toggles. It does not bundle the referenced `.fx`, `.fxh`, include or texture assets; those library files must be copied separately when moving a preset to another installation. Keep their package-relative folders intact so effect references continue to resolve.
+
 ### Techniques versus TechniqueSorting
 
 - `Techniques=` determines which techniques are enabled for the preset.
