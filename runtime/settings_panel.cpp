@@ -3399,6 +3399,18 @@ void user_shader_rows(std::vector<Row> &r) {
             preset = loaded_reshade_preset();
             note(r, "shader.preset.current",
                  en_es("Selected preset: ", "Preset seleccionado: ") + selected_preset);
+            action(r, "shader.export.preset",
+                   en_es("Export selected ReShade preset (.ini)", "Exportar preset ReShade seleccionado (.ini)"),
+                   [selected_preset]() {
+#ifdef __ANDROID__
+                       ui_request_activity("showShaderPresetExport");
+#else
+                       pc_export_reshade_preset(selected_preset.c_str());
+#endif
+                   });
+            r.back().help = en_es(
+                "Saves a copy of the selected preset INI with the system save dialog. FX/FXH files and textures are separate assets.",
+                "Guarda una copia del INI del preset seleccionado con el diálogo del sistema. Los archivos FX/FXH y las texturas son recursos separados.");
             if (!preset) {
                 const std::string error = reshade_preset_load_error();
                 note(r, "shader.preset.error",
