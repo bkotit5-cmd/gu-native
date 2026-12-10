@@ -871,8 +871,23 @@ static void SDLCALL reshade_preset_export_picked(void *ud, const char *const *li
         notice("Export ReShade preset", "Choose a destination outside the app's preset folder.");
         return;
     }
-    if (!SDL_CopyFile(g_reshade_export_source, output)) {
-        notice("Export ReShade preset", SDL_GetError());
+    char temporary[1500];
+    int temporary_length = snprintf(temporary, sizeof temporary, "%s.mhgu-%llx.tmp", output,
+                                    (unsigned long long)SDL_GetTicksNS());
+    if (temporary_length <= 0 || (size_t)temporary_length >= sizeof temporary) {
+        notice("Export ReShade preset", "The temporary export path is too long.");
+        return;
+    }
+    if (!SDL_CopyFile(g_reshade_export_source, temporary)) {
+        snprintf(message, sizeof message, "%s", SDL_GetError());
+        SDL_RemovePath(temporary);
+        notice("Export ReShade preset", message);
+        return;
+    }
+    if (!SDL_RenamePath(temporary, output)) {
+        snprintf(message, sizeof message, "%s", SDL_GetError());
+        SDL_RemovePath(temporary);
+        notice("Export ReShade preset", message);
         return;
     }
     snprintf(message, sizeof message, "Done: %s", output);
