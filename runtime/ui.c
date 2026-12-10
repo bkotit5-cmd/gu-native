@@ -3,6 +3,7 @@
 //   MHGU_HIDDEN=1     no visible window (test runs; controls then come only from MHGU_INPUT)
 // Display mode, size and the 3D resolution come from the settings (runtime/config.c, mhgurecomp.ini).
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <SDL3/SDL.h>
 #ifdef __ANDROID__
