@@ -3076,10 +3076,10 @@ extern "C" bool touch_event(const SDL_Event *e) {
     uint64_t held_ns = now - f->t0;
     if (f->kind == F_BUTTON && f->ctl == C_R3 && !f->done && !cancel) {
         if (held_ns >= R3_STICK_HOLD_NS || f->r3_analog) {
-            diag_log_detail("[touch] R3 released: virtual right stick returned to neutral\\n");
+            diag_log_detail("[touch] R3 released: virtual right stick returned to neutral\n");
         } else {
             pulse(s, B(BTN_RSTICK), MIN_PRESS);
-            diag_log_detail("[touch] R3 short press: BTN_RSTICK sent\\n");
+            diag_log_detail("[touch] R3 short press: BTN_RSTICK sent\n");
         }
     }
     bool aim_hold = f->kind == F_BUTTON && f->ctl == C_RAIM && !s.menu && !cancel && s.drawn == 1 && (f->moved || held_ns >= AIM_TAP);
@@ -3421,7 +3421,7 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
             if (f.kind != F_BUTTON || f.done || f.ctl != C_R3) continue;
             if (!f.r3_analog && now - f.t0 >= R3_STICK_HOLD_NS) {
                 f.r3_analog = true;
-                diag_log_detail("[touch] R3 long press: virtual right stick engaged\\n");
+                diag_log_detail("[touch] R3 long press: virtual right stick engaged\n");
             }
             if (f.r3_analog) {
                 float base_r = r3_stick_base_radius(s.layout, s.w, s.h);
@@ -5973,7 +5973,7 @@ extern "C" void touch_draw(float w, float h) {
     if (s.w > 0 && (s.w != w || s.h != h)) {  // (the fingers' pixels are the window's; the picture's may differ)
         float kx = w / s.w, ky = h / s.h;
         s.bx *= kx, s.kx *= kx, s.by *= ky, s.ky *= ky, s.fx *= kx, s.fy *= ky;
-        for (Finger &f : s.f) f.x *= kx, f.y *= ky;
+        for (Finger &f : s.f) f.x *= kx, f.x0 *= kx, f.y *= ky, f.y0 *= ky;
 #ifndef __ANDROID__
         s.hud_px *= kx, s.hud_py *= ky;
 #endif
