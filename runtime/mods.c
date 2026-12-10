@@ -28,6 +28,20 @@ void mods_make_dir(void) {
 static char *g_names[MAX_MODS];
 static int g_nmods = -1;
 
+typedef struct {
+    char name[256];
+    char sha256_prefix[17];
+    int files;
+    uint64_t bytes;
+} MoveSyncFingerprintComponent;
+
+static MoveSyncFingerprintComponent g_movesync_components[MAX_MODS];
+static int g_movesync_component_count;
+static char g_movesync_aggregate[65];
+static int g_movesync_fingerprint_mods, g_movesync_fingerprint_files;
+static uint64_t g_movesync_fingerprint_bytes;
+static bool g_movesync_fingerprint_valid;
+
 static void list_mods(void) {
     if (g_nmods >= 0) return;
     g_nmods = 0;
@@ -547,6 +561,12 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
     if (!out || !has_mods) return false;
     out[0] = 0;
     *has_mods = false;
+    g_movesync_component_count = 0;
+    g_movesync_aggregate[0] = 0;
+    g_movesync_fingerprint_mods = 0;
+    g_movesync_fingerprint_files = 0;
+    g_movesync_fingerprint_bytes = 0;
+    g_movesync_fingerprint_valid = false;
     list_mods();
     Sha256 all;
     sha256_init(&all);
@@ -613,9 +633,14 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
         total_bytes += bytes;
         char part[65];
         sha256_hex(&one, part);
-        if (log_details)
-            LOG("[movesync] fingerprint component %s: %d file(s), %.1f MiB, sha256=%.*s\n",
-                g_names[i], files, bytes / 1048576.0, 8, part);
+        if (g_movesync_component_count < MAX_MODS) {
+            MoveSyncFingerprintComponent *component =
+                &g_movesync_components[g_movesync_component_count++];
+            snprintf(component->name, sizeof component->name, "%s", g_names[i]);
+            snprintf(component->sha256_prefix, sizeof component->sha256_prefix, "%.16s", part);
+            component->files = files;
+            component->bytes = bytes;
+        }
         uint8_t order[4] = {(uint8_t)included, (uint8_t)(included >> 8),
                             (uint8_t)(included >> 16), (uint8_t)(included >> 24)};
         sha256_update(&all, order, sizeof order);
@@ -624,8 +649,27 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
     }
     sha256_hex(&all, out);
     *has_mods = included != 0;
-    if (log_details)
-        LOG("[movesync] fingerprinted %d move-affecting mod(s)%s\n", included,
-            *has_mods ? "" : "; no move ARC data or movesync.txt declarations found");
+    snprintf(g_movesync_aggregate, sizeof g_movesync_aggregate, "%s", out);
+    g_movesync_fingerprint_mods = included;
+    g_movesync_fingerprint_files = total_files;
+    g_movesync_fingerprint_bytes = total_bytes;
+    g_movesync_fingerprint_valid = true;
+    if (log_details) mods_movesync_fingerprint_log();
     return true;
+}
+
+void mods_movesync_fingerprint_log(void) {
+    if (!g_movesync_fingerprint_valid) {
+        LOG("[movesync] local fingerprint details are unavailable (fingerprint scan did not complete)\n");
+        return;
+    }
+    LOG("[movesync] local fingerprint=%.*s; %d move-affecting mod(s), %d file(s), %.1f MiB\n",
+        16, g_movesync_aggregate, g_movesync_fingerprint_mods,
+        g_movesync_fingerprint_files, g_movesync_fingerprint_bytes / 1048576.0);
+    for (int i = 0; i < g_movesync_component_count; i++) {
+        const MoveSyncFingerprintComponent *component = &g_movesync_components[i];
+        LOG("[movesync] fingerprint component %s: %d file(s), %.1f MiB, sha256=%s\n",
+            component->name, component->files, component->bytes / 1048576.0,
+            component->sha256_prefix);
+    }
 }
