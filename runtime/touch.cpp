@@ -1763,7 +1763,7 @@ uint64_t finger_buttons(const Finger &f) {
           : of_mpad(f.ctl) ? mpad_buttons(f.ctl, f.sent)
           : is_dpad(f.ctl) ? dpad_buttons(f.part)
           : is_combo(f.ctl) ? (uint64_t)config_live_touch_combo(f.ctl - C_COMBO)
-          : f.ctl == C_R3 ? 0  // R3 is deferred until release, or becomes an analog stick when held
+          : f.ctl == C_R3 ? (f.r3_analog ? DEFS[C_R3].buttons : 0)  // short taps pulse on release; a held analog R3 keeps BTN_RSTICK down
           : f.ctl == C_LIGHT && f.part ? PILL_BUTTONS[2]
           : f.btn || f.ctl == C_ZL ? f.btn
           : DEFS[f.ctl].buttons;
@@ -3421,7 +3421,8 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
             if (f.kind != F_BUTTON || f.done || f.ctl != C_R3) continue;
             if (!f.r3_analog && now - f.t0 >= R3_STICK_HOLD_NS) {
                 f.r3_analog = true;
-                diag_log_detail("[touch] R3 long press: virtual right stick engaged\n");
+                recompute_held(s);  // keep BTN_RSTICK down for the full analog-hold interval
+                diag_log_detail("[touch] R3 long press: BTN_RSTICK held; virtual right stick engaged\n");
             }
             if (f.r3_analog) {
                 float base_r = r3_stick_base_radius(s.layout, s.w, s.h);
