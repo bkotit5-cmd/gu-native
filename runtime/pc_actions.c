@@ -19,6 +19,7 @@
 #include "app_actions.h"
 #include "cheats.h"
 #include "config.h"
+#include "diag.h"
 #include "gamefolder.h"
 #include "mods.h"
 #include "overlay.h"
@@ -831,6 +832,11 @@ void pc_import_shader(void) {
 static char g_reshade_export_source[1400];
 static char g_reshade_export_default[512];
 
+static void reshade_export_notice(const char *text) {
+    overlay_notice(T("Export ReShade preset"), text ? text : "");
+    diag_log_detail("[shader][reshade][export][detail] %s\n", text ? text : "");
+}
+
 static bool safe_reshade_preset_path(const char *name) {
     if (!name || !*name || strlen(name) > 480 || name[0] == '/' || name[0] == '\\') return false;
     const char *segment = name, *leaf = name;
@@ -853,7 +859,7 @@ static bool safe_reshade_preset_path(const char *name) {
 static void SDLCALL reshade_preset_export_picked(void *ud, const char *const *list, int filter) {
     (void)ud, (void)filter;
     if (!list) {
-        notice("Export ReShade preset", SDL_GetError());
+        reshade_export_notice(SDL_GetError());
         return;
     }
     if (!list[0]) return;  // cancelled
@@ -861,42 +867,42 @@ static void SDLCALL reshade_preset_export_picked(void *ud, const char *const *li
     char output[1400], message[1500];
     size_t length = SDL_strlen(list[0]);
     if (!length || length >= sizeof output - 5) {
-        notice("Export ReShade preset", "The selected destination path is too long.");
+        reshade_export_notice("The selected destination path is too long.");
         return;
     }
     snprintf(output, sizeof output, "%s", list[0]);
     if (length < 4 || SDL_strcasecmp(output + length - 4, ".ini") != 0)
         strcat(output, ".ini");
     if (SDL_strcasecmp(output, g_reshade_export_source) == 0) {
-        notice("Export ReShade preset", "Choose a destination outside the app's preset folder.");
+        reshade_export_notice("Choose a destination outside the app's preset folder.");
         return;
     }
     char temporary[1500];
     int temporary_length = snprintf(temporary, sizeof temporary, "%s.mhgu-%llx.tmp", output,
                                     (unsigned long long)SDL_GetTicksNS());
     if (temporary_length <= 0 || (size_t)temporary_length >= sizeof temporary) {
-        notice("Export ReShade preset", "The temporary export path is too long.");
+        reshade_export_notice("The temporary export path is too long.");
         return;
     }
     if (!SDL_CopyFile(g_reshade_export_source, temporary)) {
         snprintf(message, sizeof message, "%s", SDL_GetError());
         SDL_RemovePath(temporary);
-        notice("Export ReShade preset", message);
+        reshade_export_notice(message);
         return;
     }
     if (!SDL_RenamePath(temporary, output)) {
         snprintf(message, sizeof message, "%s", SDL_GetError());
         SDL_RemovePath(temporary);
-        notice("Export ReShade preset", message);
+        reshade_export_notice(message);
         return;
     }
     snprintf(message, sizeof message, "Done: %s", output);
-    notice("Export ReShade preset", message);
+    reshade_export_notice(message);
 }
 
 void pc_export_reshade_preset(const char *name) {
     if (!safe_reshade_preset_path(name)) {
-        notice("Export ReShade preset", "The selected preset name is invalid.");
+        reshade_export_notice("The selected preset name is invalid.");
         return;
     }
 
@@ -906,17 +912,17 @@ void pc_export_reshade_preset(const char *name) {
         ? snprintf(shader_root, sizeof shader_root, "%s/shaders", home)
         : snprintf(shader_root, sizeof shader_root, "%s", "shaders");
     if (root_length <= 0 || (size_t)root_length >= sizeof shader_root) {
-        notice("Export ReShade preset", "The shader folder path is too long.");
+        reshade_export_notice("The shader folder path is too long.");
         return;
     }
     int source_length = snprintf(g_reshade_export_source, sizeof g_reshade_export_source,
                                  "%s/presets/%s", shader_root, name);
     if (source_length <= 0 || (size_t)source_length >= sizeof g_reshade_export_source) {
-        notice("Export ReShade preset", "The selected preset path is too long.");
+        reshade_export_notice("The selected preset path is too long.");
         return;
     }
     if (!exists(g_reshade_export_source, SDL_PATHTYPE_FILE)) {
-        notice("Export ReShade preset", "The selected preset INI could not be found.");
+        reshade_export_notice("The selected preset INI could not be found.");
         return;
     }
 
