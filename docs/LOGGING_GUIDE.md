@@ -13,7 +13,7 @@ Detailed Log is a logging switch, not a graphics or performance feature. It does
 
 The exact records depend on the active device, driver, renderer, game scene and enabled features. A subsystem that is not active may have no entries in a session.
 
-MoveSync has its own **MoveSync Log** switch by design. Packet/fingerprint diagnostics are opt-in through that separate switch (or `MHGU_LOG_MOVESYNC=1`) and do not turn on Detailed Log. The local fingerprint's component breakdown is cached at startup, so turning MoveSync Log on later prints the cached hashes without rescanning mod files during gameplay. Unsupported peer protocol versions are reported once per peer session rather than once per HELLO packet. This is a separate, explicit diagnostic channel—not an always-on normal-log trace. Fatal application/renderer errors continue to use the normal log regardless of diagnostic switches.
+MoveSync has its own **MoveSync Log** switch by design. Packet/fingerprint diagnostics are opt-in through that separate switch (or `MHGU_LOG_MOVESYNC=1`) and do not turn on Detailed Log. The local fingerprint's component breakdown is cached at startup, including each loaded Forge NRO filename and hash, so turning MoveSync Log on later prints the cached hashes without rescanning mod files during gameplay. Unsupported peer protocol versions are reported once per peer session rather than once per HELLO packet. This is a separate, explicit diagnostic channel—not an always-on normal-log trace. Fatal application/renderer errors continue to use the normal log regardless of diagnostic switches.
 
 ## 2. Normal log: what remains available
 

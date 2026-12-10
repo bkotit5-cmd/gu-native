@@ -53,6 +53,7 @@
 #define MAX_PLUGINS (MAX_MODULES - 2)  // g_modules also holds main and sdk
 typedef struct {
     char name[256];
+    char path[1400];  // exact effective NRO path selected by Forge's RomFS overlay scan
     Module *m;
     uint32_t on_load, on_init, on_update;
     uint32_t on_imgui[3];  // forge_onImGuiInit, forge_onImGuiRender, forge_onImGuiFreeRender (FORGE_IMGUI_*)
@@ -432,6 +433,17 @@ int forge_profile_index(uint32_t pc) {
     for (int i = 0; i < nplugins; i++)
         if (plugins[i].m == m) return i;
     return -1;
+}
+
+// MoveSync queries this after forge_init() and before game startup. These are the
+// effective NRO files Forge actually loaded, after same-name layer replacement.
+int forge_movesync_plugin_count(void) {
+    return nplugins;
+}
+
+const char *forge_movesync_plugin_path(int index) {
+    if (index < 0 || index >= nplugins || !plugins[index].path[0]) return NULL;
+    return plugins[index].path;
 }
 
 void forge_profile_record(int plugin, uint64_t elapsed_ns, uint64_t cpu_ns) {
@@ -1794,6 +1806,7 @@ void forge_init(void) {
         }
         Plugin *p = &plugins[nplugins++];
         snprintf(p->name, sizeof p->name, "%s", name);
+        snprintf(p->path, sizeof p->path, "%s", found[i]);
         p->m = m;
         p->on_load = loader_module_symbol(m, "forge_onLoad");
         p->on_init = loader_module_symbol(m, "forge_onInit");

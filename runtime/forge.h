@@ -25,6 +25,8 @@ enum { FORGE_IMGUI_INIT, FORGE_IMGUI_RENDER, FORGE_IMGUI_FREE_RENDER };
 void forge_plugins_imgui(struct Cpu *c, int which, uint32_t a0, uint32_t a1, uint32_t a2);
 bool forge_plugins_have(int which);                  // a started plugin has that entry point
 int forge_plugin_titles(const char **out, int max);  // the started plugins' names (their own, else the file's)
+int forge_movesync_plugin_count(void);                // Forge NROs successfully loaded from the effective RomFS layers
+const char *forge_movesync_plugin_path(int index);    // exact source file path for a loaded Forge NRO
 void forge_test_hook(uint32_t target);  // (debug) a plugin-style hook on target (MHGU_FORGE_TESTHOOK, "testhook")
 int forge_profile_index(uint32_t pc);  // plugin owning an interpreted/JIT entry, or -1
 void forge_profile_record(int plugin, uint64_t elapsed_ns, uint64_t cpu_ns);  // inclusive wall and thread CPU time
