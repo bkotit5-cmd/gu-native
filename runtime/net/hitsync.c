@@ -326,6 +326,30 @@ static void check_gear(Cpu *c, int slot, uint32_t pl) {
     if (!style_known(cls, style)) distrust(slot, TRUST_STYLE, "hunting style %u of weapon class %u isn't in this game", style, cls);
 }
 
+// In the Hub/Pub, before a quest starts, there is no weapon-action switch to inspect. Class and style can still be
+// checked from the hunter's equipment record, twice a second; the item ID is deliberately not used as a kick reason.
+static void check_gear_town(int slot, uint32_t pl) {
+    uint32_t rec = LD32(pl + PL_INFO);
+    if (!sane(rec)) return;
+    trust_sync(slot, pl);
+    uint32_t cls = equipcheck_panel_class(rec);
+    if (cls == CLASS_PALICO) return;
+    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_CLASS, "weapon class %u isn't in this game", cls); return; }
+    uint32_t style = LD8(rec + REC_STYLE);
+    if (!style_known(cls, style)) distrust(slot, TRUST_STYLE, "hunting style %u of weapon class %u isn't in this game", style, cls);
+}
+
+static void town_tick(void) {
+    uint32_t sp = LD32(G_SPLAYER);
+    int me = local_slot();
+    if (!sane(sp)) return;
+    for (int slot = 0; slot < 4; slot++) {
+        if (slot == me) continue;
+        uint32_t pl = LD32(sp + 0x1c + 4u * (uint32_t)slot);
+        if (sane(pl)) check_gear_town(slot, pl);
+    }
+}
+
 // -- actions: the weapon's action switch, as this game's code has it
 #define SW_MAX 24
 typedef struct { uint32_t fn, bias, count, base, def; bool ok; uint8_t ran[128]; } Sw;  // ran: this game's hunter (n < 1024)
@@ -432,7 +456,7 @@ static void pend_check(int slot, uint64_t now, bool replaced) {
 
 static void pl_action(Cpu *c) {
     uint32_t pl = c->r[1];
-    int slot = active() && quest_no() ? slot_of(pl) : -1;
+    int slot = judging() && quest_no() ? slot_of(pl) : -1;
     if (slot >= 0 && slot != local_slot()) pend_check(slot, plat_now_ns(), true);  // (before the new action replaces it)
     fnhook_call_next(c, FN_PL_ACTION);
     if (slot < 0 || slot == local_slot()) return;
@@ -766,7 +790,15 @@ void hitsync_tick(void) {
     } else if (me < 0) {
         was = false;
     }
+    ldn_autokick_tick(me);  // a station's slot heartbeat (independent of LagCompensation); host's scheduled kicks
     if (on) trust_tick();
+    if (autokicking()) {
+        static uint64_t next_town_check;
+        if (!quest_no() && now >= next_town_check) {
+            next_town_check = now + 500000000ull;
+            town_tick();
+        }
+    }
     if (diag_detailed_log_enabled() && now - last_detail >= 10000000000ull) {
         last_detail = now;
         diag_log_detail("[hitsync] 10 s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
