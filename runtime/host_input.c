@@ -3,9 +3,9 @@
 // Keyboard and mouse: the keys and mouse buttons of the settings' [Keybinds] (runtime/config.c; by default WASD left
 //   stick, Left Shift held: half tilt, walking; left click = X, right click = A, Space = B, R / middle click = Y, Q = L,
 //   E = R, Tab = ZL, T = ZR, Enter = Plus, Backspace = Minus, arrow keys = d-pad, Ctrl = left stick click, Alt = right
-//   stick click, I / K / J / L = the right stick all the way up / down / left / right: the camera; Combo1Key.. a combined
-//   button's buttons, [Touch] Combo1..), mouse movement the camera (in a hunt its angles directly, elsewhere the right
-//   stick; click in the window to capture the mouse, Esc releases it), wheel up / down = item bar left / right (ItemLeft
+//   stick click, I / K / J / L = the hunt camera directly ([Controls] CameraKeySpeed; up / down at 3/8 of side speed);
+//   Combo1Key.. a combined button's buttons, [Touch] Combo1..), mouse movement the camera (in a hunt its angles directly,
+//   elsewhere the right stick; click in the window to capture the mouse, Esc releases it), wheel up / down = item bar left / right (ItemLeft
 //   / ItemRight: in a hunt, one item per press or notch without holding L, runtime/hle/itembar.c). In the game's menus
 //   and dialogs ([Controls] MouseMenus: a talk, a message, a yes / no) the mouse is free and shown and points and clicks
 //   instead: left click A (on the row or cell under it, else on what has the focus), right click B, the wheel scrolls,
