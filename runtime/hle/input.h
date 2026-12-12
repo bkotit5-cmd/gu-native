@@ -7,7 +7,11 @@
 // Left 12, Up 13, Right 14, Down 15. Sticks: -32767..32767, y up.
 enum { BTN_A, BTN_B, BTN_X, BTN_Y, BTN_LSTICK, BTN_RSTICK, BTN_L, BTN_R, BTN_ZL, BTN_ZR, BTN_PLUS, BTN_MINUS,
        BTN_LEFT, BTN_UP, BTN_RIGHT, BTN_DOWN };
+enum { INPUT_CAMERA_LEFT = 1u << 0, INPUT_CAMERA_RIGHT = 1u << 1,
+       INPUT_CAMERA_UP = 1u << 2, INPUT_CAMERA_DOWN = 1u << 3 };
 void input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry);
+void input_camera_keys_set(uint32_t keys);  // held CameraLeft / Right / Up / Down, separate from the right stick
+uint32_t input_camera_keys_get(void);  // the hunt camera's game thread reads the held keys
 // Of the next input_set's buttons, those the touch controls' menu pad alone presses (its d-pad, its tabs, a drag's step
 // in a menu; not held by a key or a controller too): the game reads them only while a menu takes input
 // (menu_takes_input, hle/mousemenu.c) - a d-pad press reaching the hunter as a menu closes is a Hunter Art
