@@ -44,6 +44,30 @@
 #define FN_RES_RELEASE    0xa87660u   // resource: drops an extra reference from a duplicate getResource
 #define G_RESOURCES       0x2326a64u  // the resource manager * (vtable +0x30: getResource(dti, path, mode))
 #define DTI_QUESTDATA     0x1a8ab98u  // rQuestData
+#define DTI_ARCHIVE       0x2324df0u  // rArchive
+#define RES_FLAGS         0x50u       // resource: bit 0 loaded
+#define GC_LANGUAGE       0xa5u       // sGameControl: language
+#define LANG_CHT          7
+#define LANG_CHS          8
+#define FN_SUPPLY_DELIVER 0x5ace14u
+#define BOX_QUEST         0x4u
+#define BOX_SLOTS         0xcu
+#define BOX_IN            0xc0u
+#define BOX_COUNT         40u
+#define ITEM_MAP          0x6b3u
+#define HUB_MAPS          3u
+#define FN_SPAWN_UPDATE   0x5a08e8u
+#define FN_SPAWN_RELEASE  0x5a3eccu
+#define G_SNETWORK        0x1a843f0u
+#define NET_IN_SESSION    0x63eu
+#define G_SPLAYER         0x1a85b58u
+#define PL_ZONE           0x1054u
+#define SQ_STATE          0x50u
+#define SQ_QUEST          0xe0u
+#define SQ_SLOT_COND      0x1514u
+#define SQ_SLOT_PARAM     0x151cu
+#define EVENT_TABLE       0x17a06fcu
+#define EVENT_COUNT       0x6bu
 #define SEL_LIST          0x24u       // sQuestSelector: rQuestData *[LIST_MAX], +0x28 their number
 #define SEL_COUNT         0x28u
 #define LIST_MAX          0x360u
@@ -147,6 +171,92 @@ static void ui_draw(Cpu *c) { as_village_menu(c, FN_UI_DRAW); }
 // save; otherwise repeated board lookups could append unrelated quests and fill the selector's 864-entry capacity.
 static uint32_t g_path;  // (guest memory for the resource path)
 
+// Chinese Village quest descriptions are stored in the Village quest archive rather than loose files.
+// Hold it while a Hub/Pub counter displays Village quests; release it as soon as the hunter leaves.
+static uint32_t g_vq_arc;
+static bool g_reloading, g_list_stale, g_list_pending;
+static void village_text(Cpu *c, bool want) {
+    uint32_t gc = LD32(G_GAMECONTROL), mgr = LD32(G_RESOURCES);
+    uint8_t lang = gc ? LD8(gc + GC_LANGUAGE) : 0;
+    want = want && (lang == LANG_CHT || lang == LANG_CHS);
+    if (want && !g_vq_arc && mgr) {
+        uint64_t t0 = plat_now_ns();
+        snprintf((char *)G2H(g_path), 64, "loc\\arc\\quest\\vq");
+        g_vq_arc = call4(c, LD32(LD32(mgr) + 0x30), mgr, DTI_ARCHIVE, g_path, 2);
+        while (g_vq_arc && !(LD32(g_vq_arc + RES_FLAGS) & 1) && plat_now_ns() - t0 < 5000000000ull)
+            plat_sleep_until_ns(plat_now_ns() + 1000000);
+        LOG("[vqhub] Village quest text bundle: %s (%.0f ms)\\n",
+            !g_vq_arc ? "not found" : LD32(g_vq_arc + RES_FLAGS) & 1 ? "loaded" : "still loading",
+            (plat_now_ns() - t0) / 1e6);
+    } else if (!want && g_vq_arc) {
+        call1(c, FN_RES_RELEASE, g_vq_arc);
+        g_vq_arc = 0;
+    }
+}
+static void list_load(Cpu *c) {
+    uint32_t a = area_addr();
+    bool village = g_village && a && hub_area(LD8(a));
+    village_text(c, village);
+    if (!g_reloading) g_list_stale = village;
+    fnhook_call_original(c, FN_LIST_LOAD);
+}
+void villagehub_tick(Cpu *c) {
+    uint32_t a = area_addr();
+    if (g_vq_arc && (!a || !hub_area(LD8(a)))) {
+        village_text(c, false);
+        LOG("[vqhub] Village quest text bundle released after leaving the Hub / Pub\\n");
+    }
+}
+// A Hub-posted Village quest has three extra Maps in the supply box for all hunters; delivery slots aren't displaced.
+static void supply_deliver(Cpu *c) {
+    uint32_t box = c->r[0];
+    fnhook_call_original(c, FN_SUPPLY_DELIVER);
+    uint32_t qd = box ? LD32(box + BOX_QUEST) : 0, q = qd ? LD32(qd + 8) : 0;
+    if (!box || !village_active() || !hpscale_village_from_hub(q)) return;
+    uint32_t added = 0;
+    for (uint32_t i = BOX_COUNT; i-- > 0 && added < HUB_MAPS;) {
+        uint32_t slot = box + BOX_SLOTS + 4 * i, in = box + BOX_IN + 4 * (i / 32);
+        if (LD16(slot)) continue;
+        ST16(slot, ITEM_MAP);
+        ST16(slot + 2, 1);
+        ST32(in, LD32(in) | (1u << (i % 32)));
+        added++;
+    }
+    if (added) LOG("[vqhub] Village quest %07u: %u Map(s) added to the Hub supply box\\n", q, added);
+}
+// Release monsters held for the intro demo once a hunter reaches the demo's event area in a Hub Village quest.
+static bool g_demo_released;
+static bool slots_wait_for_demo(uint32_t sq) {
+    for (uint32_t i = 0; i < 5; i++) {
+        uint32_t slot = sq + SQ_SLOT_COND + 12 * i;
+        if (LD8(slot) == 4 && LD8(slot + 1) == 0 && LD32(sq + SQ_SLOT_PARAM + 12 * i) == 0) return true;
+    }
+    return false;
+}
+static void spawn_update(Cpu *c) {
+    uint32_t sq = c->r[0], net = LD32(G_SNETWORK);
+    if (sq && LD8(sq + SQ_STATE) != 2) g_demo_released = false;
+    else if (sq && !g_demo_released && net && LD8(net + NET_IN_SESSION) &&
+             hpscale_village_from_hub(LD32(sq + SQ_QUEST)) && slots_wait_for_demo(sq)) {
+        uint32_t q = LD32(sq + SQ_QUEST), players = LD32(G_SPLAYER);
+        for (uint32_t e = EVENT_TABLE; e < EVENT_TABLE + 12 * EVENT_COUNT && !g_demo_released; e += 12) {
+            if (LD8(e) != 1 || LD32(e + 8) != q) continue;
+            for (uint32_t k = 0; k < 4 && players; k++) {
+                uint32_t p = LD32(players + 0x1c + 4 * k);
+                if (!p || LD8(p + PL_ZONE) != LD8(e + 3)) continue;
+                call4(c, FN_SPAWN_RELEASE, sq, 1, 0, 0);
+                g_demo_released = true;
+                LOG("[vqhub] Village quest %07u: demo-suppressed monsters released online (event %u, area %u)\\n",
+                    q, LD8(e + 1), LD8(e + 3));
+                break;
+            }
+        }
+    }
+    fnhook_call_original(c, FN_SPAWN_UPDATE);
+}
+
+
+
 static bool village_group(uint32_t q) {
     uint32_t group = q / 10000 % 100;
     return group == 0 || group == 3 || group == 10 || group == 13;
@@ -191,6 +301,7 @@ static void quest_lookup(Cpu *c) {
     // A list job may still be writing its entries. Let it finish before appending, or the same quest can be inserted
     // many times while the board asks for it on successive frames.
     if (!call1(c, FN_LIST_DONE, sel)) return;
+    if (village_group(q)) village_text(c, true);
     uint32_t list = LD32(sel + SEL_LIST), n = LD32(sel + SEL_COUNT), mgr = LD32(G_RESOURCES);
     if (!list || n >= LIST_MAX || !mgr) return;
 
@@ -222,17 +333,17 @@ static void reload_list(Cpu *c) {
     uint32_t sel = LD32(G_SELECTOR);
     if (!sel) return;
     uint64_t t0 = plat_now_ns();
+    g_reloading = true;
+    g_list_stale = false;
     call1(c, FN_LIST_LOAD, sel);
+    g_reloading = false;
     while (!call1(c, FN_LIST_DONE, sel) && plat_now_ns() - t0 < 5000000000ull)
         plat_sleep_until_ns(plat_now_ns() + 1000000);
-    // the categories (quest numbers per star...) are built anew too, as when a stage starts, for the new mode
-    uint32_t a = area_addr();
-    uint8_t was = a ? LD8(a) : 0xff;
-    if (g_village && hub_area(was)) ST8(a, AREA_VILLAGE);
     call1(c, FN_CATEGORIES, sel);
-    if (a) ST8(a, was);
-    LOG("[vqhub] quest counter: %s quests (list loaded in %.0f ms)\n", g_village ? "Village" : "Hub",
-        (plat_now_ns() - t0) / 1e6);
+    g_list_pending = !call1(c, FN_LIST_DONE, sel);
+    LOG("[vqhub] quest counter: %s quests, %u listed (loaded in %.0f ms)%s\n",
+        g_village ? "Village" : "Hub", LD32(sel + SEL_COUNT), (plat_now_ns() - t0) / 1e6,
+        g_list_pending ? ", still loading" : "");
 }
 
 static void ui_update(Cpu *c) {
@@ -246,11 +357,18 @@ static void ui_update(Cpu *c) {
     uint8_t st = LD8(ui + UI_STATE);
     // (crossplay: the emulators' games have no Village quests in the Hub, net.h; a list shown is put back to the Hub's)
     bool crossplay = ldn_crossplay_vanilla();
-    if (a && hub_area(LD8(a)) && (st == UI_RANK_MENU || st == UI_STAR_MENU) &&
-        ((!crossplay && (pressed & ((1ull << BTN_L) | (1ull << BTN_R)))) || (crossplay && g_village))) {
-        g_village = !g_village;
+    uint32_t sel = LD32(G_SELECTOR);
+    bool swap = a && hub_area(LD8(a)) && (st == UI_RANK_MENU || st == UI_STAR_MENU) &&
+                ((!crossplay && (pressed & ((1ull << BTN_L) | (1ull << BTN_R)))) || (crossplay && g_village));
+    if (swap) g_village = !g_village;
+    if (a && hub_area(LD8(a)) && (st == UI_RANK_MENU || st == UI_STAR_MENU) && (swap || g_list_stale)) {
         reload_list(c);
-        ST8(ui + UI_STATE, 0);  // (lays the menu out again)
+        ST8(ui + UI_STATE, 0);
+    } else if (g_list_pending && sel && call1(c, FN_LIST_DONE, sel)) {
+        g_list_pending = false;
+        call1(c, FN_CATEGORIES, sel);
+        ST8(ui + UI_STATE, 0);
+        LOG("[vqhub] quest counter: list finished loading, %u quests listed\\n", LD32(sel + SEL_COUNT));
     }
     as_village_menu(c, FN_UI_UPDATE);
 }
@@ -259,6 +377,9 @@ void villagehub_init(void) {
     g_trace = getenv("MHGU_VQ_TRACE") != NULL;
     if (!g_config.village_in_hub) return;
     g_path = hle_alloc(64);
+    fnhook_set(FN_LIST_LOAD, hle_register("villagehub:list_load", list_load));
+    fnhook_set(FN_SUPPLY_DELIVER, hle_register("villagehub:supply_deliver", supply_deliver));
+    fnhook_set(FN_SPAWN_UPDATE, hle_register("villagehub:spawn_update", spawn_update));
     fnhook_set(FN_QUEST_FILTER, hle_register("villagehub:quest_filter", quest_filter));
     fnhook_set(FN_QUEST_LOOKUP, hle_register("villagehub:quest_lookup", quest_lookup));
     fnhook_set(FN_CATEGORY_BUILD, hle_register("villagehub:category_build", category_build));
