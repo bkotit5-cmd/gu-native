@@ -40,7 +40,7 @@ typedef struct {
     bool api12, has_timeline;  // the device works as Vulkan 1.2 or later; it has timeline semaphores
     bool mirror_clamp;         // the mirror-clamp sampler mode can be used
     VkCommandPool pool;        // render thread only
-    bool divisor, demote, custom_border, depth_clamp, stencil_export, sample_shading;
+    bool divisor, demote, custom_border, astc, depth_clamp, stencil_export, sample_shading;
     volatile uint32_t msaa;    // samples for the 3D scene's passes (settings MSAA, as far as the GPU allows): 1 = off
     uint32_t msaa_counts;      // the sample counts MSAA can use (bits 2, 4, 8)
     bool fsr_fp16, fsr_storage_wo_format;  // FSR (fsr.c): shaderFloat16 / shaderStorageImageWriteWithoutFormat enabled
