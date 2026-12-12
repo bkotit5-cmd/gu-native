@@ -535,6 +535,103 @@ void ldn_send_aux(const void *data, uint32_t len) {
     }
 }
 
+bool ldn_autokick(int slot, int why, const char *name) {
+    if (slot < 0 || slot > 3 || !config_live_autokick() || X_be || L.state != ST_AP_CREATED) return false;
+    uint64_t now = plat_now_ns();
+    if (now < ak_kick_next[slot]) return false;
+    ak_kick_next[slot] = now + 10000000000ull;  // retry only after the station has had time to leave
+
+    int node = -1, claims = 0;
+    uint8_t mac[6] = {0};
+    char nick[33] = "remote hunter";
+    pthread_mutex_lock(&L.mu);
+    for (int i = 1; i < MAX_NODES; i++) {
+        if (!L.nodes[i].alive || !L.nodes[i].has_thread ||
+            __atomic_load_n(&L.nodes[i].game_slot, __ATOMIC_ACQUIRE) != (uint8_t)(slot + 1)) continue;
+        node = i;
+        claims++;
+    }
+    if (claims == 1) {
+        uint8_t *nd = node_at(L.info, node);
+        memcpy(mac, nd + NODE_MAC, sizeof mac);
+        memcpy(nick, nd + NODE_NAME, 32);
+        nick[32] = 0;
+    }
+    pthread_mutex_unlock(&L.mu);
+    if (claims != 1) {
+        diag_log_detail("[ldn] autokick: slot %d not kicked; its network node is %s (%d claimant(s))\\n",
+                        slot, claims ? "ambiguous" : "unknown", claims);
+        return false;
+    }
+    bool nonzero = false;
+    for (int i = 0; i < 6; i++) nonzero |= mac[i] != 0;
+    if (!nonzero) {
+        diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\\n", slot);
+        return false;
+    }
+
+    // Reserve a temporary MAC ban. It is deliberately held only in memory; this fork has no stable LDN account ID.
+    pthread_mutex_lock(&ak_mu);
+    int bi = -1;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < AK_BANS; i++) {
+        if (ak_bans[i].until <= now) { bi = i; break; }
+        if (!memcmp(mac, ak_bans[i].mac, 6)) { bi = i; break; }
+        if (ak_bans[i].until < oldest) oldest = ak_bans[i].until, bi = i;
+    }
+    memcpy(ak_bans[bi].mac, mac, sizeof mac);
+    ak_bans[bi].until = now + AK_BAN_NS;
+    memcpy(ak_due[node].mac, mac, sizeof mac);
+    ak_due[node].due = now + AK_NOTICE_NS;
+    ak_due[node].pending = true;
+    pthread_mutex_unlock(&ak_mu);
+
+    const char *reason = why == LDN_KICK_CLASS ? "unknown weapon class" :
+                         why == LDN_KICK_STYLE ? "unknown hunting style" : "unknown weapon move";
+    uint8_t notice[3] = {AK_MAGIC, AK_KICKED, 5};
+    link_send(&L.nodes[node], F_AUX, notice, sizeof notice, NULL, 0);
+    LOG("[ldn] Autokick: %s (slot %d) will be removed for %s; a 5-minute MAC ban was set\\n",
+        name && *name ? name : nick, slot, reason);
+    return true;
+}
+
+void ldn_autokick_tick(int my_slot) {
+    uint64_t now = plat_now_ns();
+    // A tiny reliable heartbeat lets the host map each app's player slot to exactly one LDN node. It is
+    // independent of LagCompensation, and older builds simply ignore this unknown AUX message.
+    if (!X_be && L.state == ST_STATION_CONNECTED && my_slot >= 0 && my_slot < 4 && now >= ak_member_next) {
+        uint8_t member[3] = {AK_MAGIC, AK_MEMBER, (uint8_t)my_slot};
+        ldn_send_aux(member, sizeof member);
+        ak_member_next = now + AK_MEMBER_NS;
+    } else if (L.state != ST_STATION_CONNECTED) {
+        ak_member_next = 0;
+    }
+
+    if (X_be || L.state != ST_AP_CREATED) return;
+    for (int i = 1; i < MAX_NODES; i++) {
+        uint8_t mac[6];
+        pthread_mutex_lock(&ak_mu);
+        bool due = ak_due[i].pending && now >= ak_due[i].due;
+        if (due) {
+            memcpy(mac, ak_due[i].mac, sizeof mac);
+            ak_due[i].pending = false;
+        }
+        pthread_mutex_unlock(&ak_mu);
+        if (!due) continue;
+
+        // Verify the same MAC still owns this node before closing it; a reused slot must never kick its new player.
+        pthread_mutex_lock(&L.mu);
+        Link *l = &L.nodes[i];
+        uint8_t *nd = node_at(L.info, i);
+        if (l->alive && l->has_thread && !memcmp(nd + NODE_MAC, mac, sizeof mac)) {
+            uint32_t reason = DR_REJECTED;
+            link_send(l, F_DESTROY, &reason, 4, NULL, 0);
+            link_close(l);
+        }
+        pthread_mutex_unlock(&L.mu);
+    }
+}
+
 // ---- MHGU_LDN_LAG=<ms>: received packets wait that long before they go on (testing high ping: set it on both
 // ends, the round trip grows by twice the value). Kept in arrival order by one delivery thread.
 typedef struct Delayed { struct Delayed *next; uint64_t due; int from; VPacket p; uint32_t len; uint8_t data[]; } Delayed;
