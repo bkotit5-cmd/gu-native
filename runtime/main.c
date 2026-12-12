@@ -86,6 +86,7 @@ static void boot(const char *root) {
     mashrate_init();  // (mashing out of a stun at high frame rates: runtime/hle/mashrate.c)
     atkstep_init();  // (align attack hit windows to the 30 FPS game at higher frame rates: runtime/hle/atkstep.c)
     emjump_init();  // (Plesioth's hop and Seltas Queen's lift at high frame rates: runtime/hle/emjump.c)
+    walkcycle_init();  // ([Graphics] FixWalkCycle: correct the village walk's root motion in memory)
     grass_init();  // ([Performance] Grass: the game's grass unit left out while Off: runtime/hle/grass.c)
     effects_init();  // ([Performance] Effects: the game's particle effects left out while Off: runtime/hle/effects.c)
     guimark_init();  // (the HUD's markers over the world shown below 1280x720 too: runtime/hle/guimark.c)
