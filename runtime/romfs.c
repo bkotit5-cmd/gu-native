@@ -285,6 +285,80 @@ typedef struct {
     int partial_failed;
 } ArcMergeStats;
 
+typedef struct {
+    File *orig, *mod;
+} ArcCheck;
+typedef struct {
+    ArcCheck *items;
+    int n, cap;
+    atomic_int next;
+} ArcChecks;
+
+static bool arc_name(const char *name) {
+    size_t n = strlen(name);
+    return n > 4 && !strcasecmp(name + n - 4, ".arc");
+}
+
+// Find the archives merge() will inspect. A previous mod's archive already has d->orig set, so it will be merged
+// regardless and does not need a partial check against the original again.
+static void find_arc_checks(Dir *dst, Dir *src, ArcChecks *checks) {
+    for (int i = 0; i < src->nfiles; i++) {
+        File *f = src->files[i];
+        if (!arc_name(f->name)) continue;
+        for (int k = 0; k < dst->nfiles; k++) {
+            File *d = dst->files[k];
+            if (strcasecmp(d->name, f->name)) continue;
+            if (!d->orig && !f->partial) {
+                if (checks->n == checks->cap) {
+                    int cap = checks->cap ? checks->cap * 2 : 256;
+                    ArcCheck *items = realloc(checks->items, (size_t)cap * sizeof *items);
+                    if (!items) return;
+                    checks->items = items;
+                    checks->cap = cap;
+                }
+                checks->items[checks->n++] = (ArcCheck){d, f};
+            }
+            break;
+        }
+    }
+    for (int i = 0; i < src->ndirs; i++) {
+        Dir *s = src->dirs[i];
+        for (int k = 0; k < dst->ndirs; k++) {
+            if (!strcasecmp(dst->dirs[k]->name, s->name)) {
+                find_arc_checks(dst->dirs[k], s, checks);
+                break;
+            }
+        }
+    }
+}
+
+static void *arc_check_worker(void *arg) {
+    ArcChecks *checks = arg;
+    for (;;) {
+        int i = atomic_fetch_add(&checks->next, 1);
+        if (i >= checks->n) break;
+        ArcCheck *item = &checks->items[i];
+        int partial = arc_partial(item->orig->path, item->mod->path);
+        item->mod->partial = partial > 0 ? 1 : partial < 0 ? -1 : 2;
+    }
+    return NULL;
+}
+
+// Independent archive table checks can run in parallel. arc_partial's persistent cache is synchronized separately.
+static void check_ahead(Dir *dst, Dir *src, ArcMergeStats *stats) {
+    ArcChecks checks = {0};
+    find_arc_checks(dst, src, &checks);
+    atomic_init(&checks.next, 0);
+    pthread_t workers[16];
+    int nworkers = 0;
+    if (checks.n >= 32)
+        for (; nworkers < 16 && pthread_create(&workers[nworkers], NULL, arc_check_worker, &checks) == 0; nworkers++) {}
+    arc_check_worker(&checks);  // this thread too, and alone when no worker could start
+    for (int i = 0; i < nworkers; i++) pthread_join(workers[i], NULL);
+    stats->arc_checked += checks.n;
+    free(checks.items);
+}
+
 static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
     int changed = 0;
     for (int i = 0; i < src->nfiles; i++) {
@@ -296,8 +370,13 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             size_t nl = strlen(f->name);
             bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
             const char *orig = d->orig ? d->orig : d->path;
-            if (arc) stats->arc_checked++;
-            int partial = arc ? (f->partial == 3 ? 1 : arc_partial(orig, f->path)) : 0;
+            int partial = 0;
+            if (arc) {
+                if (f->partial == 3 || f->partial == 1) partial = 1;
+                else if (f->partial == 2) partial = 0;
+                else if (f->partial < 0) partial = -1;
+                else if (!d->orig) partial = arc_partial(orig, f->path);
+            }
             char merged[1200];
             if (partial < 0) {
                 stats->partial_failed++;
@@ -665,6 +744,7 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         ArcMergeStats arc_stats = {0};
         const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
         Dir *partial = partial_env && *partial_env == '1' ? NULL : take_partial(o);
+        check_ahead(root, o, &arc_stats);
         int n = merge(root, o, &arc_stats);
         if (partial) n += apply_partial(root, partial, overlays[i], &arc_stats);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
