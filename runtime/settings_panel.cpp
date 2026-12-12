@@ -3720,7 +3720,7 @@ void reset_walkcycle_row() { s.draft.fix_walk_cycle = config_defaults().fix_walk
 MENU_ENTRY("graphics/advanced", 60, walkcycle_row, reset_walkcycle_row);
 void compat_mode_row(std::vector<Row> &r) {
     add_bool(r, "compat", "Vulkan compatibility mode", &s.draft.compat_mode, ini("CompatibilityMode"));
-    r.back().help = tr("Disables optional Vulkan features that have fallbacks, and enables stricter out-of-bounds access checks where supported. Can reduce performance. Requires an app restart.");
+    r.back().help = tr("Uses CPU ASTC decoding, disables custom border colours and timeline semaphores, uses 32-bit shader math instead of shaderInt64, and requests Vulkan robustness2 protection when supported. Try only for Vulkan crashes or rendering instability. May reduce performance; restart required.");
 }
 void reset_compat_mode_row() { s.draft.compat_mode = config_defaults().compat_mode; }
 MENU_ENTRY("graphics/advanced", 70, compat_mode_row, reset_compat_mode_row);
