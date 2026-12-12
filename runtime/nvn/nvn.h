@@ -62,6 +62,7 @@ typedef struct NvnTexture {
     uint64_t debug_id;
     char label[64];
     uint32_t texel_writes;  // nvnTextureWriteTexels into it (a log line names who writes a texture that changes each frame)
+    bool screenshot;  // created while the guest is preparing a screenshot, not a regular game texture
 } NvnTexture;
 
 typedef struct {

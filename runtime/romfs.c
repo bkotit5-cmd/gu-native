@@ -311,7 +311,8 @@ static Dir *scan(const char *path, const char *name, int depth) {
         char *p = join(path, e->d_name);
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); continue; }
-        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, (int64_t)st.st_mtime, depth);
+        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size,
+                   (int64_t)st.st_mtime, &st, depth);
     }
     closedir(dd);
     return dir;
