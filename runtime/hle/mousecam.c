@@ -2,6 +2,7 @@
 // (past a round dead zone of about 39% tilt, faster with more tilt), so a mouse fed into it can't make small precise
 // turns; here each count moved turns the camera by a fixed angle (MOUSECAM_DEG_PER_COUNT x [Mouse]
 // MouseSensitivity), as in a PC game.
+// CameraUp / Down / Left / Right are separate held inputs, scaled by [Controls] CameraKeySpeed (degrees/s).
 //
 // The quest camera (uQuestCamera, 0xb00 bytes) keeps its angles as 16-bit units (0x10000 = a full turn): +0x9e8 /
 // +0x9ec the pitch / yaw it heads for, +0x9e0 / +0x9e4 where it is (smoothed toward those each update), +0x9d8 /
@@ -507,7 +508,25 @@ static void camera_stick(Cpu *c) {
         float dt = (now - seen) / 1e9f;
         lock_follow(cam, dt > 0.1f ? 0.1f : dt);
     }
-    mouse_turn(cam, invert, dx, dy, !seen || now - seen >= ACTIVE_NS);
+    bool fresh = !seen || now - seen >= ACTIVE_NS;
+    uint32_t keys = input_camera_keys_get();
+    if (!fresh && keys && sane(cam)) {
+        // Camera key bindings turn at a fixed angular speed, not as a simulated full-tilt stick. Convert their
+        // elapsed-time angle to the mouse-look delta so the game's inversion and fractional-turn handling stay shared.
+        const float units_per_degree = 65536.0f / 360.0f;
+        float elapsed = (float)(now - seen) * 1e-9f;
+        float speed = (float)config_live_camera_key_speed() * units_per_degree * elapsed;
+        float key_yaw = ((keys & INPUT_CAMERA_LEFT) ? speed : 0.0f) -
+                        ((keys & INPUT_CAMERA_RIGHT) ? speed : 0.0f);
+        float key_pitch = (((keys & INPUT_CAMERA_UP) ? speed : 0.0f) -
+                           ((keys & INPUT_CAMERA_DOWN) ? speed : 0.0f)) * 0.375f;
+        float units_per_count = MOUSECAM_DEG_PER_COUNT * units_per_degree * config_live_mouse_sensitivity();
+        if (units_per_count > 0.0f) {
+            dx -= key_yaw / units_per_count;
+            dy -= key_pitch / units_per_count;
+        }
+    }
+    mouse_turn(cam, invert, dx, dy, fresh);
     shake(cam);
     left_yaw = sane(cam) ? LD32(cam + QC_YAW_TO) & 0xffffu : ~0u;
 }
