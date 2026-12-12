@@ -151,6 +151,8 @@ static uint64_t g_diag_other_quest, g_diag_rejected, g_diag_distrust, g_diag_no_
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 static bool active(void) { return config_live_lag_compensation() && ldn_net_up() && !ldn_crossplay(); }
+static bool autokicking(void) { return config_live_autokick() && ldn_hosting() && !ldn_crossplay(); }
+static bool judging(void) { return ldn_net_up() && !ldn_crossplay() && (config_live_lag_compensation() || autokicking()); }
 
 // The native Local Play relay is reliable and preserves the sender's message order.
 static void hs_send(const void *m, uint32_t len) { ldn_send_aux(m, len); }
@@ -222,7 +224,8 @@ static bool large(uint32_t en, uint32_t *info) {
 #define PAIR_NS       1500000000ull
 #define PAIR_MIN      20
 #define PAIR_RATIO_X10 13         // 1.3
-enum { TRUST_WEAPON = 1, TRUST_STYLE = 2, TRUST_MOVES = 4, TRUST_DAMAGE = 8 };
+enum { TRUST_WEAPON = 1, TRUST_STYLE = 2, TRUST_MOVES = 4, TRUST_DAMAGE = 8, TRUST_CLASS = 16 };
+#define TRUST_KICK (TRUST_CLASS | TRUST_STYLE | TRUST_MOVES)
 
 #define FACTORY_TABLE 0x475b18u
 #define FACTORY_NONE  0x475db4u
@@ -280,6 +283,10 @@ static void distrust(int slot, int why, const char *fmt, ...) {
         __atomic_fetch_add(&g_diag_distrust, 1, __ATOMIC_RELAXED);
         diag_log_detail("[hitsync] trust check: slot %d: %s; reports for this slot are now ignored for this quest\n", slot, what);
     }
+    if ((why & TRUST_KICK) && autokicking()) {
+        int kind = (why & TRUST_CLASS) ? LDN_KICK_CLASS : (why & TRUST_STYLE) ? LDN_KICK_STYLE : LDN_KICK_MOVES;
+        ldn_autokick(slot, kind, NULL);
+    }
 }
 
 // -- gear
@@ -311,7 +318,7 @@ static void check_gear(Cpu *c, int slot, uint32_t pl) {
     if (!sane(rec)) return;
     uint32_t cls = equipcheck_panel_class(rec);
     if (cls == CLASS_PALICO) return;
-    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_WEAPON, "weapon class %u isn't in this game", cls); return; }
+    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_CLASS, "weapon class %u isn't in this game", cls); return; }
     uint32_t w = rec + REC_WEAPON, kind = LD16(w + 4u) & 0x1fu, id = LD16(w + 6u);
     if (kind >= KIND_WEAPON_FIRST && kind <= KIND_WEAPON_LAST && (!id || !piece_known(c, kind, id)))  // (0: the game took it off)
         distrust(slot, TRUST_WEAPON, "its weapon (kind %u, id %u) isn't in this game", kind, id);
