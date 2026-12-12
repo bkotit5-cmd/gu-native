@@ -589,9 +589,6 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
-        if (arc_stats.arc_checked)
-            LOG(", ARC checked: %d; partial merged: %d, skipped: %d", arc_stats.arc_checked,
-                arc_stats.partial_merged, arc_stats.partial_failed);
         LOG("\n");
         if (arc_stats.arc_checked)
             diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
