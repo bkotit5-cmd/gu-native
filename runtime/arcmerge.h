@@ -10,7 +10,8 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
 
 // True when mod is a partial copy of orig (it has at least one shared entry and omits at least one game entry).
 // Reads only the ARC header and entry tables; it does not load compressed entry data.
-bool arc_partial(const char *orig, const char *mod);
+// Returns 1 for partial, 0 for full/unrelated or incompatible-version archives, and -1 if inspection failed.
+int arc_partial(const char *orig, const char *mod);
 // Persist the partial-archive detection results gathered while building the RomFS overlay.
 void arc_partial_cache_save(void);
 
