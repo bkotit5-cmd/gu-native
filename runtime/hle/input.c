@@ -11,6 +11,7 @@
 #include "mousemenu.h"
 #include "../net/discord.h"
 #include "../net/net.h"
+#include "../mods.h"
 
 static volatile uint64_t g_buttons;
 static volatile uint64_t g_menu_only, g_menu_next;  // (input_stage_menu_only: of g_buttons, the menu pad's alone)
