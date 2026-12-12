@@ -273,7 +273,7 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
     }
 
     res = calloc((size_t)p.n + (size_t)m.n + 1, sizeof *res);
-    int n = p.n, changed = 0;
+    int n = p.n;
     if (!res) {
         failure = "out of memory allocating merged ARC entry table";
         goto done;
@@ -290,7 +290,6 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
                 "load in (alphabetical) can be set in mods/load_order.txt\n", mod, m.e[i].name);
         if (!r) r = &res[n++];
         *r = m.e[i];
-        changed++;
     }
     if (cached) { ok = true; goto done; }
 
@@ -338,7 +337,6 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
         goto done;
     }
     ok = true;
-    LOG("[romfs] archives merged: %s <- %d entries changed by %s\n", prev, changed, mod);
 done:
     if (!ok)
         diag_log_detail("[romfs] ARC merge failed: %s; orig=%s prev=%s mod=%s\n", failure, orig, prev, mod);
