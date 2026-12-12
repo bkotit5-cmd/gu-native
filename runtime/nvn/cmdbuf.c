@@ -2,6 +2,7 @@
 // game's own memory management and out-of-memory callbacks work as designed. A command handle is the guest address of
 // a list's first record. Port of LAS Recomp's runtime/nvn/cmdbuf.c: records hold the call's arguments as the adapter
 // (nvn.h) hands them over, so the executor reads them the same way on 32- and 64-bit games.
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +15,7 @@
  // original NVN command stream, so extremely draw-heavy scenes can exhaust it. Use host-owned memory past the game's
  // chunk; it is not guest memory or VRAM and is reset/reused when the game supplies its next frame chunk.
 uint8_t *g_cmd_ovf[CMD_OVF_SLOTS];
-
+static pthread_mutex_t g_cmd_ovf_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
 
@@ -26,9 +27,12 @@ NVN(nvnCommandBufferInitialize) {
 }
 NVN(nvnCommandBufferFinalize) {
     NvnCmdBuf *cb = cb_of(A(0));
-    if (cb && cb->ovf) {
-        free(g_cmd_ovf[cb->ovf - 1]);
-        g_cmd_ovf[cb->ovf - 1] = NULL;
+    if (cb && cb->ovf > 0 && cb->ovf <= CMD_OVF_SLOTS) {
+        int slot = cb->ovf - 1;
+        pthread_mutex_lock(&g_cmd_ovf_lock);
+        free(g_cmd_ovf[slot]);
+        g_cmd_ovf[slot] = NULL;
+        pthread_mutex_unlock(&g_cmd_ovf_lock);
     }
     free(cb);
     SET_HOST(A(0), 0);
@@ -97,10 +101,18 @@ static void note_peak(NvnCmdBuf *cb) {
 static bool overflow(NvnCmdBuf *cb, uint32_t size) {
     if (cb->in_ovf || !cb->mem || size + JUMP_RESERVE > CMD_OVF_SIZE) return false;
     if (!cb->ovf) {
+        pthread_mutex_lock(&g_cmd_ovf_lock);
         int slot = 0;
         while (slot < CMD_OVF_SLOTS && g_cmd_ovf[slot]) slot++;
-        if (slot == CMD_OVF_SLOTS || !(g_cmd_ovf[slot] = malloc(CMD_OVF_SIZE))) return false;
-        cb->ovf = slot + 1;
+        if (slot < CMD_OVF_SLOTS) {
+            uint8_t *memory = malloc(CMD_OVF_SIZE);
+            if (memory) {
+                g_cmd_ovf[slot] = memory;
+                cb->ovf = slot + 1;
+            }
+        }
+        pthread_mutex_unlock(&g_cmd_ovf_lock);
+        if (!cb->ovf) return false;
     }
     uint64_t at = (uint64_t)cb->ovf << 32;
     if (cb->recording) raw_rec(cb->mem + cb->used, CMD_JUMP, sizeof(CmdRec))->x[0] = at;

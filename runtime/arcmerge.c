@@ -90,6 +90,24 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     return h;
 }
 
+// Metadata gathered by stat/the ROMFS scan without opening or hashing a large archive.
+// POSIX ctime nanoseconds and file identity catch same-size replacements with preserved mtime.
+static void stat_key_fields(const struct stat *st, uint64_t fields[6]) {
+    fields[0] = (uint64_t)st->st_size;
+    fields[1] = (uint64_t)(int64_t)st->st_mtime;
+    fields[2] = (uint64_t)(int64_t)st->st_ctime;
+    fields[3] = fields[4] = fields[5] = 0;
+#if defined(__APPLE__)
+    fields[3] = (uint64_t)st->st_ctimespec.tv_nsec;
+    fields[4] = (uint64_t)st->st_ino;
+    fields[5] = (uint64_t)st->st_dev;
+#elif !defined(_WIN32)
+    fields[3] = (uint64_t)st->st_ctim.tv_nsec;
+    fields[4] = (uint64_t)st->st_ino;
+    fields[5] = (uint64_t)st->st_dev;
+#endif
+}
+
 static bool partial_cache_key(const char *orig, const char *mod, uint64_t *key);
 static void partial_cache_load(void);
 static int partial_cache_find(uint64_t key);
@@ -144,7 +162,7 @@ static PartialCacheEntry *partial_old, *partial_new;
 static size_t partial_old_n, partial_new_n, partial_new_cap;
 static bool partial_cache_loaded;
 #define PARTIAL_CACHE_FILE "cache/partial_arc_check.bin"
-#define PARTIAL_CACHE_MAGIC "PARTARC1"
+#define PARTIAL_CACHE_MAGIC "PARTARC2"
 #define PARTIAL_CACHE_MAX 500000u
 
 static int partial_cache_cmp(const void *a, const void *b) {
@@ -156,8 +174,10 @@ static int partial_cache_cmp(const void *a, const void *b) {
 static bool partial_cache_key(const char *orig, const char *mod, uint64_t *key) {
     struct stat o, m;
     if (stat(orig, &o) || stat(mod, &m)) return false;
-    int64_t meta[4] = {(int64_t)o.st_size, (int64_t)o.st_mtime, (int64_t)m.st_size, (int64_t)m.st_mtime};
-    uint64_t h = fnv(14695981039346656037ull, "partial1", 8);
+    uint64_t meta[12];
+    stat_key_fields(&o, meta);
+    stat_key_fields(&m, meta + 6);
+    uint64_t h = fnv(14695981039346656037ull, "partial2", 8);
     h = fnv(h, orig, strlen(orig) + 1);
     h = fnv(h, mod, strlen(mod) + 1);
     *key = fnv(h, meta, sizeof meta);
@@ -287,7 +307,8 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
 static uint64_t file_key(uint64_t h, const ArcFile *f) {
-    int64_t v[2] = {(int64_t)f->size, f->mtime};
+    uint64_t v[6] = {f->size, (uint64_t)f->mtime, (uint64_t)f->ctime,
+                     f->ctime_nsec, f->inode, f->device};
     return fnv(fnv(h, f->path, strlen(f->path) + 1), v, sizeof v);
 }
 static int by_known(const void *a, const void *b) {
@@ -315,7 +336,7 @@ static uint8_t *read_whole(const char *path, size_t *len) {
 void arc_check_load(void) {
     size_t len;
     uint8_t *b = read_whole(CK_FILE, &len);
-    if (b && len >= 8 && !memcmp(b, "ARCCHK01", 8)) {
+    if (b && len >= 8 && !memcmp(b, "ARCCHK02", 8)) {
         size_t n = (len - 8) / 9;
         if ((k_old = malloc((n ? n : 1) * sizeof *k_old))) {
             for (size_t i = 0; i < n; i++) k_old[i].key = rd64(b + 8 + i * 9), k_old[i].partial = b[8 + i * 9 + 8];
@@ -325,7 +346,7 @@ void arc_check_load(void) {
     }
     free(b);
     b = read_whole(TAB_FILE, &len);
-    if (b && len >= 8 && !memcmp(b, "ARCTAB01", 8)) {
+    if (b && len >= 8 && !memcmp(b, "ARCTAB02", 8)) {
         size_t p = 8, cap = 0;
         while (p + 12 <= len) {  // (up to the first record that doesn't fit: a file cut short)
             uint16_t n = rd16(b + p + 10);
@@ -444,8 +465,8 @@ static void tab_store(uint64_t key, const Arc *a) {  // (the caller holds ck_loc
 }
 
 int arc_partial_cached(const ArcFile *orig, const ArcFile *mod) {
-    uint64_t ko = file_key(fnv(14695981039346656037ull, "t1", 2), orig);
-    uint64_t k = file_key(file_key(fnv(14695981039346656037ull, "c1", 2), orig), mod);
+    uint64_t ko = file_key(fnv(14695981039346656037ull, "t2", 2), orig);
+    uint64_t k = file_key(file_key(fnv(14695981039346656037ull, "c2", 2), orig), mod);
     int known = known_find(k);
     if (known >= 0) {
         pthread_mutex_lock(&ck_lock);
@@ -508,14 +529,14 @@ void arc_check_save(void) {
             size_t p = 0;
             for (size_t i = 0; i < k_nnew; i++) memcpy(buf + p, &k_new[i].key, 8), buf[p + 8] = k_new[i].partial, p += 9;
             for (size_t i = 0; i < n; i++) memcpy(buf + p, &k_old[i].key, 8), buf[p + 8] = k_old[i].partial, p += 9;
-            write_atomic(CK_FILE, "ARCCHK01", 8, buf, p, NULL, 0);
+            write_atomic(CK_FILE, "ARCCHK02", 8, buf, p, NULL, 0);
             free(buf);
         }
     }
     if (t_new_len) {  // (this start's tables first, then the older ones while they fit TAB_MAX)
         size_t old = t_old_len > 8 ? t_old_len - 8 : 0;
         if (t_new_len + old > TAB_MAX) old = 0;
-        write_atomic(TAB_FILE, "ARCTAB01", 8, t_new, t_new_len, old ? t_old + 8 : NULL, old);
+        write_atomic(TAB_FILE, "ARCTAB02", 8, t_new, t_new_len, old ? t_old + 8 : NULL, old);
     }
     free(k_old), free(k_new), free(t_old), free(t_at), free(t_new);
     k_old = k_new = NULL, t_old = t_new = NULL, t_at = NULL;
@@ -528,13 +549,14 @@ void arc_check_save(void) {
 static uint64_t fnv_file(uint64_t h, const char *path) {
     struct stat st;
     if (stat(path, &st)) return h;
-    long long v[2] = {(long long)st.st_size, (long long)st.st_mtime};
-    return fnv(fnv(h, path, strlen(path)), v, sizeof v);
+    uint64_t fields[6];
+    stat_key_fields(&st, fields);
+    return fnv(fnv(h, path, strlen(path)), fields, sizeof fields);
 }
 
 bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, size_t outsz) {
     uint64_t h = 14695981039346656037ull;
-    h = fnv(h, "2", 1);  // (merge version: 0.10.8's matched entries by name alone, its merges aren't to be reused)
+    h = fnv(h, "3", 1);  // (new ctime/identity fields invalidate caches made before same-mtime replacement checks)
     h = fnv_file(fnv_file(fnv_file(h, orig), prev), mod);
     snprintf(out, outsz, "cache/arcmerge/%016llx.arc", (unsigned long long)h);
     struct stat st;

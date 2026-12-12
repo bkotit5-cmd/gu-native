@@ -19,7 +19,12 @@ void arc_partial_cache_save(void);
 
 // Persistent ARC inspection cache. Load before parallel overlay checks, save after all workers have joined.
 // Returns 1 for partial, 0 for full/unrelated, and -1 if inspection failed.
-typedef struct { const char *path; uint64_t size; int64_t mtime; } ArcFile;
+typedef struct {
+    const char *path;
+    uint64_t size;
+    int64_t mtime, ctime;
+    uint64_t ctime_nsec, inode, device;
+} ArcFile;
 void arc_check_load(void);
 int arc_partial_cached(const ArcFile *orig, const ArcFile *mod);
 void arc_check_save(void);

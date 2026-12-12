@@ -492,6 +492,58 @@ static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, i
     return ok;
 }
 
+// ArcBarber layout is nativeNX/partial/<group>/<path under nativeNX>. Only the same
+// hunter-motion ARC roots used above participate in Move Sync compatibility.
+static bool movesync_hash_partial(Sha256 *hash, const char *partial, int *files, uint64_t *bytes) {
+    static const char *const parts[] = {
+        "arc/player/cmd", "arc/player/mot", "arc/player/quest", "arc/player/weapon", "arc/weapon"
+    };
+    DIR *d = opendir(partial);
+    if (!d) {
+        struct stat st;
+        return stat(partial, &st) != 0 && errno == ENOENT;
+    }
+
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (n == cap) {
+            int next = cap ? cap * 2 : 16;
+            char **v = realloc(names, sizeof *v * (size_t)next);
+            if (!v) { ok = false; break; }
+            names = v, cap = next;
+        }
+        names[n] = strdup(e->d_name);
+        if (!names[n++]) { ok = false; break; }
+    }
+    closedir(d);
+    if (ok) qsort(names, (size_t)n, sizeof *names, cmp_name_ptr);
+
+    for (int i = 0; ok && i < n; i++) {
+        char group[1800];
+        int gn = snprintf(group, sizeof group, "%s/%s", partial, names[i]);
+        if (gn < 0 || (size_t)gn >= sizeof group) { ok = false; break; }
+        struct stat st;
+        if (stat(group, &st)) { ok = false; break; }
+        if (!S_ISDIR(st.st_mode)) { ok = false; break; }
+        for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
+            char path[2200], rel[900];
+            int pn = snprintf(path, sizeof path, "%s/%s", group, parts[k]);
+            int rn = snprintf(rel, sizeof rel, "nativeNX/partial/%s/%s", names[i], parts[k]);
+            if (pn < 0 || (size_t)pn >= sizeof path || rn < 0 || (size_t)rn >= sizeof rel)
+                ok = false;
+            else
+                ok = movesync_hash_tree(hash, path, rel, 0, files, bytes);
+        }
+    }
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+    return ok;
+}
+
 // Extra executable content that changes hunter motion must be declared in <mod>/movesync.txt.
 // Each non-comment line is a path relative to the mod folder, e.g. romfs/nativeNX/plugins/my_moves.nro
 // or exefs/my_moves.pchtxt. Entries are sorted before hashing.
@@ -653,9 +705,21 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
             static const char *parts[] = {"player/cmd", "player/mot", "player/quest", "player/weapon", "weapon"};
             char p[1400], rel[256];
             for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
-                snprintf(p, sizeof p, "%s/arc/%s", nx, parts[k]);
-                snprintf(rel, sizeof rel, "nativeNX/arc/%s", parts[k]);
-                ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
+                int pn = snprintf(p, sizeof p, "%s/arc/%s", nx, parts[k]);
+                int rn = snprintf(rel, sizeof rel, "nativeNX/arc/%s", parts[k]);
+                if (pn < 0 || (size_t)pn >= sizeof p || rn < 0 || (size_t)rn >= sizeof rel)
+                    ok = false;
+                else
+                    ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
+            }
+            // ArcBarber partial archives mirror nativeNX paths below nativeNX/partial/<group>.
+            // Hash only hunter-motion ARC paths; unrelated partial textures must not reject Move Sync.
+            if (ok) {
+                int pn = snprintf(p, sizeof p, "%s/partial", nx);
+                if (pn < 0 || (size_t)pn >= sizeof p)
+                    ok = false;
+                else
+                    ok = movesync_hash_partial(&one, p, &files, &bytes);
             }
         }
         if (ok && mods_romfs_of(g_names[i], rom, sizeof rom)) {

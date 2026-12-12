@@ -38,7 +38,8 @@ typedef struct {
     char *name, *path;  // path: the host file
     char *orig;         // the game's own file, once a mod has replaced it
     uint64_t size, data_off;
-    int64_t mtime;  // file timestamp captured during the directory scan for persistent ARC keys
+    int64_t mtime, ctime;  // filesystem timestamps captured for persistent ARC cache validation
+    uint64_t ctime_nsec, inode, device;  // POSIX sub-second change time and file identity
     uint32_t off;
     Dir *parent;
     char *rpath;        // path inside the RomFS
@@ -88,16 +89,37 @@ static void unread(const char *p) {
 static Dir *scan(const char *path, const char *name, int depth);
 static bool arc_name(const char *name);
 
+static void file_arc_stat(File *f, const struct stat *st) {
+    f->mtime = (int64_t)st->st_mtime;
+    f->ctime = (int64_t)st->st_ctime;
+#if defined(__APPLE__)
+    f->ctime_nsec = (uint64_t)st->st_ctimespec.tv_nsec;
+    f->inode = (uint64_t)st->st_ino;
+    f->device = (uint64_t)st->st_dev;
+#elif !defined(_WIN32)
+    f->ctime_nsec = (uint64_t)st->st_ctim.tv_nsec;
+    f->inode = (uint64_t)st->st_ino;
+    f->device = (uint64_t)st->st_dev;
+#endif
+}
+
 // (scan) One entry of dir, at host path p (malloc'd: a file keeps it): a folder scanned in turn, a file added, else dropped
-static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size, int64_t mtime, int depth) {
+static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size,
+                       int64_t mtime, const struct stat *known_stat, int depth) {
     if (is_dir) {
         Dir *c = scan(p, name, depth + 1);
         free(p);
         if (c) add_dir(dir, c);
     } else if (is_file) {
         File *f = calloc(1, sizeof *f);
-        if (!mtime && arc_name(name)) { struct stat st; if (!stat(p, &st)) mtime = (int64_t)st.st_mtime; }
-        f->name = strdup(name), f->path = p, f->size = size, f->mtime = mtime;
+        f->mtime = mtime;
+        if (arc_name(name)) {
+            struct stat st;
+            const struct stat *metadata = known_stat;
+            if (!metadata && !stat(p, &st)) metadata = &st;
+            if (metadata) file_arc_stat(f, metadata);
+        }
+        f->name = strdup(name), f->path = p, f->size = size;
         file_asset_profile_init(f);
         add_file(dir, f);
         if (atomic_load(&g_mods_phase) == MODS_READING) atomic_fetch_add(&g_mods_done, 1);
@@ -127,9 +149,10 @@ static void scan_listed(const char *name, int kind, uint64_t size, void *arg) {
     if (kind == PLAT_DIR_LINK) {
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); return; }
-        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, (int64_t)st.st_mtime, at->depth);
+        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size,
+                   (int64_t)st.st_mtime, &st, at->depth);
     } else {
-        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, 0, at->depth);
+        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, 0, NULL, at->depth);
     }
 }
 #else
@@ -187,9 +210,11 @@ static void scan_job(ScanQueue *q, ScanJob *j) {
         char *p = join(j->path, e->d_name);
         bool is_dir = e->d_type == DT_DIR, is_file = false;
         uint64_t size = 0;
+        struct stat st;
+        bool have_stat = false;
         if (!is_dir) {  // (a file, a link: what it points at, as stat; a file system without types)
-            struct stat st;
             if (fstatat(dirfd(dd), e->d_name, &st, 0) != 0) { unread(p), free(p); continue; }
+            have_stat = true;
             is_dir = S_ISDIR(st.st_mode), is_file = S_ISREG(st.st_mode), size = (uint64_t)st.st_size;
         }
         if (is_dir) {
@@ -201,6 +226,7 @@ static void scan_job(ScanQueue *q, ScanJob *j) {
         } else if (is_file) {
             File *f = calloc(1, sizeof *f);
             f->name = strdup(e->d_name), f->path = p, f->size = size;
+            if (arc_name(e->d_name) && have_stat) file_arc_stat(f, &st);
             add_file(j->dir, f);
         } else {
             free(p);
@@ -353,8 +379,10 @@ static void *arc_check_worker(void *arg) {
         int i = atomic_fetch_add(&checks->next, 1);
         if (i >= checks->n) break;
         ArcCheck *item = &checks->items[i];
-        ArcFile orig = {item->orig->path, item->orig->size, item->orig->mtime};
-        ArcFile mod = {item->mod->path, item->mod->size, item->mod->mtime};
+        ArcFile orig = {item->orig->path, item->orig->size, item->orig->mtime, item->orig->ctime,
+                        item->orig->ctime_nsec, item->orig->inode, item->orig->device};
+        ArcFile mod = {item->mod->path, item->mod->size, item->mod->mtime, item->mod->ctime,
+                       item->mod->ctime_nsec, item->mod->inode, item->mod->device};
         int partial = arc_partial_cached(&orig, &mod);
         item->mod->partial = partial > 0 ? 1 : partial < 0 ? -1 : 2;
         atomic_fetch_add(&g_mods_done, 1);  // one archive checked; merge doesn't count it again
@@ -410,7 +438,8 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                     if (!d->orig) d->orig = strdup(orig);
                     free(d->path);
                     d->path = strdup(merged);
-                    d->size = (uint64_t)st.st_size, d->mtime = (int64_t)st.st_mtime;
+                    d->size = (uint64_t)st.st_size;
+                    file_arc_stat(d, &st);
                     if (partial > 0) stats->partial_merged++;
                     changed++;
                     continue;
@@ -426,10 +455,12 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             if (!d->orig) d->orig = strdup(d->path);
             free(d->path);
             d->path = strdup(f->path);
-            d->size = f->size, d->mtime = f->mtime;
+            d->size = f->size, d->mtime = f->mtime, d->ctime = f->ctime;
+            d->ctime_nsec = f->ctime_nsec, d->inode = f->inode, d->device = f->device;
         } else {
             File *n = calloc(1, sizeof *n);
             n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size, n->mtime = f->mtime;
+            n->ctime = f->ctime, n->ctime_nsec = f->ctime_nsec, n->inode = f->inode, n->device = f->device;
             file_asset_profile_init(n);
             add_file(dst, n);
         }
