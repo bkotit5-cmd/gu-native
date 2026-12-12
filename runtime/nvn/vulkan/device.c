@@ -792,6 +792,11 @@ static void log_device_info(VkExtensionProperties *ep, uint32_t ne) {
     LOG("%s\n", line);
 }
 
+static bool vk_compat(const char *env) {
+    const char *e = getenv(env);
+    return e && *e ? atoi(e) != 0 : g_config.compat_mode != 0;
+}
+
 static void create_device(void) {
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
@@ -806,9 +811,23 @@ static void create_device(void) {
         g_fsr_unavailable = "Vulkan 1.1";  // (its quality's 3D size scaled up plainly: fsr.c vk_fsr_init)
     }
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    bool no_astc = vk_compat("MHGU_VK_NO_ASTC"), no_border = vk_compat("MHGU_VK_NO_CUSTOM_BORDER");
+    bool fences = vk_compat("MHGU_VK_FENCES"), robust2 = false;
+#ifdef VK_EXT_robustness2
+    VkPhysicalDeviceRobustness2FeaturesEXT r2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    robust2 = vk_compat("MHGU_VK_ROBUST2") && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+    if (robust2) {
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &r2};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+        r2.nullDescriptor = VK_FALSE;  // the backend never needs null descriptors
+        robust2 = r2.robustBufferAccess2 || r2.robustImageAccess2;
+    }
+    if (robust2) ext[n_ext++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+#endif
     bool mirror_ext = !g_vk.api12 && has_ext(ep, ne, VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME);  // (in 1.2: a feature)
     if (mirror_ext) ext[n_ext++] = VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
-    g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+    g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME) && !no_border;
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
@@ -843,9 +862,9 @@ static void create_device(void) {
     VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                       .pNext = g_vk.api12 ? (void *)&f11_have : ext_have};
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
-    g_vk.has_timeline = g_vk.api12 && f12_have.timelineSemaphore;
+    g_vk.has_timeline = g_vk.api12 && f12_have.timelineSemaphore && !fences;
     g_vk.mirror_clamp = g_vk.api12 ? f12_have.samplerMirrorClampToEdge : mirror_ext;
-    maxwell_no_int64 = !have.features.shaderInt64 || getenv("MHGU_VK_NO_INT64");  // (the env: tests)
+    maxwell_no_int64 = !have.features.shaderInt64 || vk_compat("MHGU_VK_NO_INT64");  // also part of CompatibilityMode
     // The translator's performance switches, read once here, before any program is translated; on unless set to 0.
     // NMin / NMax / NClamp only on Vulkan 1.2 drivers but a PowerVR's, until others are checked (old Adreno drivers are 1.1)
     {
@@ -902,7 +921,7 @@ static void create_device(void) {
     b->fillModeNonSolid = h->fillModeNonSolid;
     b->samplerAnisotropy = h->samplerAnisotropy;
     b->textureCompressionBC = h->textureCompressionBC;
-    b->textureCompressionASTC_LDR = h->textureCompressionASTC_LDR;
+    b->textureCompressionASTC_LDR = g_vk.astc = h->textureCompressionASTC_LDR && !no_astc;
     b->shaderInt64 = !maxwell_no_int64;
     b->depthBiasClamp = h->depthBiasClamp;
     b->depthClamp = h->depthClamp;
@@ -919,6 +938,13 @@ static void create_device(void) {
     b->robustBufferAccess = h->robustBufferAccess;  // guest shaders index cbufs freely: keep OOB reads harmless
     b->shaderClipDistance = h->shaderClipDistance;
     b->multiViewport = h->multiViewport;
+#ifdef VK_EXT_robustness2
+    if (robust2) {
+        r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
+        r2.pNext = f.pNext;
+        f.pNext = &r2;
+    }
+#endif
     if (g_config.fsr) {  // FSR: its shaders write images declared without a format, and have 16-bit float variants
         b->shaderStorageImageWriteWithoutFormat = g_vk.fsr_storage_wo_format = h->shaderStorageImageWriteWithoutFormat;
         b->shaderStorageImageReadWithoutFormat = h->shaderStorageImageReadWithoutFormat;
@@ -936,6 +962,25 @@ static void create_device(void) {
     xess = xess && vk_xess_device_features(&f, &f11, &f12, &f13, instance_api >= VK_API_VERSION_1_3 &&
                                                                      g_vk.props.apiVersion >= VK_API_VERSION_1_3);
     if (!xess) n_ext = n_ext_base;
+#ifdef VK_EXT_robustness2
+    // XeSS may extend the pNext chain; keep robustness2 at its head for either creation attempt.
+    if (robust2) {
+        r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
+        r2.pNext = f.pNext;
+        f.pNext = &r2;
+    }
+#endif
+    if (no_astc || no_border || fences || robust2 || g_config.compat_mode) {
+        bool rb2 = false, ri2 = false;
+#ifdef VK_EXT_robustness2
+        rb2 = robust2 && r2.robustBufferAccess2;
+        ri2 = robust2 && r2.robustImageAccess2;
+#endif
+        LOG("[vk] compatibility options: native ASTC %s, custom border colours %s, %s, robustness2 %s\n",
+            no_astc ? "off" : "as supported", no_border ? "off" : "as supported",
+            fences ? "fences for submissions" : "timeline semaphores as supported",
+            rb2 && ri2 ? "buffers and images" : rb2 ? "buffers" : ri2 ? "images" : "not used");
+    }
     if (maxwell_no_int64) LOG("[vk] no shaderInt64: the shaders do their 64-bit math in 32 bits\n");
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi[2] = {{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
@@ -970,7 +1015,7 @@ static void create_device(void) {
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     LOG("[vk] features: divisor %d, custom border %d, BC %d, ASTC %d, exclusive full screen off %d\n", g_vk.divisor,
-        g_vk.custom_border, h->textureCompressionBC, h->textureCompressionASTC_LDR, no_exclusive);
+        g_vk.custom_border, h->textureCompressionBC, g_vk.astc, no_exclusive);
     {   // (a player's log tells what the GPU allows: no PowerVR here to read it from, #100)
         const VkPhysicalDeviceLimits *l = &g_vk.props.limits;
         LOG("[vk] limits: vertex streams %u, inputs %u; a stage: uniform buffers %u, storage buffers %u, textures %u, samplers %u, "
