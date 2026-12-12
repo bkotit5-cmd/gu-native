@@ -27,6 +27,7 @@ typedef struct {
     char *name, *path;  // path: the host file
     char *orig;         // the game's own file, once a mod has replaced it
     uint64_t size, data_off;
+    int64_t mtime;  // file timestamp captured during the directory scan for persistent ARC keys
     uint32_t off;
     Dir *parent;
     char *rpath;        // path inside the RomFS
@@ -74,16 +75,18 @@ static void unread(const char *p) {
 }
 
 static Dir *scan(const char *path, const char *name, int depth);
+static bool arc_name(const char *name);
 
 // (scan) One entry of dir, at host path p (malloc'd: a file keeps it): a folder scanned in turn, a file added, else dropped
-static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size, int depth) {
+static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size, int64_t mtime, int depth) {
     if (is_dir) {
         Dir *c = scan(p, name, depth + 1);
         free(p);
         if (c) add_dir(dir, c);
     } else if (is_file) {
         File *f = calloc(1, sizeof *f);
-        f->name = strdup(name), f->path = p, f->size = size;
+        if (!mtime && arc_name(name)) { struct stat st; if (!stat(p, &st)) mtime = (int64_t)st.st_mtime; }
+        f->name = strdup(name), f->path = p, f->size = size, f->mtime = mtime;
         file_asset_profile_init(f);
         add_file(dir, f);
     } else {
@@ -112,9 +115,9 @@ static void scan_listed(const char *name, int kind, uint64_t size, void *arg) {
     if (kind == PLAT_DIR_LINK) {
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); return; }
-        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, at->depth);
+        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, (int64_t)st.st_mtime, at->depth);
     } else {
-        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, at->depth);
+        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, 0, at->depth);
     }
 }
 #else
@@ -270,7 +273,7 @@ static Dir *scan(const char *path, const char *name, int depth) {
         char *p = join(path, e->d_name);
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); continue; }
-        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, depth);
+        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, (int64_t)st.st_mtime, depth);
     }
     closedir(dd);
     return dir;
@@ -338,7 +341,9 @@ static void *arc_check_worker(void *arg) {
         int i = atomic_fetch_add(&checks->next, 1);
         if (i >= checks->n) break;
         ArcCheck *item = &checks->items[i];
-        int partial = arc_partial(item->orig->path, item->mod->path);
+        ArcFile orig = {item->orig->path, item->orig->size, item->orig->mtime};
+        ArcFile mod = {item->mod->path, item->mod->size, item->mod->mtime};
+        int partial = arc_partial_cached(&orig, &mod);
         item->mod->partial = partial > 0 ? 1 : partial < 0 ? -1 : 2;
     }
     return NULL;
@@ -391,7 +396,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                     if (!d->orig) d->orig = strdup(orig);
                     free(d->path);
                     d->path = strdup(merged);
-                    d->size = (uint64_t)st.st_size;
+                    d->size = (uint64_t)st.st_size, d->mtime = (int64_t)st.st_mtime;
                     if (partial > 0) stats->partial_merged++;
                     changed++;
                     continue;
@@ -407,10 +412,10 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             if (!d->orig) d->orig = strdup(d->path);
             free(d->path);
             d->path = strdup(f->path);
-            d->size = f->size;
+            d->size = f->size, d->mtime = f->mtime;
         } else {
             File *n = calloc(1, sizeof *n);
-            n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size;
+            n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size, n->mtime = f->mtime;
             file_asset_profile_init(n);
             add_file(dst, n);
         }
@@ -735,6 +740,7 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
 #endif
     if (game) own_bytes(root, 0, false, &own, &movies);
     int unread_own = g_unread - unread0;
+    arc_check_load();  // persistent ARC answer and base-table caches, before any parallel checks
     for (int i = 0; i < noverlays; i++) {
         Dir *o = scan(overlays[i], "", 0);
         if (!o) continue;
@@ -755,7 +761,8 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
             diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
                             overlays[i], arc_stats.arc_checked, arc_stats.partial_merged, arc_stats.partial_failed);
     }
-    arc_partial_cache_save();
+    arc_partial_cache_save();  // keep the existing fallback cache for non-prechecked paths
+    arc_check_save();
     sort_tree(root);
     Lists l = {0};
     l.dirs = malloc(sizeof *l.dirs * (l.cd = 64));
