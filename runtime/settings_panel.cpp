@@ -970,6 +970,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(ldn_port);
     SAME(sync_small_monsters);
     SAME(lag_compensation);
+    SAME(ldn_autokick);
     SAME(bonus_content);
     SAME(flex_cancel);
     SAME(play_with_mhxx);
@@ -4856,6 +4857,8 @@ void reset_multiplayer_lan_10() {
 MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan_10);
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
     add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
+    add_bool(r, "autokick", "Autokick Cheaters (Experimental)", &s.draft.ldn_autokick, ini("AutokickCheaters"));
+    r.back().help = tr("On a local LDN hub you host, kick players whose weapon class, hunting style or weapon moves are not present in your game. Does not use damage checks and does not work on emulator crossplay. A 5-minute MAC-based ban lasts only while the host app remains running.");
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
     add_bool(r, "village", "Village quests in Hub", &s.draft.village_in_hub, ini("VillageQuestsInHub"));
 }
@@ -4863,6 +4866,7 @@ void reset_multiplayer_hub_10() {
     Config f = config_defaults();
     s.draft.sync_small_monsters = f.sync_small_monsters;
     s.draft.lag_compensation = f.lag_compensation;
+    s.draft.ldn_autokick = f.ldn_autokick;
     s.draft.village_in_hub = f.village_in_hub;
 }
 MENU_ENTRY("multiplayer/hub", 10, rows_multiplayer_hub_10, reset_multiplayer_hub_10);
