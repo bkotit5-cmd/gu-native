@@ -791,7 +791,7 @@ void hitsync_tick(void) {
         was = false;
     }
     ldn_autokick_tick(me);  // a station's slot heartbeat (independent of LagCompensation); host's scheduled kicks
-    if (on) trust_tick();
+    if (judging()) trust_tick();
     if (autokicking()) {
         static uint64_t next_town_check;
         if (!quest_no() && now >= next_town_check) {
