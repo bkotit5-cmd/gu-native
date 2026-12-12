@@ -120,6 +120,7 @@ void fnhook_call_original(Cpu *c, uint32_t addr);
 bool fnhook_set_observer(uint32_t addr, HostFn observer);
 bool fnhook_add_trampoline(uint32_t at, uint32_t addr, bool original);  // false: the table is full
 bool fnhook_room(uint32_t addr, bool tramp);  // a hook at addr (with a trampoline) fits in the tables (1024 each)
+bool fnhook_diverts(uint32_t addr, uint32_t at);  // interpreted code at `at` must dispatch the hook at `addr`
 // A hook that writes over a function's first two words in guest memory (Forge's `ldr pc, [pc, #-4]; .word detour`)
 // keeps the words it replaced here (the first time: the originals), so the interpreter runs the function's own code
 // when it is interpreted (dispatch_interpret) and the hook's original calls it. fnhook_entry_word: the kept word at
