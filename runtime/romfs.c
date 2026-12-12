@@ -278,7 +278,12 @@ static Dir *scan(const char *path, const char *name, int depth) {
 
 // overlay `src` onto `dst`: its files replace or join dst's, its folders merge. Names match in any case (a mod's
 // nativenx/ is the game's nativeNX/: Windows doesn't tell them apart either); the game's own spelling stays.
-static int merge(Dir *dst, Dir *src) {
+typedef struct {
+    int partial_merged;
+    int partial_failed;
+} ArcMergeStats;
+
+static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
     int changed = 0;
     for (int i = 0; i < src->nfiles; i++) {
         File *f = src->files[i];
@@ -287,17 +292,29 @@ static int merge(Dir *dst, Dir *src) {
         if (k < dst->nfiles) {
             File *d = dst->files[k];
             size_t nl = strlen(f->name);
+            bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
+            const char *orig = d->orig ? d->orig : d->path;
+            bool partial = arc && arc_partial(orig, f->path);
             char merged[1200];
-            if (d->orig && nl > 4 && !strcasecmp(f->name + nl - 4, ".arc") &&
-                arc_merge(d->orig, d->path, f->path, merged, sizeof merged)) {  // (two mods' archives: both's changes)
+            if (arc && (d->orig || partial) &&
+                arc_merge(orig, d->path, f->path, merged, sizeof merged)) {
                 struct stat st;
                 if (!stat(merged, &st)) {
+                    if (!d->orig) d->orig = strdup(orig);
                     free(d->path);
                     d->path = strdup(merged);
                     d->size = (uint64_t)st.st_size;
+                    if (partial) stats->partial_merged++;
                     changed++;
                     continue;
                 }
+            }
+            if (partial) {
+                // Never install a known partial archive as a whole-file replacement: that drops untouched game entries.
+                stats->partial_failed++;
+                diag_log_detail("[romfs] partial ARC merge failed; kept previous archive: mod=%s original=%s\n",
+                                f->path, orig);
+                continue;
             }
             if (!d->orig) d->orig = strdup(d->path);
             free(d->path);
@@ -320,7 +337,7 @@ static int merge(Dir *dst, Dir *src) {
             n->name = strdup(s->name);
             add_dir(dst, n);
         }
-        changed += merge(dst->dirs[k], s);
+        changed += merge(dst->dirs[k], s, stats);
     }
     return changed;
 }
@@ -559,11 +576,17 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         int files = 0, tex = 0;
         uint64_t bytes = 0, tex_bytes = 0;
         mod_bytes(o, &files, &bytes, &tex, &tex_bytes);
-        int n = merge(root, o);
+        ArcMergeStats arc_stats = {0};
+        int n = merge(root, o, &arc_stats);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
+        if (arc_stats.partial_merged || arc_stats.partial_failed)
+            LOG(", partial ARC: %d merged, %d skipped", arc_stats.partial_merged, arc_stats.partial_failed);
         LOG("\n");
+        if (arc_stats.partial_merged || arc_stats.partial_failed)
+            diag_log_detail("[romfs] mod %s partial ARC result: %d merged, %d skipped\n",
+                            overlays[i], arc_stats.partial_merged, arc_stats.partial_failed);
     }
     sort_tree(root);
     Lists l = {0};
