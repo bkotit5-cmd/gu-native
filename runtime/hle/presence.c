@@ -165,18 +165,6 @@ static const char *mod_stage_name(Cpu *c, uint32_t stage, char *out, size_t size
 }
 
 
-static const char *monster_name(Cpu *c, uint16_t id, char *out, size_t size) {
-    static Gmd names;
-    static bool tried;
-    if (!tried) tried = true, gmd_load(&names, "nativeNX/eng/GUI/06_msg/monsterName_eng.gmd");
-    for (uint32_t i = 0; i < MON_PAIR_COUNT; i++)
-        if (LD32(MON_PAIRS + 8 * i) == id) {
-            uint32_t index = LD32(MON_PAIRS + 8 * i + 4);
-            return index < MON_PAIR_COUNT ? gmd_str(&names, LD32(MON_UI + 4 * index)) : NULL;
-        }
-    return NULL;
-}
-
 // The quest's name (string 0 of its text), kept for the quest being played.
 static const char *quest_name(uint32_t quest) {
     static Gmd g;
