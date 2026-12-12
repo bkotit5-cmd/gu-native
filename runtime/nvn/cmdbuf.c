@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "nvn.h"
+#include "../diag.h"
 
 #define JUMP_RESERVE (sizeof(CmdRec) + 8)
 
@@ -76,7 +77,8 @@ NVN(nvnCommandBufferSetCommandMemoryCallbackEnabled) { (void)c; NVN_NOOP(); }
 
 // Record usage of the game's per-frame memory at its next reset (AddCommandMemory).
 static void note_peak(NvnCmdBuf *cb) {
-    if (cb->recording || !cb->mem || cb->game_size < (1u << 20)) return;
+    if ((!diag_performance_monitor_enabled() && !diag_detailed_log_enabled()) ||
+        cb->recording || !cb->mem || cb->game_size < (1u << 20)) return;
     static int level;
     uint64_t gs = cb->game_size, peak = cb->in_ovf ? cb->game_used + cb->used : cb->used;
     int l = cb->in_ovf ? 4 + (int)(cb->used >> 21)
@@ -110,8 +112,9 @@ static bool overflow(NvnCmdBuf *cb, uint32_t size) {
     static bool told;
     if (!told) {
         told = true;
-        LOG("[nvn] a frame filled the game's %.1f MB of command memory: recording on in up to %u MB of extra room\n",
-            cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
+        if (diag_performance_monitor_enabled() || diag_detailed_log_enabled())
+            LOG("[nvn] a frame filled the game's %.1f MB of command memory: recording on in up to %u MB of extra room\n",
+                cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
     }
     return true;
 }
