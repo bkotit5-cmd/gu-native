@@ -231,6 +231,7 @@ typedef struct {
     int bcn_gpu_decode;        // [Graphics] BCGPUDecode: use Vulkan compute for BC1-BC5, CPU fallback when off
     int performance_monitor;  // [Application] PerformanceMonitor: low-overhead periodic performance summaries
     int fix_walk_cycle;       // [Graphics] FixWalkCycle: the village walk's root motion evened out as it loads (hle/walkcycle.c)
+    int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
