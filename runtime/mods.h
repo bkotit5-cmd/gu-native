@@ -36,6 +36,7 @@ void mods_note_refused(const char *mod, const char *what);  // a part of a mod t
 const char *mods_exefs_file(const char *name, char *path, size_t n, bool (*skip)(const char *path, const char *mod));
 void forge_init(void);  // Forge plugins from the mods' RomFS (runtime/forge.c): before the game starts
 void hpscale_init(void);  // large monster HP by the number of hunters (runtime/hle/hpscale.c)
+bool hpscale_village_from_hub(uint32_t quest);  // Village quest started from the Hub / Pub
 void villagehub_init(void);  // Village quests at the Hub / Pub counter (runtime/hle/villagehub.c)
 void gather_init(void);   // [Gathering] GatherAll: a gathering point's every item at once (runtime/hle/gather.c)
 void rewards_init(void);  // [Quest Rewards] SendAllRewards: every quest reward to the item box at once (runtime/hle/rewards.c)
