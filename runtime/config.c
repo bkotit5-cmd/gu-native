@@ -71,9 +71,9 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
 Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
-                   .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1};
+                   .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
 Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
-                                            .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1}; return c; }
+                                            .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
 float g_fov_scale = 1.0f;
@@ -226,6 +226,11 @@ static const char DEFAULT_INI[] =
     "; Even out the village walking animation's root motion. Applied only to the known original motion data.\n"
     "; Default: On\n"
     "FixWalkCycle = On\n"
+    "\n"
+    "; Leaves optional Vulkan features off for drivers that crash or lose the device on them. Try if the game closes with\n"
+    "; a Vulkan device-lost error. Can cost some performance. Takes effect after restarting the app.\n"
+    "; Default: Off\n"
+    "CompatibilityMode = Off\n"
     "\n"
     "; Renders the picture with 16 bits per colour instead of 8, so dark skies and soft glows show no colour bands.\n"
     "; Costs GPU time: about 1 ms a frame at 1600x1000, more at higher resolutions\n"
@@ -1015,6 +1020,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Upscaler", "AnimSurf", fsr_animsurf, true),
     {"Graphics", "DrawDistance", SET_FLOAT, F(draw_distance), 0, 0.0f, 10.0f, NULL, NULL, false, ERR_DRAW},
     ON_OFF("Graphics", "FixWalkCycle", fix_walk_cycle, true),
+    ON_OFF("Graphics", "CompatibilityMode", compat_mode, true),
     ON_OFF("Graphics", "SmoothGradients", smooth_gradients, false),
     ON_OFF("Graphics", "FrameGen", frame_gen, false),
     ON_OFF("Graphics", "FullTextures", full_textures, true),
@@ -1782,6 +1788,7 @@ void config_load(void) {
     if ((e = getenv("MHGU_FXAA"))) g_config.fxaa = atoi(e) != 0;
     if ((e = getenv("MHGU_RT16"))) g_config.smooth_gradients = atoi(e) != 0;
     if ((e = getenv("MHGU_FIX_WALK")) && *e) g_config.fix_walk_cycle = atoi(e) != 0;
+    if ((e = getenv("MHGU_COMPAT")) && *e) g_config.compat_mode = atoi(e) != 0;
     if ((e = getenv("MHGU_BACKGROUND_INPUT"))) g_config.background_input = atoi(e) != 0;
     if ((e = getenv("MHGU_PAD_POSITIONAL"))) g_config.face_buttons = atoi(e) ? FACE_POSITION : FACE_LABEL;
     if ((e = getenv("MHGU_LDN_PORT")) && atoi(e) > 0) g_config.ldn_port = atoi(e);
