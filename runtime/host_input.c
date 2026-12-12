@@ -1522,10 +1522,11 @@ void host_input_update(void) {
     int k = bind_held(BIND_WALK, true) ? 16000 : 32767;
     if (kx && ky) k = k * 7071 / 10000;  // diagonals: same length as straight
     lx += kx * k, ly += ky * k;
-    int cx = bind_held(BIND_CAM_RIGHT, true) - bind_held(BIND_CAM_LEFT, true);  // (the camera's keys: the right stick
-    int cy = bind_held(BIND_CAM_UP, true) - bind_held(BIND_CAM_DOWN, true);     // all the way, the hunt camera's turn)
-    int ck = cx && cy ? 23170 : 32767;
-    rx += cx * ck, ry += cy * ck;
+    uint32_t camera_keys = (bind_held(BIND_CAM_LEFT, true) ? INPUT_CAMERA_LEFT : 0u) |
+                           (bind_held(BIND_CAM_RIGHT, true) ? INPUT_CAMERA_RIGHT : 0u) |
+                           (bind_held(BIND_CAM_UP, true) ? INPUT_CAMERA_UP : 0u) |
+                           (bind_held(BIND_CAM_DOWN, true) ? INPUT_CAMERA_DOWN : 0u);
+    input_camera_keys_set(camera_keys);
     float tdx = 0, tdy = 0;  // (the touch controls: buttons, the stick, and a drag that turns the camera as the mouse)
     bool real_pad = real_pad_connected();
     SDL_SetAtomicInt(&real_pad_seen, real_pad);
