@@ -2894,7 +2894,7 @@ static uint32_t noload_clears(uint32_t w, uint32_t h, bool stencil, VkClearValue
     uint32_t got = 0;
     uint64_t p = cur_rec;
     for (int n = 0; n < 16; n++) {
-        const CmdRec *r = (const CmdRec *)G2H((uint32_t)p);
+        const CmdRec *r = (const CmdRec *)cmd_ptr(p);
         bool full = sc[0] <= 0 && sc[1] <= 0 && (int64_t)sc[0] + sc[2] >= w && (int64_t)sc[1] + sc[3] >= h;
         switch (r->op) {
         case CMD_JUMP: p = r->x[0]; continue;
@@ -6716,7 +6716,7 @@ static void at_pass_end(void) {
 typedef struct { uint8_t ds[8]; float vp[4]; uint64_t prog; int found; bool stop, bad; } AtLook;
 static void at_look_list(uint64_t p, int depth, AtLook *l) {
     for (int n = 0; n < 200000 && !l->stop; n++) {
-        const CmdRec *r = (const CmdRec *)G2H((uint32_t)p);
+        const CmdRec *r = (const CmdRec *)cmd_ptr(p);
         switch (r->op) {
         case CMD_END: return;
         case CMD_JUMP: p = r->x[0]; continue;
