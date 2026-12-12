@@ -580,6 +580,17 @@ bool ldn_autokick(int slot, int why, const char *name) {
         diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\n", slot);
         return false;
     }
+    // Revalidate the link under L.mu immediately before reserving the ban and sending the notice.
+    // A station may have left and its network node may have been reused since the first slot lookup.
+    pthread_mutex_lock(&L.mu);
+    Link *l = &L.nodes[node];
+    uint8_t *nd = node_at(L.info, node);
+    if (!l->alive || !l->has_thread || memcmp(nd + NODE_MAC, mac, sizeof mac) ||
+        __atomic_load_n(&l->game_slot, __ATOMIC_ACQUIRE) != (uint8_t)(slot + 1)) {
+        pthread_mutex_unlock(&L.mu);
+        diag_log_detail("[ldn] autokick: slot %d not kicked; its node changed during the check\\n", slot);
+        return false;
+    }
     ak_kick_next[slot] = now + 10000000000ull;
 
     // Reserve a temporary MAC ban. It is deliberately held only in memory; this fork has no stable LDN account ID.
@@ -601,7 +612,8 @@ bool ldn_autokick(int slot, int why, const char *name) {
     const char *reason = why == LDN_KICK_CLASS ? "unknown weapon class" :
                          why == LDN_KICK_STYLE ? "unknown hunting style" : "unknown weapon move";
     uint8_t notice[3] = {AK_MAGIC, AK_KICKED, 5};
-    link_send(&L.nodes[node], F_AUX, notice, sizeof notice, NULL, 0);
+    link_send(l, F_AUX, notice, sizeof notice, NULL, 0);
+    pthread_mutex_unlock(&L.mu);
     LOG("[ldn] Autokick: %s (slot %d) will be removed for %s; a 5-minute MAC ban was set\n",
         name && *name ? name : nick, slot, reason);
     return true;
