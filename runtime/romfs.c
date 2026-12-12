@@ -296,8 +296,14 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
             const char *orig = d->orig ? d->orig : d->path;
             if (arc) stats->arc_checked++;
-            bool partial = arc && arc_partial(orig, f->path);
+            int partial = arc ? arc_partial(orig, f->path) : 0;
             char merged[1200];
+            if (partial < 0) {
+                stats->partial_failed++;
+                diag_log_detail("[romfs] partial ARC inspection failed; kept previous archive: mod=%s original=%s\n",
+                                f->path, orig);
+                continue;
+            }
             if (arc && (d->orig || partial) &&
                 arc_merge(orig, d->path, f->path, merged, sizeof merged)) {
                 struct stat st;
@@ -306,12 +312,12 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                     free(d->path);
                     d->path = strdup(merged);
                     d->size = (uint64_t)st.st_size;
-                    if (partial) stats->partial_merged++;
+                    if (partial > 0) stats->partial_merged++;
                     changed++;
                     continue;
                 }
             }
-            if (partial) {
+            if (partial > 0) {
                 // Never install a known partial archive as a whole-file replacement: that drops untouched game entries.
                 stats->partial_failed++;
                 diag_log_detail("[romfs] partial ARC merge failed; kept previous archive: mod=%s original=%s\n",
