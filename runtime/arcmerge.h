@@ -8,6 +8,10 @@
 // `orig` keep `prev`'s. False when a file isn't an archive of the same format: the caller then replaces `prev`.
 bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, size_t outsz);
 
+// True when mod is a partial copy of orig (it has at least one shared entry and omits at least one game entry).
+// Reads only the ARC header and entry tables; it does not load compressed entry data.
+bool arc_partial(const char *orig, const char *mod);
+
 // How many entries `a` and `b` (two mods' copies of the archive `orig`) both changed, differently: those can't be
 // both kept. `name` gets the first one. -1 when a file isn't an archive of the same format.
 int arc_overlap(const char *orig, const char *a, const char *b, char *name, size_t namesz);
