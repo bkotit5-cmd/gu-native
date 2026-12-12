@@ -148,26 +148,9 @@ typedef struct {
     volatile uint64_t udp_rx_ns;  // last datagram from the other end
     uint32_t relay_pair;          // through the hub server (0: direct): its pair id and our secret for UDP
     uint64_t relay_secret;
-    volatile uint8_t game_slot;   // Autokick: slot from this station's periodic membership message, +1 (0 unknown)
     uint32_t st_n[4], st_max[4];  // game packets for the log (LS_*): how many and the largest (the game's bytes)
     uint64_t st_since;
 } Link;
-
-// Local-LDN Autokick. The MAC comes from the existing LDN Hello; unlike the upstream account-ID ban, this
-// temporary ban only lasts in the host process and cannot identify a player across app restarts or MAC changes.
-#define AK_MAGIC 0xEBu
-#define AK_MEMBER 1u
-#define AK_KICKED 2u
-#define AK_REFUSE_TAG 0x4B43494Bu  // "KICK"; a tagged F_REFUSE also carries the remaining ban seconds
-#define AK_BAN_NS 300000000000ull
-#define AK_MEMBER_NS 2000000000ull
-#define AK_NOTICE_NS 1500000000ull
-#define AK_BANS 16
-static pthread_mutex_t ak_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct { uint8_t mac[6]; uint64_t until; } ak_bans[AK_BANS];
-static struct { bool pending; uint8_t mac[6]; uint64_t due; } ak_due[MAX_NODES];
-static uint64_t ak_member_next, ak_kick_next[4];
-static struct { bool pending; uint8_t why; uint64_t retry, expires; } ak_retry[4];  // slot found a bad feature before its LDN node's first heartbeat
 
 // The log's line a minute for each link that carried game packets (link_stats_log): how many went and came by UDP and by
 // the TCP link, and the largest of each. A link whose small datagrams get through (the 2 s hellos, so UDP stays in use)
@@ -269,45 +252,6 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static void wr16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
-static uint32_t ak_banned_seconds(const uint8_t *mac) {
-    bool known = false;
-    for (int i = 0; i < 6; i++) known |= mac[i] != 0;
-    if (!known) return 0;
-    uint64_t now = plat_now_ns();
-    uint32_t left = 0;
-    pthread_mutex_lock(&ak_mu);
-    for (int i = 0; i < AK_BANS; i++) {
-        if (ak_bans[i].until <= now || memcmp(mac, ak_bans[i].mac, 6)) continue;
-        uint32_t seconds = (uint32_t)((ak_bans[i].until - now + 999999999ull) / 1000000000ull);
-        if (seconds > left) left = seconds;
-    }
-    pthread_mutex_unlock(&ak_mu);
-    return left;
-}
-
-static void ak_received(const uint8_t *m, int n) {
-    if (n < 3 || m[0] != AK_MAGIC || m[1] != AK_KICKED) return;
-    int lang = config_language();
-    const char *title = settings_text(lang, "The hub host autokicked you");
-    const char *body = settings_text(lang,
-        "The host's game does not have a weapon class, hunting style or weapon move you used. "
-        "You can join this hub again in about 5 minutes.");
-    overlay_notice(title, body);
-    LOG("[ldn] the hub host autokicked this player for a gameplay feature absent from the host's game\n");
-}
-
-static void ak_refused(const uint8_t *buf, int n) {
-    if (n < 12 || rd32(buf + 4) != AK_REFUSE_TAG) return;
-    uint32_t seconds = rd32(buf + 8);
-    uint32_t minutes = (seconds + 59) / 60;
-    char body[320];
-    snprintf(body, sizeof body, settings_text(config_language(),
-        "The host autokicked you from this hub. You can try joining again in %u minute(s)."),
-        minutes ? minutes : 1);
-    overlay_notice(settings_text(config_language(), "Could not join the hub"), body);
-    LOG("[ldn] rejoin refused after an autokick; remaining ban %u seconds\n", seconds);
-}
-
 // A NetworkInfo from the network (LAN, hub server, host), before the game sees it: the game trusts it as it came from
 // the system. Counts and sizes in range, strings terminated, node ids = their index (free entries all zero, as ours).
 static bool info_sane(uint8_t *info) {
@@ -536,137 +480,6 @@ void ldn_send_aux(const void *data, uint32_t len) {
     }
 }
 
-bool ldn_autokick(int slot, int why, const char *name) {
-    if (slot < 0 || slot > 3 || !config_live_autokick() || X_be || L.state != ST_AP_CREATED) return false;
-    uint64_t now = plat_now_ns();
-    if (now < ak_kick_next[slot]) return false;
-
-    int node = -1, claims = 0;
-    uint8_t mac[6] = {0};
-    char nick[33] = "remote hunter";
-    pthread_mutex_lock(&L.mu);
-    for (int i = 1; i < MAX_NODES; i++) {
-        if (!L.nodes[i].alive || !L.nodes[i].has_thread ||
-            __atomic_load_n(&L.nodes[i].game_slot, __ATOMIC_ACQUIRE) != (uint8_t)(slot + 1)) continue;
-        node = i;
-        claims++;
-    }
-    if (claims == 1) {
-        uint8_t *nd = node_at(L.info, node);
-        memcpy(mac, nd + NODE_MAC, sizeof mac);
-        memcpy(nick, nd + NODE_NAME, 32);
-        nick[32] = 0;
-    }
-    pthread_mutex_unlock(&L.mu);
-    if (claims != 1) {
-        if (!claims) {
-            if (!ak_retry[slot].pending) {
-                ak_retry[slot].pending = true;
-                ak_retry[slot].why = (uint8_t)why;
-                ak_retry[slot].expires = now + 3000000000ull;
-            }
-            ak_retry[slot].retry = now + 250000000ull;
-        } else {
-            ak_retry[slot].pending = false;  // ambiguous mapping: never guess which station to kick
-        }
-        diag_log_detail("[ldn] autokick: slot %d not kicked yet; its network node is %s (%d claimant(s))\n",
-                        slot, claims ? "ambiguous" : "not announced yet", claims);
-        return false;
-    }
-    ak_retry[slot].pending = false;
-    bool nonzero = false;
-    for (int i = 0; i < 6; i++) nonzero |= mac[i] != 0;
-    if (!nonzero) {
-        diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\n", slot);
-        return false;
-    }
-    // Revalidate the link under L.mu immediately before reserving the ban and sending the notice.
-    // A station may have left and its network node may have been reused since the first slot lookup.
-    pthread_mutex_lock(&L.mu);
-    Link *l = &L.nodes[node];
-    uint8_t *nd = node_at(L.info, node);
-    if (!l->alive || !l->has_thread || memcmp(nd + NODE_MAC, mac, sizeof mac) ||
-        __atomic_load_n(&l->game_slot, __ATOMIC_ACQUIRE) != (uint8_t)(slot + 1)) {
-        pthread_mutex_unlock(&L.mu);
-        diag_log_detail("[ldn] autokick: slot %d not kicked; its node changed during the check\\n", slot);
-        return false;
-    }
-    ak_kick_next[slot] = now + 10000000000ull;
-
-    // Reserve a temporary MAC ban. It is deliberately held only in memory; this fork has no stable LDN account ID.
-    pthread_mutex_lock(&ak_mu);
-    int bi = -1;
-    uint64_t oldest = UINT64_MAX;
-    for (int i = 0; i < AK_BANS; i++) {
-        if (ak_bans[i].until <= now) { bi = i; break; }
-        if (!memcmp(mac, ak_bans[i].mac, 6)) { bi = i; break; }
-        if (ak_bans[i].until < oldest) oldest = ak_bans[i].until, bi = i;
-    }
-    memcpy(ak_bans[bi].mac, mac, sizeof mac);
-    ak_bans[bi].until = now + AK_BAN_NS;
-    memcpy(ak_due[node].mac, mac, sizeof mac);
-    ak_due[node].due = now + AK_NOTICE_NS;
-    ak_due[node].pending = true;
-    pthread_mutex_unlock(&ak_mu);
-
-    const char *reason = why == LDN_KICK_CLASS ? "unknown weapon class" :
-                         why == LDN_KICK_STYLE ? "unknown hunting style" : "unknown weapon move";
-    uint8_t notice[3] = {AK_MAGIC, AK_KICKED, 5};
-    link_send(l, F_AUX, notice, sizeof notice, NULL, 0);
-    pthread_mutex_unlock(&L.mu);
-    LOG("[ldn] Autokick: %s (slot %d) will be removed for %s; a 5-minute MAC ban was set\n",
-        name && *name ? name : nick, slot, reason);
-    return true;
-}
-
-void ldn_autokick_tick(int my_slot) {
-    uint64_t now = plat_now_ns();
-    // A tiny reliable heartbeat lets the host map each app's player slot to exactly one LDN node. It is
-    // independent of LagCompensation, and older builds simply ignore this unknown AUX message.
-    if (!X_be && L.state == ST_STATION_CONNECTED && my_slot >= 0 && my_slot < 4 && now >= ak_member_next) {
-        uint8_t member[3] = {AK_MAGIC, AK_MEMBER, (uint8_t)my_slot};
-        ldn_send_aux(member, sizeof member);
-        ak_member_next = now + AK_MEMBER_NS;
-    } else if (L.state != ST_STATION_CONNECTED) {
-        ak_member_next = 0;
-    }
-
-    if (X_be || L.state != ST_AP_CREATED) return;
-    for (int slot = 0; slot < 4; slot++) {
-        if (!ak_retry[slot].pending) continue;
-        if (now >= ak_retry[slot].expires) {
-            ak_retry[slot].pending = false;
-            diag_log_detail("[ldn] autokick: slot %d request expired; no matching local-LDN node announced its slot\n", slot);
-        } else if (now >= ak_retry[slot].retry) {
-            int why = ak_retry[slot].why;
-            ak_retry[slot].retry = now + 250000000ull;
-            ldn_autokick(slot, why, NULL);
-        }
-    }
-    for (int i = 1; i < MAX_NODES; i++) {
-        uint8_t mac[6];
-        pthread_mutex_lock(&ak_mu);
-        bool due = ak_due[i].pending && now >= ak_due[i].due;
-        if (due) {
-            memcpy(mac, ak_due[i].mac, sizeof mac);
-            ak_due[i].pending = false;
-        }
-        pthread_mutex_unlock(&ak_mu);
-        if (!due) continue;
-
-        // Verify the same MAC still owns this node before closing it; a reused slot must never kick its new player.
-        pthread_mutex_lock(&L.mu);
-        Link *l = &L.nodes[i];
-        uint8_t *nd = node_at(L.info, i);
-        if (l->alive && l->has_thread && !memcmp(nd + NODE_MAC, mac, sizeof mac)) {
-            uint32_t reason = DR_REJECTED;
-            link_send(l, F_DESTROY, &reason, 4, NULL, 0);
-            link_close(l);
-        }
-        pthread_mutex_unlock(&L.mu);
-    }
-}
-
 // ---- MHGU_LDN_LAG=<ms>: received packets wait that long before they go on (testing high ping: set it on both
 // ends, the round trip grows by twice the value). Kept in arrival order by one delivery thread.
 typedef struct Delayed { struct Delayed *next; uint64_t due; int from; VPacket p; uint32_t len; uint8_t data[]; } Delayed;
@@ -764,7 +577,6 @@ static void *station_thread(void *arg) {
         hclose(acc.s);
         return NULL;
     }
-    uint32_t banned = ak_banned_seconds(h.mac);
     pthread_mutex_lock(&L.mu);
     if (h.scan_only || L.state != ST_AP_CREATED) {
         uint8_t info[NETINFO_SIZE];
@@ -777,8 +589,7 @@ static void *station_thread(void *arg) {
     }
     uint32_t refuse = 0;
     int slot = 0;
-    if (banned) refuse = R_CONNECT_REJECTED;
-    else if (h.lcv < L.lcv) refuse = R_VERSION_TOO_LOW;
+    if (h.lcv < L.lcv) refuse = R_VERSION_TOO_LOW;
     else if (h.lcv > L.lcv) refuse = R_VERSION_TOO_HIGH;
     else if (L.accept_policy == 1) refuse = R_CONNECT_REJECTED;  // RejectAll
     else if (L.info[NI_NODE_COUNT] >= L.info[NI_NODE_MAX]) refuse = R_TOO_MANY_PLAYERS;
@@ -788,15 +599,9 @@ static void *station_thread(void *arg) {
     }
     if (refuse) {
         pthread_mutex_unlock(&L.mu);
-        if (banned) {
-            uint32_t why[3] = {refuse, AK_REFUSE_TAG, banned};
-            frame_send(acc.s, F_REFUSE, why, sizeof why, NULL, 0);
-        } else {
-            frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
-        }
+        frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
         hclose(acc.s);
-        LOG("[ldn] refused a player%s (result %#x%s)\n", acc.relay_pair ? " through the hub server" : "", refuse,
-            banned ? ": temporarily banned by this hub's Autokick Cheaters" : "");
+        LOG("[ldn] refused a player%s (result %#x)\\n", acc.relay_pair ? " through the hub server" : "", refuse);
         return NULL;
     }
     Link *l = &L.nodes[slot];
@@ -804,7 +609,6 @@ static void *station_thread(void *arg) {
     l->th = pthread_self();
     l->token = arc4random() | 1, l->udp_up = false, l->udp_rx_ns = 0;
     l->relay_pair = acc.relay_pair, l->relay_secret = acc.relay_secret;
-    __atomic_store_n(&l->game_slot, 0, __ATOMIC_RELEASE);
     memset(l->st_n, 0, sizeof l->st_n), memset(l->st_max, 0, sizeof l->st_max), l->st_since = plat_now_ns();
     l->uaddr = acc.from;  // (relayed: the server, whose UDP port is its TCP port)
     if (l->relay_pair && L.disc_s != BADSOCK) relay_register(L.disc_s, l);
@@ -836,16 +640,12 @@ static void *station_thread(void *arg) {
             link_stat(l, LS_TCP_IN, (uint32_t)n - sizeof p);
             link_received(slot, &p, buf + sizeof p, (uint32_t)n - sizeof p);
         } else if (type == F_AUX && n > 0) {  // to the host's own game and on to the other stations
-            if (n >= 3 && ((uint8_t *)buf)[0] == AK_MAGIC && ((uint8_t *)buf)[1] == AK_MEMBER &&
-                ((uint8_t *)buf)[2] < 4)
-                __atomic_store_n(&l->game_slot, (uint8_t)(((uint8_t *)buf)[2] + 1), __ATOMIC_RELEASE);
             bool hit_message = hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
             questend_aux_received(buf, (uint32_t)n);
             bool chat_relay = chat_aux_received(buf, (uint32_t)n);  // invalid signed chat is not relayed
-            uint8_t magic = ((uint8_t *)buf)[0];
-            bool relay = magic == 0xE7u ? hit_message : magic == AK_MAGIC ? false : chat_relay;
+            bool relay = ((uint8_t *)buf)[0] == 0xE7u ? hit_message : chat_relay;
             if (relay)
                 for (int i = 1; i < MAX_NODES; i++)
                     if (i != slot && L.nodes[i].alive) link_send(&L.nodes[i], F_AUX, buf, (uint32_t)n, NULL, 0);
@@ -1440,7 +1240,6 @@ static void *uplink_thread(void *arg) {
         } else if (type == F_DESTROY && n >= 4) {
             reason = (int)rd32(buf);
         } else if (type == F_AUX && n > 0) {
-            ak_received(buf, n);
             hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
@@ -2105,7 +1904,6 @@ static uint32_t connect_network(const uint8_t *info, const uint8_t *user, uint16
         return R_CONNECT_TIMEOUT;
     }
     if (type == F_REFUSE) {
-        ak_refused(buf, n);
         hclose(s);
         uint32_t r = rd32(buf);
         LOG("[ldn] the host refused (result %#x)\n", r);
