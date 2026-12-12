@@ -148,9 +148,25 @@ typedef struct {
     volatile uint64_t udp_rx_ns;  // last datagram from the other end
     uint32_t relay_pair;          // through the hub server (0: direct): its pair id and our secret for UDP
     uint64_t relay_secret;
+    volatile uint8_t game_slot;   // Autokick: slot from this station's periodic membership message, +1 (0 unknown)
     uint32_t st_n[4], st_max[4];  // game packets for the log (LS_*): how many and the largest (the game's bytes)
     uint64_t st_since;
 } Link;
+
+// Local-LDN Autokick. The MAC comes from the existing LDN Hello; unlike the upstream account-ID ban, this
+// temporary ban only lasts in the host process and cannot identify a player across app restarts or MAC changes.
+#define AK_MAGIC 0xEBu
+#define AK_MEMBER 1u
+#define AK_KICKED 2u
+#define AK_REFUSE_TAG 0x4B43494Bu  // "KICK"; a tagged F_REFUSE also carries the remaining ban seconds
+#define AK_BAN_NS 300000000000ull
+#define AK_MEMBER_NS 2000000000ull
+#define AK_NOTICE_NS 1500000000ull
+#define AK_BANS 16
+static pthread_mutex_t ak_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { uint8_t mac[6]; uint64_t until; } ak_bans[AK_BANS];
+static struct { bool pending; uint8_t mac[6]; uint64_t due; } ak_due[MAX_NODES];
+static uint64_t ak_member_next, ak_kick_next[4];
 
 // The log's line a minute for each link that carried game packets (link_stats_log): how many went and came by UDP and by
 // the TCP link, and the largest of each. A link whose small datagrams get through (the 2 s hellos, so UDP stays in use)
