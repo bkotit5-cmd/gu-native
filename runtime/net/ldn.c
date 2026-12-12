@@ -2070,6 +2070,7 @@ static uint32_t connect_network(const uint8_t *info, const uint8_t *user, uint16
         return R_CONNECT_TIMEOUT;
     }
     if (type == F_REFUSE) {
+        ak_refused(buf, n);
         hclose(s);
         uint32_t r = rd32(buf);
         LOG("[ldn] the host refused (result %#x)\n", r);
