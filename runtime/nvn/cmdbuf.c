@@ -34,6 +34,8 @@ NVN(nvnCommandBufferFinalize) {
 }
 NVN(nvnCommandBufferSetDebugLabel) { (void)c; NVN_NOOP(); }
 
+static void note_peak(NvnCmdBuf *cb);
+
 static CmdRec *raw_rec(uint64_t at, uint32_t op, uint32_t size) {
     CmdRec *r = (CmdRec *)cmd_ptr(at);
     memset(r, 0, sizeof *r);
