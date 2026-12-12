@@ -418,6 +418,16 @@ static uint32_t fnhook_outer(uint32_t addr) {
     return 0;
 }
 
+bool fnhook_diverts(uint32_t addr, uint32_t at) {
+    if (addr >= HLE_BASE) return false;
+    uint32_t stubs = __atomic_load_n(&interp_stubs, __ATOMIC_ACQUIRE);
+    // The dispatch_interpret stub itself must fall through to the interpreted function, not re-enter its hook.
+    if (stubs && at - stubs < MAX_INTERP_FNS * 8) return false;
+    uint32_t d = fnhook_outer(addr);
+    if (!d) d = fnhook_get(addr);
+    return d && !(stubs && d - stubs < MAX_INTERP_FNS * 8);
+}
+
 int fnhook_enter(Cpu *c, uint32_t addr) {
     if (hook_bypass(c) == addr) {
         set_hook_bypass(c, 0);
