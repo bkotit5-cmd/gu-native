@@ -83,6 +83,16 @@ static Ent *arc_find(Arc *a, const char *name, uint32_t type) {
     return NULL;
 }
 
+static uint64_t fnv(uint64_t h, const void *p, size_t n) {
+    for (const uint8_t *q = p; n--; q++) h = (h ^ *q) * 1099511628211ull;
+    return h;
+}
+
+static bool partial_cache_key(const char *orig, const char *mod, uint64_t *key);
+static void partial_cache_load(void);
+static int partial_cache_find(uint64_t key);
+static void partial_cache_add(uint64_t key, bool partial);
+
 static bool same(const Ent *a, const Ent *b) {
     return a->type == b->type && a->csize == b->csize && a->sf == b->sf && !memcmp(a->blob, b->blob, a->csize);
 }
@@ -228,7 +238,7 @@ void arc_partial_cache_save(void) {
     }
     if (!ok) remove(tmp);
     free(all);
-    if (ok) LOG("[romfs] partial ARC checks cached: %zu entries\\n", unique);
+    if (ok) LOG("[romfs] partial ARC checks cached: %zu entries\n", unique);
 }
 static uint64_t fnv_file(uint64_t h, const char *path) {
     struct stat st;
