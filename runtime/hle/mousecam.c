@@ -79,6 +79,14 @@ void mousecam_add(float dx, float dy) {
 
 static int clamp_pitch(int p) { return p < -PITCH_MAX ? -PITCH_MAX : p > PITCH_MAX ? PITCH_MAX : p; }
 
+// Match a stick's change to the camera's eased angles without disturbing an older camera transition.
+static void stick_unsmoothed(uint32_t cam, uint32_t yaw_to0, uint32_t pitch_to0) {
+    int dy = (int16_t)(uint16_t)(LD32(cam + QC_YAW_TO) - yaw_to0);
+    int dp = (int16_t)LD32(cam + QC_PITCH_TO) - (int16_t)pitch_to0;
+    if (dy) ST32(cam + QC_YAW_NOW, (LD32(cam + QC_YAW_NOW) + (uint32_t)dy) & 0xffffu);
+    if (dp) ST32(cam + QC_PITCH_NOW, (uint32_t)clamp_pitch((int16_t)LD32(cam + QC_PITCH_NOW) + dp) & 0xffffu);
+}
+
 bool touch_lock_active(void);  // (runtime/touch.cpp: the lock-on is on and the player is not turning the camera)
 bool touch_lock_on(void);      // (the lock-on is on, in a hunt, no menu open: whatever the camera is doing)
 bool touch_lock_engaged(void); // (the lock-on is on, menus and all: off, the monster it followed is forgotten)
@@ -473,7 +481,12 @@ static void camera_stick(Cpu *c) {
     // MH4U port's): two of them pulling the camera each its way made it shake (#128)
     static uint32_t left_yaw = ~0u;  // (the heading as this hook left it, after its own turns)
     uint32_t yaw_in = sane(cam) ? LD32(cam + QC_YAW_TO) & 0xffffu : 0;
+    bool unsmoothed = sane(cam) && !config_live_stick_camera_smoothing() &&
+                      !touch_lock_player_aims() && !touch_lock_assist() && !touch_lock_assist_waiting();
+    uint32_t yaw_to0 = unsmoothed ? LD32(cam + QC_YAW_TO) : 0;
+    uint32_t pitch_to0 = unsmoothed ? LD32(cam + QC_PITCH_TO) : 0;
     fnhook_call_original(c, FN_CAMERA_STICK);
+    if (unsmoothed) stick_unsmoothed(cam, yaw_to0, pitch_to0);
     camlog(cam);
     uint64_t now = plat_now_ns(), seen = g_seen_ns;
     g_seen_ns = now;
