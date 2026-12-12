@@ -6,6 +6,7 @@
 // compressed data. An entry is told as changed from the game's by its bytes as stored, so nothing is decompressed.
 #include "arcmerge.h"
 
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
