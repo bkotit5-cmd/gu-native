@@ -229,6 +229,7 @@ typedef struct {
     int full_textures;         // [Graphics] FullTextures: retain largest 3D texture mip levels on low-RAM Android devices
     int bcn_gpu_decode;        // [Graphics] BCGPUDecode: use Vulkan compute for BC1-BC5, CPU fallback when off
     int performance_monitor;  // [Application] PerformanceMonitor: low-overhead periodic performance summaries
+    int fix_walk_cycle;       // [Graphics] FixWalkCycle: correct the village walking motion data at load time
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
