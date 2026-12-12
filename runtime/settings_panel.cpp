@@ -998,6 +998,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(hdr_highlights);
     SAME(mouse_sensitivity);
     SAME(stick_camera_smoothing);
+    SAME(fix_walk_cycle);
     SAME(touch_controls);
     SAME(touch_hud);
     SAME(touch_camera);
@@ -3709,6 +3710,12 @@ void reset_effects() { s.draft.effects = config_defaults().effects; }
 // is the setting, nothing to put back); the 3D resolution (scale_row) stays where it was, at 30
 MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
+void walkcycle_row(std::vector<Row> &r) {
+    add_bool(r, "walkcycle", "Fix village walking animation", &s.draft.fix_walk_cycle, ini("FixWalkCycle"));
+    r.back().help = tr("Corrects the village walking motion only when its original data matches a known fingerprint. Takes effect after restarting the game.");
+}
+void reset_walkcycle_row() { s.draft.fix_walk_cycle = config_defaults().fix_walk_cycle; }
+MENU_ENTRY("graphics/advanced", 60, walkcycle_row, reset_walkcycle_row);
 
 // Android-only import and launcher actions. These rows are still registered below.
 #ifdef __ANDROID__
