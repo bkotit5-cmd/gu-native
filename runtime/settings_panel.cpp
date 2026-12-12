@@ -997,6 +997,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(hdr_brightness);
     SAME(hdr_highlights);
     SAME(mouse_sensitivity);
+    SAME(stick_camera_smoothing);
     SAME(touch_controls);
     SAME(touch_hud);
     SAME(touch_camera);
@@ -3908,8 +3909,14 @@ MENU_ENTRY("controls/touch", 40, rows_controls_touch_40, reset_controls_touch_40
 void rows_controls_pad_10(std::vector<Row> &r) {
     add_choice(r, "face", "Face buttons", s.draft.face_buttons, {tr("Position"), tr("Label")},
                [](int v) { s.draft.face_buttons = v; }, ini("FaceButtons"));
+    add_bool(r, "camera.smoothing", "Stick camera smoothing", &s.draft.stick_camera_smoothing,
+             ini("StickCameraSmoothing"));
 }
-void reset_controls_pad_10() { s.draft.face_buttons = config_defaults().face_buttons; }
+void reset_controls_pad_10() {
+    Config f = config_defaults();
+    s.draft.face_buttons = f.face_buttons;
+    s.draft.stick_camera_smoothing = f.stick_camera_smoothing;
+}
 MENU_ENTRY("controls/pad", 10, rows_controls_pad_10, reset_controls_pad_10);
 void rows_controls_pad_20(std::vector<Row> &r) {
     if (!touch_rows()) {  // (a controller's button or a key presses them: that view's combined buttons alone)
