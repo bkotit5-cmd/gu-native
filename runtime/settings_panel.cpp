@@ -1000,6 +1000,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(stick_camera_smoothing);
     SAME(camera_key_speed);
     SAME(fix_walk_cycle);
+    SAME(compat_mode);
     SAME(touch_controls);
     SAME(touch_hud);
     SAME(touch_camera);
@@ -3717,6 +3718,12 @@ void walkcycle_row(std::vector<Row> &r) {
 }
 void reset_walkcycle_row() { s.draft.fix_walk_cycle = config_defaults().fix_walk_cycle; }
 MENU_ENTRY("graphics/advanced", 60, walkcycle_row, reset_walkcycle_row);
+void compat_mode_row(std::vector<Row> &r) {
+    add_bool(r, "compat", "Vulkan compatibility mode", &s.draft.compat_mode, ini("CompatibilityMode"));
+    r.back().help = tr("Disables optional Vulkan features that have fallbacks, and enables stricter out-of-bounds access checks where supported. Can reduce performance. Requires an app restart.");
+}
+void reset_compat_mode_row() { s.draft.compat_mode = config_defaults().compat_mode; }
+MENU_ENTRY("graphics/advanced", 70, compat_mode_row, reset_compat_mode_row);
 
 // Android-only import and launcher actions. These rows are still registered below.
 #ifdef __ANDROID__
