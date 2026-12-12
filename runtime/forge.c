@@ -1531,6 +1531,15 @@ static void app_run(Cpu *c) {
             continue;
         }
         (void)patch;
+        // ArcBarber's nativeNX/partial folders are merged by romfs.c. Do not also run the emulator-side plugin,
+        // which would expect to merge those same archives again. MHGU_FORGE_PARTIAL=1 is reserved for testing it.
+        const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
+        if (!strcmp(gstr(p->param + 6), "Partial Archives") &&
+            !(partial_env && *partial_env == '1')) {
+            LOG("[forge] plugin %s (Partial Archives) not started: archive merging is built into the port\n", p->name);
+            p->active = false;
+            continue;
+        }
         if (p->on_init) {
             flog(0, "Initializing plugin app:/nativeNX/plugins/%s", p->name);
             gcall(c, p->on_init, 0, 0, 0, 0);
