@@ -268,6 +268,44 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static void wr16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static uint32_t ak_banned_seconds(const uint8_t *mac) {
+    bool known = false;
+    for (int i = 0; i < 6; i++) known |= mac[i] != 0;
+    if (!known) return 0;
+    uint64_t now = plat_now_ns();
+    uint32_t left = 0;
+    pthread_mutex_lock(&ak_mu);
+    for (int i = 0; i < AK_BANS; i++) {
+        if (ak_bans[i].until <= now || memcmp(mac, ak_bans[i].mac, 6)) continue;
+        uint32_t seconds = (uint32_t)((ak_bans[i].until - now + 999999999ull) / 1000000000ull);
+        if (seconds > left) left = seconds;
+    }
+    pthread_mutex_unlock(&ak_mu);
+    return left;
+}
+
+static void ak_received(const uint8_t *m, int n) {
+    if (n < 3 || m[0] != AK_MAGIC || m[1] != AK_KICKED) return;
+    int lang = config_language();
+    const char *title = settings_text(lang, "The hub host autokicked you");
+    const char *body = settings_text(lang,
+        "The host's game does not have a weapon class, hunting style or weapon move you used. "
+        "You can join this hub again in about 5 minutes.");
+    overlay_notice(title, body);
+    LOG("[ldn] the hub host autokicked this player for a gameplay feature absent from the host's game\\n");
+}
+
+static void ak_refused(const uint8_t *buf, int n) {
+    if (n < 12 || rd32(buf + 4) != AK_REFUSE_TAG) return;
+    uint32_t seconds = rd32(buf + 8);
+    uint32_t minutes = (seconds + 59) / 60;
+    char body[320];
+    snprintf(body, sizeof body, settings_text(config_language(),
+        "The host autokicked you from this hub. You can try joining again in %u minute(s)."),
+        minutes ? minutes : 1);
+    overlay_notice(settings_text(config_language(), "Could not join the hub"), body);
+    LOG("[ldn] rejoin refused after an autokick; remaining ban %u seconds\\n", seconds);
+}
 
 // A NetworkInfo from the network (LAN, hub server, host), before the game sees it: the game trusts it as it came from
 // the system. Counts and sizes in range, strings terminated, node ids = their index (free entries all zero, as ours).
