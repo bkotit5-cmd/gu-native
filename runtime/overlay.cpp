@@ -633,8 +633,23 @@ static void draw_notice(uint64_t now, float scale) {
 // player knows why models come late and the first areas stutter; "Shaders built" for a moment once they are done.
 // Updated at most 4 times a second (the counts move every frame)
 extern "C" bool vk_shader_progress(int *done, int *total);
+extern "C" bool romfs_mods_progress(int *done, int *total);
 static const uint64_t SHADER_PLATE_NS = 3000000000ull, SHADER_DONE_NS = 2500000000ull;
 static bool shader_plate(uint64_t now, std::string &title, std::string &text, float &alpha) {
+    int mods_done = 0, mods_total = 0;
+    if (romfs_mods_progress(&mods_done, &mods_total)) {
+        int lang = config_language();
+        char line[160];
+        title = settings_text(lang, "Loading mods");
+        if (mods_total > 0)
+            snprintf(line, sizeof line, "%s  %d / %d", settings_text(lang, "Applying mods"), mods_done, mods_total);
+        else
+            snprintf(line, sizeof line, "%s  %d %s", settings_text(lang, "Reading mods"), mods_done,
+                     settings_text(lang, "files"));
+        text = line;
+        alpha = 1.0f;
+        return true;
+    }
     static uint64_t first, shown, done_at, read_at;
     static bool busy, finished;
     static int done, total;
