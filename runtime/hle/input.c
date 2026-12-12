@@ -96,7 +96,7 @@ static void fill_state(Cpu *c) {
     hitsync_tick();  // (native Local Play hit reports and integrity checks)
     movesync_tick(c);  // (visual motion state for peers with identical move-affecting mods)
     chat_tick(c);  // (a line typed after "/": sent as a shoutout is, runtime/hle/chat.c)
-    presence_tick();  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
+    presence_tick(c);  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
     uint8_t *s = ARGP(0);
     uint32_t id = LD32(ARG(1));
     memset(s, 0, 40);
