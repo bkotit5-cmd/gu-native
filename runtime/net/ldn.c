@@ -167,6 +167,7 @@ static pthread_mutex_t ak_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint8_t mac[6]; uint64_t until; } ak_bans[AK_BANS];
 static struct { bool pending; uint8_t mac[6]; uint64_t due; } ak_due[MAX_NODES];
 static uint64_t ak_member_next, ak_kick_next[4];
+static struct { bool pending; uint8_t why; uint64_t retry, expires; } ak_retry[4];  // slot found a bad feature before its LDN node's first heartbeat
 
 // The log's line a minute for each link that carried game packets (link_stats_log): how many went and came by UDP and by
 // the TCP link, and the largest of each. A link whose small datagrams get through (the 2 s hellos, so UDP stays in use)
@@ -292,7 +293,7 @@ static void ak_received(const uint8_t *m, int n) {
         "The host's game does not have a weapon class, hunting style or weapon move you used. "
         "You can join this hub again in about 5 minutes.");
     overlay_notice(title, body);
-    LOG("[ldn] the hub host autokicked this player for a gameplay feature absent from the host's game\\n");
+    LOG("[ldn] the hub host autokicked this player for a gameplay feature absent from the host's game\n");
 }
 
 static void ak_refused(const uint8_t *buf, int n) {
@@ -304,7 +305,7 @@ static void ak_refused(const uint8_t *buf, int n) {
         "The host autokicked you from this hub. You can try joining again in %u minute(s)."),
         minutes ? minutes : 1);
     overlay_notice(settings_text(config_language(), "Could not join the hub"), body);
-    LOG("[ldn] rejoin refused after an autokick; remaining ban %u seconds\\n", seconds);
+    LOG("[ldn] rejoin refused after an autokick; remaining ban %u seconds\n", seconds);
 }
 
 // A NetworkInfo from the network (LAN, hub server, host), before the game sees it: the game trusts it as it came from
@@ -539,7 +540,6 @@ bool ldn_autokick(int slot, int why, const char *name) {
     if (slot < 0 || slot > 3 || !config_live_autokick() || X_be || L.state != ST_AP_CREATED) return false;
     uint64_t now = plat_now_ns();
     if (now < ak_kick_next[slot]) return false;
-    ak_kick_next[slot] = now + 10000000000ull;  // retry only after the station has had time to leave
 
     int node = -1, claims = 0;
     uint8_t mac[6] = {0};
@@ -559,16 +559,28 @@ bool ldn_autokick(int slot, int why, const char *name) {
     }
     pthread_mutex_unlock(&L.mu);
     if (claims != 1) {
-        diag_log_detail("[ldn] autokick: slot %d not kicked; its network node is %s (%d claimant(s))\\n",
-                        slot, claims ? "ambiguous" : "unknown", claims);
+        if (!claims) {
+            if (!ak_retry[slot].pending) {
+                ak_retry[slot].pending = true;
+                ak_retry[slot].why = (uint8_t)why;
+                ak_retry[slot].expires = now + 3000000000ull;
+            }
+            ak_retry[slot].retry = now + 250000000ull;
+        } else {
+            ak_retry[slot].pending = false;  // ambiguous mapping: never guess which station to kick
+        }
+        diag_log_detail("[ldn] autokick: slot %d not kicked yet; its network node is %s (%d claimant(s))\\n",
+                        slot, claims ? "ambiguous" : "not announced yet", claims);
         return false;
     }
+    ak_retry[slot].pending = false;
     bool nonzero = false;
     for (int i = 0; i < 6; i++) nonzero |= mac[i] != 0;
     if (!nonzero) {
         diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\\n", slot);
         return false;
     }
+    ak_kick_next[slot] = now + 10000000000ull;
 
     // Reserve a temporary MAC ban. It is deliberately held only in memory; this fork has no stable LDN account ID.
     pthread_mutex_lock(&ak_mu);
@@ -590,7 +602,7 @@ bool ldn_autokick(int slot, int why, const char *name) {
                          why == LDN_KICK_STYLE ? "unknown hunting style" : "unknown weapon move";
     uint8_t notice[3] = {AK_MAGIC, AK_KICKED, 5};
     link_send(&L.nodes[node], F_AUX, notice, sizeof notice, NULL, 0);
-    LOG("[ldn] Autokick: %s (slot %d) will be removed for %s; a 5-minute MAC ban was set\\n",
+    LOG("[ldn] Autokick: %s (slot %d) will be removed for %s; a 5-minute MAC ban was set\n",
         name && *name ? name : nick, slot, reason);
     return true;
 }
@@ -608,6 +620,17 @@ void ldn_autokick_tick(int my_slot) {
     }
 
     if (X_be || L.state != ST_AP_CREATED) return;
+    for (int slot = 0; slot < 4; slot++) {
+        if (!ak_retry[slot].pending) continue;
+        if (now >= ak_retry[slot].expires) {
+            ak_retry[slot].pending = false;
+            diag_log_detail("[ldn] autokick: slot %d request expired; no matching local-LDN node announced its slot\\n", slot);
+        } else if (now >= ak_retry[slot].retry) {
+            int why = ak_retry[slot].why;
+            ak_retry[slot].retry = now + 250000000ull;
+            ldn_autokick(slot, why, NULL);
+        }
+    }
     for (int i = 1; i < MAX_NODES; i++) {
         uint8_t mac[6];
         pthread_mutex_lock(&ak_mu);
@@ -760,7 +783,7 @@ static void *station_thread(void *arg) {
             frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
         }
         hclose(acc.s);
-        LOG("[ldn] refused a player%s (result %#x%s)\\n", acc.relay_pair ? " through the hub server" : "", refuse,
+        LOG("[ldn] refused a player%s (result %#x%s)\n", acc.relay_pair ? " through the hub server" : "", refuse,
             banned ? ": temporarily banned by this hub's Autokick Cheaters" : "");
         return NULL;
     }
