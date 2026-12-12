@@ -131,7 +131,7 @@ static void update(Cpu *c) {
     }
     if (mid_motion && (delay != old_delay || open != old_open)) {
         if (g_log)
-            LOG("[atkstep] mid-swing attack %08x (+0x38 %08x, speed %.3f, motion %.3f): delay %.2f open %.2f -> delay %.2f open %.2f\n",
+            diag_log_detail("[atkstep] mid-swing attack %08x (+0x38 %08x, speed %.3f, motion %.3f): delay %.2f open %.2f -> delay %.2f open %.2f\n",
                 at, LD32(at + 0x38), (double)((LD8(at + AT_FLAGS) & 2) && LD32(at + AT_OWNER) ? LDF(LD32(at + AT_OWNER) + OWN_SPEED) : 1.0f),
                 (double)(LD32(at + AT_OWNER) ? LDF(LD32(at + AT_OWNER) + OWN_MFRAME) : 0.0f),
                 (double)old_delay, (double)old_open, (double)delay, (double)open);
