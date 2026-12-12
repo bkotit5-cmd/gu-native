@@ -938,13 +938,6 @@ static void create_device(void) {
     b->robustBufferAccess = h->robustBufferAccess;  // guest shaders index cbufs freely: keep OOB reads harmless
     b->shaderClipDistance = h->shaderClipDistance;
     b->multiViewport = h->multiViewport;
-#ifdef VK_EXT_robustness2
-    if (robust2) {
-        r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
-        r2.pNext = f.pNext;
-        f.pNext = &r2;
-    }
-#endif
     if (g_config.fsr) {  // FSR: its shaders write images declared without a format, and have 16-bit float variants
         b->shaderStorageImageWriteWithoutFormat = g_vk.fsr_storage_wo_format = h->shaderStorageImageWriteWithoutFormat;
         b->shaderStorageImageReadWithoutFormat = h->shaderStorageImageReadWithoutFormat;
@@ -996,6 +989,13 @@ static void create_device(void) {
         if (dr != VK_SUCCESS) {  // (XeSS-SR's additions refused: the device as without it, and FSR 3.1 runs)
             vk_xess_creation_failed("vkCreateDevice", dr);
             f = f_keep, f11 = f11_keep, f12 = f12_keep;
+#ifdef VK_EXT_robustness2
+            if (robust2) {
+                r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
+                r2.pNext = f.pNext;
+                f.pNext = &r2;
+            }
+#endif
             di.enabledExtensionCount = n_ext = n_ext_base;
             di.queueCreateInfoCount = 1;
             VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
