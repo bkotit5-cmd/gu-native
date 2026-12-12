@@ -90,21 +90,145 @@ static bool same(const Ent *a, const Ent *b) {
 // 1: the mod contains only some of the game's entries; 0: a full/unrelated archive or incompatible version.
 // Only entry tables are read, not the (often very large) compressed texture data.
 bool arc_partial(const char *orig, const char *mod) {
+    uint64_t key = 0;
+    bool keyed = partial_cache_key(orig, mod, &key);
+    if (keyed) {
+        partial_cache_load();
+        int cached = partial_cache_find(key);
+        if (cached >= 0) return cached != 0;
+    }
+
     Arc o = {0}, m = {0};
     int shared = 0, lacks = 0;
-    if (arc_open(&o, orig, true) && arc_open(&m, mod, true) && o.version == m.version) {
+    bool valid = arc_open(&o, orig, true) && arc_open(&m, mod, true);
+    if (valid && o.version == m.version) {
         for (int i = 0; i < o.n; i++) {
             if (arc_find(&m, o.e[i].name, o.e[i].type)) shared++;
             else lacks++;
         }
     }
+    bool partial = shared && lacks;
     arc_free(&o), arc_free(&m);
-    return shared && lacks;
+    if (keyed && valid) partial_cache_add(key, partial);
+    return partial;
 }
 
-static uint64_t fnv(uint64_t h, const void *p, size_t n) {
-    for (const uint8_t *q = p; n--; q++) h = (h ^ *q) * 1099511628211ull;
-    return h;
+
+// Partial-archive checks are keyed by both files' paths, sizes and modification times.
+// The cache avoids reopening thousands of ARC tables on every game start.
+typedef struct { uint64_t key; uint8_t partial; } PartialCacheEntry;
+static PartialCacheEntry *partial_old, *partial_new;
+static size_t partial_old_n, partial_new_n, partial_new_cap;
+static bool partial_cache_loaded;
+#define PARTIAL_CACHE_FILE "cache/arccheck.bin"
+#define PARTIAL_CACHE_MAGIC "ARCCHK01"
+#define PARTIAL_CACHE_MAX 500000u
+
+static int partial_cache_cmp(const void *a, const void *b) {
+    uint64_t x = ((const PartialCacheEntry *)a)->key;
+    uint64_t y = ((const PartialCacheEntry *)b)->key;
+    return x < y ? -1 : x > y;
+}
+
+static bool partial_cache_key(const char *orig, const char *mod, uint64_t *key) {
+    struct stat o, m;
+    if (stat(orig, &o) || stat(mod, &m)) return false;
+    int64_t meta[4] = {(int64_t)o.st_size, (int64_t)o.st_mtime, (int64_t)m.st_size, (int64_t)m.st_mtime};
+    uint64_t h = fnv(14695981039346656037ull, "partial1", 8);
+    h = fnv(h, orig, strlen(orig) + 1);
+    h = fnv(h, mod, strlen(mod) + 1);
+    *key = fnv(h, meta, sizeof meta);
+    return true;
+}
+
+static void partial_cache_load(void) {
+    if (partial_cache_loaded) return;
+    partial_cache_loaded = true;
+    FILE *f = fopen(PARTIAL_CACHE_FILE, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return; }
+    long len = ftell(f);
+    if (len < 8 || ((size_t)len - 8) % 9 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return; }
+    char magic[8];
+    if (fread(magic, 1, sizeof magic, f) != sizeof magic || memcmp(magic, PARTIAL_CACHE_MAGIC, sizeof magic)) {
+        fclose(f);
+        return;
+    }
+    size_t n = ((size_t)len - 8) / 9;
+    if (n > PARTIAL_CACHE_MAX) { fclose(f); return; }
+    PartialCacheEntry *entries = calloc(n ? n : 1, sizeof *entries);
+    if (!entries) { fclose(f); return; }
+    bool ok = true;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t record[9];
+        if (fread(record, 1, sizeof record, f) != sizeof record) { ok = false; break; }
+        memcpy(&entries[i].key, record, 8);
+        entries[i].partial = record[8] != 0;
+    }
+    fclose(f);
+    if (!ok) { free(entries); return; }
+    qsort(entries, n, sizeof *entries, partial_cache_cmp);
+    partial_old = entries;
+    partial_old_n = n;
+}
+
+static int partial_cache_find(uint64_t key) {
+    size_t lo = 0, hi = partial_old_n;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (partial_old[mid].key < key) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo < partial_old_n && partial_old[lo].key == key) return partial_old[lo].partial;
+    for (size_t i = partial_new_n; i > 0; i--)
+        if (partial_new[i - 1].key == key) return partial_new[i - 1].partial;
+    return -1;
+}
+
+static void partial_cache_add(uint64_t key, bool partial) {
+    if (partial_new_n == partial_new_cap) {
+        size_t cap = partial_new_cap ? partial_new_cap * 2 : 256;
+        PartialCacheEntry *p = realloc(partial_new, cap * sizeof *p);
+        if (!p) return;
+        partial_new = p, partial_new_cap = cap;
+    }
+    partial_new[partial_new_n++] = (PartialCacheEntry){key, partial ? 1 : 0};
+}
+
+void arc_partial_cache_save(void) {
+    if (!partial_new_n) return;
+    size_t keep_old = partial_old_n;
+    if (partial_new_n >= PARTIAL_CACHE_MAX) keep_old = 0;
+    else if (partial_new_n + keep_old > PARTIAL_CACHE_MAX) keep_old = PARTIAL_CACHE_MAX - partial_new_n;
+    size_t n = partial_new_n + keep_old;
+    PartialCacheEntry *all = malloc(n * sizeof *all);
+    if (!all) return;
+    memcpy(all, partial_new, partial_new_n * sizeof *all);
+    if (keep_old) memcpy(all + partial_new_n, partial_old, keep_old * sizeof *all);
+    qsort(all, n, sizeof *all, partial_cache_cmp);
+    size_t unique = 0;
+    for (size_t i = 0; i < n; i++)
+        if (!unique || all[i].key != all[unique - 1].key) all[unique++] = all[i];
+
+    mkdir("cache", 0755);
+    char tmp[128];
+    snprintf(tmp, sizeof tmp, "%s.tmp", PARTIAL_CACHE_FILE);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f && fwrite(PARTIAL_CACHE_MAGIC, 1, 8, f) == 8;
+    for (size_t i = 0; ok && i < unique; i++) {
+        uint8_t record[9];
+        memcpy(record, &all[i].key, 8);
+        record[8] = all[i].partial;
+        ok = fwrite(record, 1, sizeof record, f) == sizeof record;
+    }
+    if (f && fclose(f)) ok = false;
+    if (ok) {
+        remove(PARTIAL_CACHE_FILE);  // rename does not replace on Windows
+        ok = rename(tmp, PARTIAL_CACHE_FILE) == 0;
+    }
+    if (!ok) remove(tmp);
+    free(all);
+    if (ok) LOG("[romfs] partial ARC checks cached: %zu entries\\n", unique);
 }
 static uint64_t fnv_file(uint64_t h, const char *path) {
     struct stat st;
@@ -120,6 +244,7 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
     snprintf(out, outsz, "cache/arcmerge/%016llx.arc", (unsigned long long)h);
     struct stat st;
     bool cached = !stat(out, &st) && st.st_size > 0;  // (the same files merged on an earlier start)
+    if (cached && !strcmp(orig, prev)) return true;
 
     Arc o = {0}, p = {0}, m = {0};
     bool ok = false;
