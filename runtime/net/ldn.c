@@ -569,7 +569,7 @@ bool ldn_autokick(int slot, int why, const char *name) {
         } else {
             ak_retry[slot].pending = false;  // ambiguous mapping: never guess which station to kick
         }
-        diag_log_detail("[ldn] autokick: slot %d not kicked yet; its network node is %s (%d claimant(s))\\n",
+        diag_log_detail("[ldn] autokick: slot %d not kicked yet; its network node is %s (%d claimant(s))\n",
                         slot, claims ? "ambiguous" : "not announced yet", claims);
         return false;
     }
@@ -577,7 +577,7 @@ bool ldn_autokick(int slot, int why, const char *name) {
     bool nonzero = false;
     for (int i = 0; i < 6; i++) nonzero |= mac[i] != 0;
     if (!nonzero) {
-        diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\\n", slot);
+        diag_log_detail("[ldn] autokick: slot %d not kicked; its node has no MAC address\n", slot);
         return false;
     }
     ak_kick_next[slot] = now + 10000000000ull;
@@ -624,7 +624,7 @@ void ldn_autokick_tick(int my_slot) {
         if (!ak_retry[slot].pending) continue;
         if (now >= ak_retry[slot].expires) {
             ak_retry[slot].pending = false;
-            diag_log_detail("[ldn] autokick: slot %d request expired; no matching local-LDN node announced its slot\\n", slot);
+            diag_log_detail("[ldn] autokick: slot %d request expired; no matching local-LDN node announced its slot\n", slot);
         } else if (now >= ak_retry[slot].retry) {
             int why = ak_retry[slot].why;
             ak_retry[slot].retry = now + 250000000ull;
