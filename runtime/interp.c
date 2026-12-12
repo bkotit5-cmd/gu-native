@@ -1489,6 +1489,15 @@ static uint32_t code_word(uint32_t pc) {
     return LD32(pc);
 }
 
+// An interpreted branch into a hooked function must use rt_dispatch so its hook runs. Do not dispatch when the target
+// is the function's own interpreted stub, or when a branch loops to the same function entry.
+static bool hooked_entry(uint32_t next, int link, uint32_t from, uint32_t at) {
+    if (next >= HLE_BASE || !((g_fnhook[next >> 5] >> ((next >> 2) & 7)) & 1) ||
+        !fnhook_diverts(next, at)) return false;
+    uint32_t end;
+    return link || !from || dispatch_function_at(from, &end) != next;
+}
+
 // Calls out of the interpreted code run the callee through rt_dispatch (recompiled code returns by returning, not
 // through r14): a call continues after the call instruction, a jump out (a tail call) returns to the r14 the jump
 // left, which ends the run when that is the caller of the run. The run also ends at its return address when that is
@@ -1980,7 +1989,7 @@ static void interp_run_inner(Cpu *c) {
                 continue;
             }
         }
-        if (interp_owns(next)) {
+        if (interp_owns(next) && !hooked_entry(next, link, pc, pc)) {
             pc = next;
             if (b) {  // link b to the block at next (unless finding it dropped the blocks)
                 uint32_t epoch = t_blocks->epoch;
