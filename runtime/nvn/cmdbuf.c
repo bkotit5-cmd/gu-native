@@ -9,6 +9,12 @@
 
 #define JUMP_RESERVE (sizeof(CmdRec) + 8)
 
+ // MHGU's command memory is 20 MB per buffer and reset per frame. The emulator stores larger records than the
+ // original NVN command stream, so extremely draw-heavy scenes can exhaust it. Use host-owned memory past the game's
+ // chunk; it is not guest memory or VRAM and is reset/reused when the game supplies its next frame chunk.
+uint8_t *g_cmd_ovf[CMD_OVF_SLOTS];
+
+
 static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
 
 NVN(nvnCommandBufferInitialize) {
@@ -17,11 +23,19 @@ NVN(nvnCommandBufferInitialize) {
     SET_HOST(A(0), cb);
     RET(1);
 }
-NVN(nvnCommandBufferFinalize) { free(cb_of(A(0))); SET_HOST(A(0), 0); }
+NVN(nvnCommandBufferFinalize) {
+    NvnCmdBuf *cb = cb_of(A(0));
+    if (cb && cb->ovf) {
+        free(g_cmd_ovf[cb->ovf - 1]);
+        g_cmd_ovf[cb->ovf - 1] = NULL;
+    }
+    free(cb);
+    SET_HOST(A(0), 0);
+}
 NVN(nvnCommandBufferSetDebugLabel) { (void)c; NVN_NOOP(); }
 
 static CmdRec *raw_rec(uint64_t at, uint32_t op, uint32_t size) {
-    CmdRec *r = (CmdRec *)G2H((uint32_t)at);
+    CmdRec *r = (CmdRec *)cmd_ptr(at);
     memset(r, 0, sizeof *r);
     r->op = op;
     r->size = size;
@@ -31,6 +45,7 @@ static CmdRec *raw_rec(uint64_t at, uint32_t op, uint32_t size) {
 NVN(nvnCommandBufferAddCommandMemory) {  // (cmd, pool, ptrdiff_t offset, size_t size)
     NvnCmdBuf *cb = cb_of(A(0));
     uint64_t mem = HOST(NvnPool, A(1))->storage + A(2), size = A(3);
+    note_peak(cb);
     if (cb->recording && cb->mem) {  // chain the list being recorded into the new chunk
         CmdRec *j = raw_rec(cb->mem + cb->used, CMD_JUMP, sizeof(CmdRec));
         j->x[0] = mem;
@@ -38,6 +53,8 @@ NVN(nvnCommandBufferAddCommandMemory) {  // (cmd, pool, ptrdiff_t offset, size_t
     cb->mem = mem;
     cb->size = size;
     cb->used = 0;
+    cb->in_ovf = false;
+    cb->game_size = size;
 }
 NVN(nvnCommandBufferAddControlMemory) { (void)c; NVN_NOOP(); }
 NVN(nvnCommandBufferGetCommandMemorySize) { RET(cb_of(A(0))->size); }
@@ -55,11 +72,59 @@ NVN(nvnCommandBufferSetMemoryCallbackData) { cb_of(A(0))->callback_data = A(1); 
 NVN(nvnCommandBufferGetMemoryCallbackData) { RET(cb_of(A(0))->callback_data); }
 NVN(nvnCommandBufferSetCommandMemoryCallbackEnabled) { (void)c; NVN_NOOP(); }
 
+// Record usage of the game's per-frame memory at its next reset (AddCommandMemory).
+static void note_peak(NvnCmdBuf *cb) {
+    if (cb->recording || !cb->mem || cb->game_size < (1u << 20)) return;
+    static int level;
+    uint64_t gs = cb->game_size, peak = cb->in_ovf ? cb->game_used + cb->used : cb->used;
+    int l = cb->in_ovf ? 4 + (int)(cb->used >> 21)
+          : peak * 10 >= gs * 9 ? 3 : peak * 4 >= gs * 3 ? 2 : peak * 2 >= gs ? 1 : 0;
+    if (l <= level) return;
+    level = l;
+    if (cb->in_ovf)
+        LOG("[nvn] a frame used %.1f MB of command memory: the game's %.1f MB and %.1f of the %u MB extra room\n",
+            peak / 1048576.0, gs / 1048576.0, cb->used / 1048576.0, CMD_OVF_SIZE >> 20);
+    else
+        LOG("[nvn] a frame used %.1f of the game's %.1f MB of command memory (%d%%)\n",
+            peak / 1048576.0, gs / 1048576.0, (int)(peak * 100 / gs));
+}
+
+// The game's memory is full and its callback did not provide another chunk: append a jump into host-owned memory.
+static bool overflow(NvnCmdBuf *cb, uint32_t size) {
+    if (cb->in_ovf || !cb->mem || size + JUMP_RESERVE > CMD_OVF_SIZE) return false;
+    if (!cb->ovf) {
+        int slot = 0;
+        while (slot < CMD_OVF_SLOTS && g_cmd_ovf[slot]) slot++;
+        if (slot == CMD_OVF_SLOTS || !(g_cmd_ovf[slot] = malloc(CMD_OVF_SIZE))) return false;
+        cb->ovf = slot + 1;
+    }
+    uint64_t at = (uint64_t)cb->ovf << 32;
+    if (cb->recording) raw_rec(cb->mem + cb->used, CMD_JUMP, sizeof(CmdRec))->x[0] = at;
+    cb->game_used = cb->used + sizeof(CmdRec);
+    cb->mem = at;
+    cb->size = CMD_OVF_SIZE;
+    cb->used = 0;
+    cb->in_ovf = true;
+    static bool told;
+    if (!told) {
+        told = true;
+        LOG("[nvn] a frame filled the game's %.1f MB of command memory: recording on in up to %u MB of extra room\n",
+            cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
+    }
+    return true;
+}
+
 // Reserve a record. May call back into the guest for more memory, so callers snapshot their arguments first.
 static CmdRec *rec(Cpu *c, NvnCmdBuf *cb, uint32_t op, uint32_t extra) {
     uint32_t size = (uint32_t)((sizeof(CmdRec) + extra + 7) & ~7u);
     for (int tries = 0; !cb->mem || cb->used + size + JUMP_RESERVE > cb->size; tries++) {
-        if (!cb->callback || tries == 2) FATAL("nvn: out of command memory (need %u)\n", size);
+        if (!cb->callback || tries == 2) {
+            if (overflow(cb, size)) continue;
+            if (cb->in_ovf)
+                FATAL("nvn: out of command memory (need %u): a frame filled the game's %.1f MB and the %u MB of extra "
+                      "room\n", size, cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
+            FATAL("nvn: out of command memory (need %u)\n", size);
+        }
         uint32_t saved[16];
         memcpy(saved, c->r, sizeof saved);
         // callback(NVNcommandBuffer *, NVNcommandBufferMemoryEvent, size_t minSize, void *data)
