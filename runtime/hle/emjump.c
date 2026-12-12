@@ -12,9 +12,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-#include "../config.h"
 #include "../hle.h"
-#include <string.h>
 
 #define G_SYSTEM 0x2326764u  // engine system object *: +0x68 the frame step in 60 fps frames
 
@@ -56,7 +54,6 @@ void emjump_acc(Cpu *c, int axis, float jerk) {
 // is where the 30 fps game has it at frame 2 (at the ground, speed 132), and on the 30 fps arc from there.
 // The frames since the launch: the first call of a hop is one step into it; a call whose speed isn't the last one
 // plus a t is a new hop. MHGU_NO_EMJUMP=1: the original; MHGU_LOG_EMJUMP=1: each lift in the first 2 frames.
-#include <math.h>
 
 #define FN_GROUND    0x2bf0f4u  // (monster, s0): the monster's height kept at or above the ground; 1 when lifted
 #define LR_HOP_MOVE  0xf69f78u  // the hop's update, after its move (0x27d7c4 ends in a tail call of FN_GROUND)
