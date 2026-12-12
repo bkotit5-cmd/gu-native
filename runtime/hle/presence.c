@@ -356,7 +356,7 @@ void presence_tick(Cpu *c) {
         if (quest != mod_map_quest) {
             mod_map_quest = quest;
             if (!mod_stage_name(c, stage, mod_map, sizeof mod_map)) mod_map[0] = 0;
-            else LOG("[discord] quest %u: stage %u shown as \"%s\"\\n", quest, stage, mod_map);
+            else diag_log_detail("[discord] quest %u: stage %u shown as \"%s\"\n", quest, stage, mod_map);
         }
         if (*mod_map) map = mod_map;
         int zone = sane(pl) ? LD8(pl + PL_ZONE) : -1;
