@@ -93,6 +93,7 @@ static bool partial_cache_key(const char *orig, const char *mod, uint64_t *key);
 static void partial_cache_load(void);
 static int partial_cache_find(uint64_t key);
 static void partial_cache_add(uint64_t key, bool partial);
+static pthread_mutex_t partial_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool same(const Ent *a, const Ent *b) {
     return a->type == b->type && a->csize == b->csize && a->sf == b->sf && !memcmp(a->blob, b->blob, a->csize);
@@ -104,8 +105,10 @@ int arc_partial(const char *orig, const char *mod) {
     uint64_t key = 0;
     bool keyed = partial_cache_key(orig, mod, &key);
     if (keyed) {
+        pthread_mutex_lock(&partial_cache_lock);
         partial_cache_load();
         int cached = partial_cache_find(key);
+        pthread_mutex_unlock(&partial_cache_lock);
         if (cached >= 0) return cached;
     }
 
@@ -124,7 +127,11 @@ int arc_partial(const char *orig, const char *mod) {
     }
     int partial = shared && lacks;
     arc_free(&o), arc_free(&m);
-    if (keyed) partial_cache_add(key, partial != 0);
+    if (keyed) {
+        pthread_mutex_lock(&partial_cache_lock);
+        if (partial_cache_find(key) < 0) partial_cache_add(key, partial != 0);
+        pthread_mutex_unlock(&partial_cache_lock);
+    }
     return partial;
 }
 
