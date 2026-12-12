@@ -45,7 +45,7 @@ void rewards_init(void);  // [Quest Rewards] SendAllRewards: every quest reward 
 void questend_init(void); // [Advanced] End the wait after a quest (runtime/hle/questend.c)
 void mashrate_init(void);  // mashing out of a stun at the Switch's rate at high frame rates (runtime/hle/mashrate.c)
 void emjump_init(void);  // Plesioth's hop and Seltas Queen's lift at high frame rates (runtime/hle/emjump.c)
-void walkcycle_init(void);  // [Graphics] FixWalkCycle (runtime/hle/emjump.c)
+void walkcycle_init(void);  // [Graphics] FixWalkCycle (runtime/hle/walkcycle.c)
 void grass_init(void);  // [Performance] Grass: the game's grass unit (uGrass2) not drawn while Off (runtime/hle/grass.c)
 void effects_init(void);  // [Performance] Effects: the game's particle effects not drawn while Off (runtime/hle/effects.c)
 void guimark_init(void);  // the HUD's markers over the world (bubbles, quest icons) tested against the canvas (runtime/hle/guimark.c)
