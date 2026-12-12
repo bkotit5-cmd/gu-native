@@ -632,6 +632,7 @@ static void *station_thread(void *arg) {
         hclose(acc.s);
         return NULL;
     }
+    uint32_t banned = ak_banned_seconds(h.mac);
     pthread_mutex_lock(&L.mu);
     if (h.scan_only || L.state != ST_AP_CREATED) {
         uint8_t info[NETINFO_SIZE];
@@ -644,7 +645,8 @@ static void *station_thread(void *arg) {
     }
     uint32_t refuse = 0;
     int slot = 0;
-    if (h.lcv < L.lcv) refuse = R_VERSION_TOO_LOW;
+    if (banned) refuse = R_CONNECT_REJECTED;
+    else if (h.lcv < L.lcv) refuse = R_VERSION_TOO_LOW;
     else if (h.lcv > L.lcv) refuse = R_VERSION_TOO_HIGH;
     else if (L.accept_policy == 1) refuse = R_CONNECT_REJECTED;  // RejectAll
     else if (L.info[NI_NODE_COUNT] >= L.info[NI_NODE_MAX]) refuse = R_TOO_MANY_PLAYERS;
@@ -654,9 +656,15 @@ static void *station_thread(void *arg) {
     }
     if (refuse) {
         pthread_mutex_unlock(&L.mu);
-        frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
+        if (banned) {
+            uint32_t why[3] = {refuse, AK_REFUSE_TAG, banned};
+            frame_send(acc.s, F_REFUSE, why, sizeof why, NULL, 0);
+        } else {
+            frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
+        }
         hclose(acc.s);
-        LOG("[ldn] refused a player%s (result %#x)\n", acc.relay_pair ? " through the hub server" : "", refuse);
+        LOG("[ldn] refused a player%s (result %#x%s)\\n", acc.relay_pair ? " through the hub server" : "", refuse,
+            banned ? ": temporarily banned by this hub's Autokick Cheaters" : "");
         return NULL;
     }
     Link *l = &L.nodes[slot];
@@ -664,6 +672,7 @@ static void *station_thread(void *arg) {
     l->th = pthread_self();
     l->token = arc4random() | 1, l->udp_up = false, l->udp_rx_ns = 0;
     l->relay_pair = acc.relay_pair, l->relay_secret = acc.relay_secret;
+    __atomic_store_n(&l->game_slot, 0, __ATOMIC_RELEASE);
     memset(l->st_n, 0, sizeof l->st_n), memset(l->st_max, 0, sizeof l->st_max), l->st_since = plat_now_ns();
     l->uaddr = acc.from;  // (relayed: the server, whose UDP port is its TCP port)
     if (l->relay_pair && L.disc_s != BADSOCK) relay_register(L.disc_s, l);
@@ -695,12 +704,16 @@ static void *station_thread(void *arg) {
             link_stat(l, LS_TCP_IN, (uint32_t)n - sizeof p);
             link_received(slot, &p, buf + sizeof p, (uint32_t)n - sizeof p);
         } else if (type == F_AUX && n > 0) {  // to the host's own game and on to the other stations
+            if (n >= 3 && ((uint8_t *)buf)[0] == AK_MAGIC && ((uint8_t *)buf)[1] == AK_MEMBER &&
+                ((uint8_t *)buf)[2] < 4)
+                __atomic_store_n(&l->game_slot, (uint8_t)(((uint8_t *)buf)[2] + 1), __ATOMIC_RELEASE);
             bool hit_message = hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
             questend_aux_received(buf, (uint32_t)n);
             bool chat_relay = chat_aux_received(buf, (uint32_t)n);  // invalid signed chat is not relayed
-            bool relay = ((uint8_t *)buf)[0] == 0xE7u ? hit_message : chat_relay;
+            uint8_t magic = ((uint8_t *)buf)[0];
+            bool relay = magic == 0xE7u ? hit_message : magic == AK_MAGIC ? false : chat_relay;
             if (relay)
                 for (int i = 1; i < MAX_NODES; i++)
                     if (i != slot && L.nodes[i].alive) link_send(&L.nodes[i], F_AUX, buf, (uint32_t)n, NULL, 0);
@@ -1295,6 +1308,7 @@ static void *uplink_thread(void *arg) {
         } else if (type == F_DESTROY && n >= 4) {
             reason = (int)rd32(buf);
         } else if (type == F_AUX && n > 0) {
+            ak_received(buf, n);
             hitsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
