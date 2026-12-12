@@ -41,6 +41,9 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
 // ldn.c
 bool ldn_net_up(void);           // a network exists (hosting with it created, or joined)
 bool ldn_hosting(void);          // we host it
+enum { LDN_KICK_CLASS = 1, LDN_KICK_STYLE, LDN_KICK_MOVES };
+bool ldn_autokick(int slot, int why, const char *name);  // native local-LDN host only; slot is the game's player slot
+void ldn_autokick_tick(int my_slot);  // station slot heartbeat and scheduled local-LDN disconnects
 // The hub's players and their maximum, and an id for it (a hash of its session id: the same in every player's
 // game); false: no hub.
 bool ldn_party(int *n, int *max, char *id, size_t size);
