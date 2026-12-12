@@ -30,7 +30,7 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_touch_vibration = {1}, live_phone_rumble = {1}, live_show_stats, live_pause_bg = {1}, live_pause_menu = {1},
                      live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
-                     live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
+                     live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1}, live_autokick,
                      live_reshade_hud_protect, live_performance_monitor, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
@@ -162,6 +162,7 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->reverb != saved.reverb) SDL_SetAtomicInt(&live_reverb, c->reverb);
     if (all || c->online_notice != saved.online_notice) SDL_SetAtomicInt(&live_online_notice, c->online_notice);
     if (all || c->lag_compensation != saved.lag_compensation) SDL_SetAtomicInt(&live_lag_compensation, c->lag_compensation);
+    if (all || c->ldn_autokick != saved.ldn_autokick) SDL_SetAtomicInt(&live_autokick, c->ldn_autokick);
     if (all || c->ps1_filter != saved.ps1_filter) SDL_SetAtomicInt(&live_ps1_filter, c->ps1_filter);
     if (all || c->reshade_hud_protect != saved.reshade_hud_protect)
         SDL_SetAtomicInt(&live_reshade_hud_protect, c->reshade_hud_protect);
@@ -314,6 +315,7 @@ bool config_hud_preview(const Config *draft) {
 void config_hud_test(int shrink) { SDL_SetAtomicInt(&live_hud_shrink, shrink); }
 int config_live_online_notice(void) { return SDL_GetAtomicInt(&live_online_notice); }
 int config_live_lag_compensation(void) { return SDL_GetAtomicInt(&live_lag_compensation); }
+int config_live_autokick(void) { return SDL_GetAtomicInt(&live_autokick); }
 // (config.c: a test run's MHGU_SHADOWS, MHGU_BLOOM, MHGU_GRASS, MHGU_FPS_LIMIT, after the file: live, not saved)
 void config_live_test(const Config *c) {
     SDL_SetAtomicInt(&live_shadows, c->shadows);
