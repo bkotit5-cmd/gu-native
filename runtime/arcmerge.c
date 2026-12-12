@@ -498,7 +498,7 @@ static bool write_atomic(const char *path, const void *a, size_t alen, const voi
 void arc_check_save(void) {
     pthread_mutex_lock(&ck_lock);
     if (ck_hits || ck_misses)
-        LOG("[romfs] archive checks: %zu remembered from earlier starts, %zu read (%zu of them with the game's table "
+        diag_log_detail("[romfs] archive checks: %zu remembered from earlier starts, %zu read (%zu of them with the game's table "
             "remembered)\n", ck_hits, ck_misses, ck_tab_hits);
     if (k_nnew || t_new_len) mkdir("cache", 0755);
     if (k_nnew) {  // (this start's answers first, then the older ones up to CK_MAX)
