@@ -30,6 +30,7 @@ typedef struct {
     uint32_t off;
     Dir *parent;
     char *rpath;        // path inside the RomFS
+    int8_t partial;     // 3: ArcBarber archive from nativeNX/partial; merge over game file, never replace it
     _Atomic uint64_t asset_reads, asset_bytes, asset_read_ns, asset_open_ns, asset_max_read_ns;
 } File;
 struct Dir {
@@ -296,7 +297,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
             const char *orig = d->orig ? d->orig : d->path;
             if (arc) stats->arc_checked++;
-            int partial = arc ? arc_partial(orig, f->path) : 0;
+            int partial = arc ? (f->partial == 3 ? 1 : arc_partial(orig, f->path)) : 0;
             char merged[1200];
             if (partial < 0) {
                 stats->partial_failed++;
@@ -318,7 +319,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                 }
             }
             if (partial > 0) {
-                // Never install a known partial archive as a whole-file replacement: that drops untouched game entries.
+                // Neither detected partials nor nativeNX/partial files may replace the base when merging fails.
                 stats->partial_failed++;
                 diag_log_detail("[romfs] partial ARC merge failed; kept previous archive: mod=%s original=%s\n",
                                 f->path, orig);
@@ -346,6 +347,83 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             add_dir(dst, n);
         }
         changed += merge(dst->dirs[k], s, stats);
+    }
+    return changed;
+}
+
+// ArcBarber layout: nativeNX/partial/<folder>/<path under nativeNX>. It is removed from the normal layer and applied
+// after that mod's ordinary files, in case those files replace or already merge the same game archive.
+static Dir *find_dir(const Dir *d, const char *name) {
+    for (int i = 0; d && i < d->ndirs; i++)
+        if (!strcasecmp(d->dirs[i]->name, name)) return d->dirs[i];
+    return NULL;
+}
+
+static int by_name_dir_nocase(const void *a, const void *b) {
+    return strcasecmp((*(Dir *const *)a)->name, (*(Dir *const *)b)->name);
+}
+
+static Dir *take_partial(Dir *mod) {
+    Dir *nx = find_dir(mod, "nativeNX");
+    Dir *partial = find_dir(nx, "partial");
+    if (!nx || !partial) return NULL;
+    int kept = 0;
+    for (int i = 0; i < nx->ndirs; i++)
+        if (nx->dirs[i] != partial) nx->dirs[kept++] = nx->dirs[i];
+    nx->ndirs = kept;
+    return partial;
+}
+
+// Retain only .arc files whose same relative path exists in the game layer. A forced partial archive is marked 3 so
+// merge() never treats it as a full-file replacement, even when its entry layout looks unusual.
+static bool keep_partial(Dir *dst, Dir *src, int *dropped) {
+    int kept = 0;
+    for (int i = 0; i < src->nfiles; i++) {
+        File *f = src->files[i];
+        size_t n = strlen(f->name);
+        bool arc = n > 4 && !strcasecmp(f->name + n - 4, ".arc");
+        bool base = false;
+        for (int j = 0; dst && arc && j < dst->nfiles && !base; j++)
+            base = !strcasecmp(dst->files[j]->name, f->name);
+        if (base) {
+            f->partial = 3;
+            src->files[kept++] = f;
+        } else {
+            (*dropped)++;
+            diag_log_detail("[romfs] ArcBarber file left out (not an archive at an existing nativeNX path): %s\n", f->path);
+            free(f->name);
+            free(f->path);
+            free(f);
+        }
+    }
+    src->nfiles = kept;
+    int kept_dirs = 0;
+    for (int i = 0; i < src->ndirs; i++) {
+        Dir *child = src->dirs[i];
+        if (keep_partial(find_dir(dst, child->name), child, dropped))
+            src->dirs[kept_dirs++] = child;
+    }
+    src->ndirs = kept_dirs;
+    return src->nfiles || src->ndirs;
+}
+
+static int apply_partial(Dir *root, Dir *partial, const char *mod, ArcMergeStats *stats) {
+    Dir *nx = find_dir(root, "nativeNX");
+    int changed = 0;
+    if (partial->nfiles) {
+        stats->partial_failed += partial->nfiles;
+        diag_log_detail("[romfs] ArcBarber folder has %d file(s) directly under nativeNX/partial; expected one folder per mod\n",
+                        partial->nfiles);
+    }
+    if (partial->ndirs) qsort(partial->dirs, partial->ndirs, sizeof *partial->dirs, by_name_dir_nocase);
+    for (int i = 0; i < partial->ndirs; i++) {
+        Dir *folder = partial->dirs[i];
+        int dropped = 0;
+        int kept = keep_partial(nx, folder, &dropped);
+        int merged = kept && nx ? merge(nx, folder, stats) : 0;
+        changed += merged;
+        diag_log_detail("[romfs] mod %s ArcBarber folder %s: %d archive(s) merged, %d file(s) skipped\n",
+                        mod, folder->name, merged, dropped);
     }
     return changed;
 }
@@ -585,7 +663,10 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         uint64_t bytes = 0, tex_bytes = 0;
         mod_bytes(o, &files, &bytes, &tex, &tex_bytes);
         ArcMergeStats arc_stats = {0};
+        const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
+        Dir *partial = partial_env && *partial_env == '1' ? NULL : take_partial(o);
         int n = merge(root, o, &arc_stats);
+        if (partial) n += apply_partial(root, partial, overlays[i], &arc_stats);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
