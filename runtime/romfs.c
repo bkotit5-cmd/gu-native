@@ -22,6 +22,17 @@
 #define EMPTY 0xFFFFFFFFu
 #define DATA_START 0x200u
 
+// Progress of reading and applying each mod, polled by the overlay while the game starts.
+enum { MODS_IDLE, MODS_READING, MODS_APPLYING };
+static atomic_int g_mods_phase, g_mods_done, g_mods_total;
+bool romfs_mods_progress(int *done, int *total) {
+    int phase = atomic_load(&g_mods_phase);
+    if (phase == MODS_IDLE) return false;
+    if (done) *done = atomic_load(&g_mods_done);
+    if (total) *total = phase == MODS_APPLYING ? atomic_load(&g_mods_total) : 0;
+    return true;
+}
+
 typedef struct Dir Dir;
 typedef struct {
     char *name, *path;  // path: the host file
@@ -89,6 +100,7 @@ static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is
         f->name = strdup(name), f->path = p, f->size = size, f->mtime = mtime;
         file_asset_profile_init(f);
         add_file(dir, f);
+        if (atomic_load(&g_mods_phase) == MODS_READING) atomic_fetch_add(&g_mods_done, 1);
     } else {
         free(p);
     }
@@ -345,6 +357,7 @@ static void *arc_check_worker(void *arg) {
         ArcFile mod = {item->mod->path, item->mod->size, item->mod->mtime};
         int partial = arc_partial_cached(&orig, &mod);
         item->mod->partial = partial > 0 ? 1 : partial < 0 ? -1 : 2;
+        atomic_fetch_add(&g_mods_done, 1);  // one archive checked; merge doesn't count it again
     }
     return NULL;
 }
@@ -368,6 +381,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
     int changed = 0;
     for (int i = 0; i < src->nfiles; i++) {
         File *f = src->files[i];
+        if (!f->partial) atomic_fetch_add(&g_mods_done, 1);
         int k = 0;
         while (k < dst->nfiles && strcasecmp(dst->files[k]->name, f->name)) k++;
         if (k < dst->nfiles) {
@@ -464,6 +478,7 @@ static bool keep_partial(Dir *dst, Dir *src, int *dropped) {
     int kept = 0;
     for (int i = 0; i < src->nfiles; i++) {
         File *f = src->files[i];
+        atomic_fetch_add(&g_mods_done, 1);
         size_t n = strlen(f->name);
         bool arc = n > 4 && !strcasecmp(f->name + n - 4, ".arc");
         bool base = false;
@@ -495,6 +510,7 @@ static int apply_partial(Dir *root, Dir *partial, const char *mod, ArcMergeStats
     Dir *nx = find_dir(root, "nativeNX");
     int changed = 0;
     if (partial->nfiles) {
+        atomic_fetch_add(&g_mods_done, partial->nfiles);
         stats->partial_failed += partial->nfiles;
         diag_log_detail("[romfs] ArcBarber folder has %d file(s) directly under nativeNX/partial; expected one folder per mod\n",
                         partial->nfiles);
@@ -742,17 +758,23 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
     int unread_own = g_unread - unread0;
     arc_check_load();  // persistent ARC answer and base-table caches, before any parallel checks
     for (int i = 0; i < noverlays; i++) {
+        atomic_store(&g_mods_done, 0);
+        atomic_store(&g_mods_phase, MODS_READING);
         Dir *o = scan(overlays[i], "", 0);
-        if (!o) continue;
+        if (!o) { atomic_store(&g_mods_phase, MODS_IDLE); continue; }
         int files = 0, tex = 0;
         uint64_t bytes = 0, tex_bytes = 0;
         mod_bytes(o, &files, &bytes, &tex, &tex_bytes);
+        atomic_store(&g_mods_total, files);
+        atomic_store(&g_mods_done, 0);
+        atomic_store(&g_mods_phase, MODS_APPLYING);
         ArcMergeStats arc_stats = {0};
         const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
         Dir *partial = partial_env && *partial_env == '1' ? NULL : take_partial(o);
         check_ahead(root, o, &arc_stats);
         int n = merge(root, o, &arc_stats);
         if (partial) n += apply_partial(root, partial, overlays[i], &arc_stats);
+        atomic_store(&g_mods_phase, MODS_IDLE);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
@@ -761,6 +783,7 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
             diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
                             overlays[i], arc_stats.arc_checked, arc_stats.partial_merged, arc_stats.partial_failed);
     }
+    atomic_store(&g_mods_phase, MODS_IDLE);
     arc_partial_cache_save();  // keep the existing fallback cache for non-prechecked paths
     arc_check_save();
     sort_tree(root);
