@@ -51,6 +51,7 @@
 #define AT_OPEN       0x60u      // attack: f32, frames its window stays open
 #define AT_KIND       0x6du      // attack: u8, 1 = a hunter's, 2 = a monster's
 #define OWN_SPEED     0x50cu     // owner: f32, its motion speed
+#define OWN_MFRAME    0x4fcu     // owner (hunter): f32, current motion frame
 #define G_SYS         0x2326764u // the system object: +0x68 the step (60 fps frames)
 #define KIND_HUNTER   1
 #define KIND_MONSTER  2
@@ -60,7 +61,7 @@
 
 static struct { uint32_t at; float delay, open; } g_seen[SLOTS];  // attacks seen, their countdowns after the last update
 static unsigned g_next;
-static int g_log;
+static int g_log, g_grid;  // MHGU_ATKSTEP_GRID=1 keeps the earlier grid rule for comparison
 static uint64_t g_diag_next, g_diag_windows, g_diag_hunter, g_diag_monster, g_diag_first, g_diag_end;
 
 static void update(Cpu *c) {
@@ -70,6 +71,7 @@ static void update(Cpu *c) {
     float step = sys ? LDF(sys + 0x68) : SWITCH_STEP, delay = LDF(at + AT_DELAY), open = LDF(at + AT_OPEN);
     float old_delay = delay, old_open = open;
     bool detail = diag_detailed_log_enabled();
+    bool mid_motion = false;
     int k = 0;
     while (k < SLOTS && g_seen[k].at != at) k++;
     // (a window starts: its delay or its open time went up since the last update, or an attack not seen before)
@@ -81,7 +83,14 @@ static void update(Cpu *c) {
         uint32_t owner = LD32(at + AT_OWNER);
         float speed = (LD8(at + AT_FLAGS) & 2) && owner ? LDF(owner + OWN_SPEED) : 1.0f;
         float grid = SWITCH_STEP * speed, d0 = delay > 0.0f ? delay : 0.0f, end = d0 + open;
-        if (grid > 0.01f) {
+        float mframe = kind == KIND_HUNTER && owner ? LDF(owner + OWN_MFRAME) : 0.0f;
+        if (kind == KIND_HUNTER && !g_grid && mframe > step * speed + EPS) {
+            // An attack created during a swing counts the 30 fps game's full step in its creation update.
+            float extra = (SWITCH_STEP - step) * speed;
+            if (d0 > extra) delay = d0 - extra;
+            else delay = 0.0f, open = fmaxf(open - (extra - d0), EPS);
+            mid_motion = true;
+        } else if (grid > 0.01f) {
             // the first test: the first whole number of steps at or past the delay, at least one; half an update short
             // of it, so the update ending nearest it takes the delay below 0 (not one late for a float error)
             float first = grid * fmaxf(1.0f, ceilf(d0 / grid - EPS)) - 0.5f * step * speed;
@@ -120,6 +129,33 @@ static void update(Cpu *c) {
             }
         }
     }
+    if (mid_motion && (delay != old_delay || open != old_open)) {
+        if (g_log)
+            LOG("[atkstep] mid-swing attack %08x (+0x38 %08x, speed %.3f, motion %.3f): delay %.2f open %.2f -> delay %.2f open %.2f\n",
+                at, LD32(at + 0x38), (double)((LD8(at + AT_FLAGS) & 2) && LD32(at + AT_OWNER) ? LDF(LD32(at + AT_OWNER) + OWN_SPEED) : 1.0f),
+                (double)(LD32(at + AT_OWNER) ? LDF(LD32(at + AT_OWNER) + OWN_MFRAME) : 0.0f),
+                (double)old_delay, (double)old_open, (double)delay, (double)open);
+        STF(at + AT_DELAY, delay), STF(at + AT_OPEN, open);
+        if (detail) {
+            __atomic_fetch_add(&g_diag_windows, 1, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&g_diag_hunter, 1, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&g_diag_first, delay != old_delay, __ATOMIC_RELAXED);
+            uint64_t now = plat_now_ns(), due = __atomic_load_n(&g_diag_next, __ATOMIC_RELAXED);
+            if (!due) {
+                uint64_t first = now + 10000000000ull;
+                __atomic_compare_exchange_n(&g_diag_next, &due, first, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+            } else if (now >= due && __atomic_compare_exchange_n(&g_diag_next, &due, now + 10000000000ull,
+                                                                   false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                diag_log_detail("[atkstep] 10 s: %llu attack windows aligned at high FPS (hunter %llu, monster %llu); "
+                                "first-edge adjustments %llu, window-end extensions %llu\n",
+                                (unsigned long long)__atomic_exchange_n(&g_diag_windows, 0, __ATOMIC_RELAXED),
+                                (unsigned long long)__atomic_exchange_n(&g_diag_hunter, 0, __ATOMIC_RELAXED),
+                                (unsigned long long)__atomic_exchange_n(&g_diag_monster, 0, __ATOMIC_RELAXED),
+                                (unsigned long long)__atomic_exchange_n(&g_diag_first, 0, __ATOMIC_RELAXED),
+                                (unsigned long long)__atomic_exchange_n(&g_diag_end, 0, __ATOMIC_RELAXED));
+            }
+        }
+    }
     fnhook_call_original(c, FN_ATK_UPDATE);
     if (k == SLOTS) k = (int)(g_next++ % SLOTS);
     g_seen[k].at = at, g_seen[k].delay = LDF(at + AT_DELAY), g_seen[k].open = LDF(at + AT_OPEN);
@@ -128,6 +164,8 @@ static void update(Cpu *c) {
 void atkstep_init(void) {
     const char *e = getenv("MHGU_LOG_ATKSTEP");
     g_log = e && *e ? atoi(e) : 0;
+    e = getenv("MHGU_ATKSTEP_GRID");
+    g_grid = e && *e == '1';
     e = getenv("MHGU_NO_ATKSTEP");
     if (e && *e == '1') {
         diag_log_detail("[atkstep] high-FPS attack-window alignment disabled by MHGU_NO_ATKSTEP=1\n");
