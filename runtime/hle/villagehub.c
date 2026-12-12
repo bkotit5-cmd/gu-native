@@ -24,6 +24,8 @@
 #include <string.h>
 
 #include "../config.h"
+#include "../diag.h"
+#include "../mods.h"
 #include "../hle.h"
 #include "../net/net.h"
 #include "input.h"
@@ -185,7 +187,7 @@ static void village_text(Cpu *c, bool want) {
         g_vq_arc = call4(c, LD32(LD32(mgr) + 0x30), mgr, DTI_ARCHIVE, g_path, 2);
         while (g_vq_arc && !(LD32(g_vq_arc + RES_FLAGS) & 1) && plat_now_ns() - t0 < 5000000000ull)
             plat_sleep_until_ns(plat_now_ns() + 1000000);
-        LOG("[vqhub] Village quest text bundle: %s (%.0f ms)\\n",
+        diag_log_detail("[vqhub] Village quest text bundle: %s (%.0f ms)\n",
             !g_vq_arc ? "not found" : LD32(g_vq_arc + RES_FLAGS) & 1 ? "loaded" : "still loading",
             (plat_now_ns() - t0) / 1e6);
     } else if (!want && g_vq_arc) {
@@ -204,7 +206,7 @@ void villagehub_tick(Cpu *c) {
     uint32_t a = area_addr();
     if (g_vq_arc && (!a || !hub_area(LD8(a)))) {
         village_text(c, false);
-        LOG("[vqhub] Village quest text bundle released after leaving the Hub / Pub\\n");
+        diag_log_detail("[vqhub] Village quest text bundle released after leaving the Hub / Pub\n");
     }
 }
 // A Hub-posted Village quest has three extra Maps in the supply box for all hunters; delivery slots aren't displaced.
@@ -222,7 +224,7 @@ static void supply_deliver(Cpu *c) {
         ST32(in, LD32(in) | (1u << (i % 32)));
         added++;
     }
-    if (added) LOG("[vqhub] Village quest %07u: %u Map(s) added to the Hub supply box\\n", q, added);
+    if (added) diag_log_detail("[vqhub] Village quest %07u: %u Map(s) added to the Hub supply box\n", q, added);
 }
 // Release monsters held for the intro demo once a hunter reaches the demo's event area in a Hub Village quest.
 static bool g_demo_released;
@@ -246,7 +248,7 @@ static void spawn_update(Cpu *c) {
                 if (!p || LD8(p + PL_ZONE) != LD8(e + 3)) continue;
                 call4(c, FN_SPAWN_RELEASE, sq, 1, 0, 0);
                 g_demo_released = true;
-                LOG("[vqhub] Village quest %07u: demo-suppressed monsters released online (event %u, area %u)\\n",
+                diag_log_detail("[vqhub] Village quest %07u: demo-suppressed monsters released online (event %u, area %u)\n",
                     q, LD8(e + 1), LD8(e + 3));
                 break;
             }
@@ -368,7 +370,7 @@ static void ui_update(Cpu *c) {
         g_list_pending = false;
         call1(c, FN_CATEGORIES, sel);
         ST8(ui + UI_STATE, 0);
-        LOG("[vqhub] quest counter: list finished loading, %u quests listed\\n", LD32(sel + SEL_COUNT));
+        diag_log_detail("[vqhub] quest counter: list finished loading, %u quests listed\n", LD32(sel + SEL_COUNT));
     }
     as_village_menu(c, FN_UI_UPDATE);
 }
