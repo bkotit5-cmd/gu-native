@@ -112,3 +112,33 @@ void emjump_init(void) {
     fnhook_set(FN_GROUND, hle_register("emjump:ground", ground));
     fnhook_set(FN_MOVE, hle_register("emjump:lift_move", lift_move));
 }
+
+// Akantor's tail swipe uses a quarter-turn divided by motion length on every update, without the frame step.
+// Scale that per-update turn by step / 2 and carry the fractional part per monster so the total matches 30 fps.
+static bool emturn_disabled(void) {
+    static int disabled = -1;
+    if (disabled < 0) disabled = getenv("MHGU_NO_EMTURN") && *getenv("MHGU_NO_EMTURN") == '1';
+    return disabled != 0;
+}
+static float emturn_carry(uint32_t en, float add, bool keep) {
+    static struct { uint32_t en; float frac; } slots[8];
+    static unsigned next;
+    int i = 0;
+    while (i < 8 && slots[i].en != en) i++;
+    if (i == 8) {
+        if (!keep) return add;
+        i = (int)(next++ & 7u);
+        slots[i].en = en;
+        slots[i].frac = 0.0f;
+    }
+    float value = add + slots[i].frac;
+    slots[i].frac = keep ? value - truncf(value) : 0.0f;
+    return value;
+}
+float emturn_per_update(uint32_t en, float numerator, float denominator) {
+    float q = numerator / denominator;
+    float half_step = LDF(en + 0x1cu) * 0.5f;
+    if (emturn_disabled() || !(half_step > 0.0f && half_step < 1.0f))
+        return emturn_carry(en, q, false);
+    return emturn_carry(en, q * half_step, true);
+}
