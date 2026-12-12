@@ -22,10 +22,9 @@
 // Cameras of another aspect are menus' (the smithy's equipment preview: 0.934, its panel): not captured, but kept as
 // menu cameras (menu_projection) and, once the renderer has found their draws and given their viewport, jittered the
 // same in that viewport's pixels, so FSR can smooth them too (fsr.c, menu cameras).
-// The quest rewards' picture: the game's screenshot buffers (MT Framework's sScreenShot: +0x1c the buffers, +0x20 how
-// many) are made by main+0x86F854, called only by the quest result's setup (one buffer, the render size, when a quest
-// starts); the game copies its picture into it when the quest is cleared and draws it behind the rewards. Hooked: the
-// textures NVN makes meanwhile, on that thread, are marked (NvnTexture.screenshot) for fsr.c.
+// The quest rewards' picture: the game creates its sScreenShot buffer at quest setup, copies the game image into
+// it when the quest is cleared, and draws it behind the rewards. The renderer leaves this buffer untouched so FSR's
+// temporal trails are not frozen into the reward image (fsr.c).
 //
 //   MHGU_JITTER_TEST=<x>,<y>  (debug) a constant shift of the 3D picture by (x, y) render pixels (x right, y down),
 //                             with FSR on or off: shows the sign convention in screenshots
