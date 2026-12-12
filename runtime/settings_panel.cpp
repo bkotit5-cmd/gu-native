@@ -998,6 +998,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(hdr_highlights);
     SAME(mouse_sensitivity);
     SAME(stick_camera_smoothing);
+    SAME(camera_key_speed);
     SAME(fix_walk_cycle);
     SAME(touch_controls);
     SAME(touch_hud);
@@ -3918,11 +3919,14 @@ void rows_controls_pad_10(std::vector<Row> &r) {
                [](int v) { s.draft.face_buttons = v; }, ini("FaceButtons"));
     add_bool(r, "camera.smoothing", "Stick camera smoothing", &s.draft.stick_camera_smoothing,
              ini("StickCameraSmoothing"));
+    number(r, "camera.keys", "Camera key speed (degrees/s)", &s.draft.camera_key_speed,
+           (int)lo("CameraKeySpeed"), (int)hi("CameraKeySpeed"), 5, ini("CameraKeySpeed"));
 }
 void reset_controls_pad_10() {
     Config f = config_defaults();
     s.draft.face_buttons = f.face_buttons;
     s.draft.stick_camera_smoothing = f.stick_camera_smoothing;
+    s.draft.camera_key_speed = f.camera_key_speed;
 }
 MENU_ENTRY("controls/pad", 10, rows_controls_pad_10, reset_controls_pad_10);
 void rows_controls_pad_20(std::vector<Row> &r) {
