@@ -591,6 +591,7 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
             diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
                             overlays[i], arc_stats.arc_checked, arc_stats.partial_merged, arc_stats.partial_failed);
     }
+    arc_partial_cache_save();
     sort_tree(root);
     Lists l = {0};
     l.dirs = malloc(sizeof *l.dirs * (l.cd = 64));
