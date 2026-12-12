@@ -110,11 +110,10 @@ static bool overflow(NvnCmdBuf *cb, uint32_t size) {
     cb->used = 0;
     cb->in_ovf = true;
     static bool told;
-    if (!told) {
+    if (!told && (diag_performance_monitor_enabled() || diag_detailed_log_enabled())) {
         told = true;
-        if (diag_performance_monitor_enabled() || diag_detailed_log_enabled())
-            LOG("[nvn] a frame filled the game's %.1f MB of command memory: recording on in up to %u MB of extra room\n",
-                cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
+        LOG("[nvn] a frame filled the game's %.1f MB of command memory: recording on in up to %u MB of extra room\n",
+            cb->game_size / 1048576.0, CMD_OVF_SIZE >> 20);
     }
     return true;
 }
