@@ -279,6 +279,7 @@ static Dir *scan(const char *path, const char *name, int depth) {
 // overlay `src` onto `dst`: its files replace or join dst's, its folders merge. Names match in any case (a mod's
 // nativenx/ is the game's nativeNX/: Windows doesn't tell them apart either); the game's own spelling stays.
 typedef struct {
+    int arc_checked;
     int partial_merged;
     int partial_failed;
 } ArcMergeStats;
@@ -294,6 +295,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             size_t nl = strlen(f->name);
             bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
             const char *orig = d->orig ? d->orig : d->path;
+            if (arc) stats->arc_checked++;
             bool partial = arc && arc_partial(orig, f->path);
             char merged[1200];
             if (arc && (d->orig || partial) &&
@@ -581,12 +583,13 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
-        if (arc_stats.partial_merged || arc_stats.partial_failed)
-            LOG(", partial ARC: %d merged, %d skipped", arc_stats.partial_merged, arc_stats.partial_failed);
+        if (arc_stats.arc_checked)
+            LOG(", ARC checked: %d; partial merged: %d, skipped: %d", arc_stats.arc_checked,
+                arc_stats.partial_merged, arc_stats.partial_failed);
         LOG("\n");
-        if (arc_stats.partial_merged || arc_stats.partial_failed)
-            diag_log_detail("[romfs] mod %s partial ARC result: %d merged, %d skipped\n",
-                            overlays[i], arc_stats.partial_merged, arc_stats.partial_failed);
+        if (arc_stats.arc_checked)
+            diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
+                            overlays[i], arc_stats.arc_checked, arc_stats.partial_merged, arc_stats.partial_failed);
     }
     sort_tree(root);
     Lists l = {0};
