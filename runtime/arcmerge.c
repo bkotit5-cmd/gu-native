@@ -35,27 +35,40 @@ typedef struct {
 static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = v, p[1] = v >> 8, p[2] = v >> 16, p[3] = v >> 24; }
 
-static bool arc_open(Arc *a, const char *path) {
+// table_only reads just the header and entry table; partial-archive detection never needs texture data.
+static bool arc_open(Arc *a, const char *path, bool table_only) {
     memset(a, 0, sizeof *a);
     FILE *f = fopen(path, "rb");
     if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    a->len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (a->len < (long)HEAD || !(a->buf = malloc((size_t)a->len))) { fclose(f); return false; }
-    bool ok = fread(a->buf, 1, (size_t)a->len, f) == (size_t)a->len;
+    if (fseek(f, 0, SEEK_END) != 0 || (a->len = ftell(f)) < (long)HEAD ||
+        fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return false;
+    }
+    uint8_t head[HEAD];
+    if (fread(head, 1, HEAD, f) != HEAD || memcmp(head, "ARC", 4)) {
+        fclose(f);
+        return false;
+    }
+    a->version = (uint16_t)(head[4] | head[5] << 8);
+    a->n = head[6] | head[7] << 8;
+    long table = (long)(HEAD + (uint32_t)a->n * ENTRY);
+    long keep = table_only ? table : a->len;
+    if (table > a->len || keep < (long)HEAD || !(a->buf = malloc((size_t)keep))) {
+        fclose(f);
+        return false;
+    }
+    memcpy(a->buf, head, HEAD);
+    bool ok = fread(a->buf + HEAD, 1, (size_t)keep - HEAD, f) == (size_t)keep - HEAD;
     fclose(f);
-    if (!ok || memcmp(a->buf, "ARC", 4)) return false;
-    a->version = (uint16_t)(a->buf[4] | a->buf[5] << 8);
-    a->n = a->buf[6] | a->buf[7] << 8;
-    if ((long)(HEAD + (uint32_t)a->n * ENTRY) > a->len || !(a->e = calloc((size_t)a->n + 1, sizeof *a->e))) return false;
+    if (!ok || !(a->e = calloc((size_t)a->n + 1, sizeof *a->e))) return false;
     for (int i = 0; i < a->n; i++) {
         const uint8_t *p = a->buf + HEAD + (uint32_t)i * ENTRY;
         memcpy(a->e[i].name, p, 64);
         a->e[i].type = rd32(p + 64), a->e[i].csize = rd32(p + 68), a->e[i].sf = rd32(p + 72);
         uint32_t off = rd32(p + 76);
         if ((uint64_t)off + a->e[i].csize > (uint64_t)a->len) return false;
-        a->e[i].blob = a->buf + off;
+        if (!table_only) a->e[i].blob = a->buf + off;
     }
     return true;
 }
@@ -72,6 +85,21 @@ static Ent *arc_find(Arc *a, const char *name, uint32_t type) {
 
 static bool same(const Ent *a, const Ent *b) {
     return a->type == b->type && a->csize == b->csize && a->sf == b->sf && !memcmp(a->blob, b->blob, a->csize);
+}
+
+// 1: the mod contains only some of the game's entries; 0: a full/unrelated archive or incompatible version.
+// Only entry tables are read, not the (often very large) compressed texture data.
+bool arc_partial(const char *orig, const char *mod) {
+    Arc o = {0}, m = {0};
+    int shared = 0, lacks = 0;
+    if (arc_open(&o, orig, true) && arc_open(&m, mod, true) && o.version == m.version) {
+        for (int i = 0; i < o.n; i++) {
+            if (arc_find(&m, o.e[i].name, o.e[i].type)) shared++;
+            else lacks++;
+        }
+    }
+    arc_free(&o), arc_free(&m);
+    return shared && lacks;
 }
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
@@ -97,7 +125,7 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
     bool ok = false;
     Ent *res = NULL;
     uint8_t *img = NULL;
-    if (!arc_open(&o, orig) || !arc_open(&p, prev) || !arc_open(&m, mod)) goto done;
+    if (!arc_open(&o, orig, false) || !arc_open(&p, prev, false) || !arc_open(&m, mod, false)) goto done;
     if (o.version != p.version || o.version != m.version) goto done;
 
     res = calloc((size_t)p.n + (size_t)m.n + 1, sizeof *res);
@@ -153,7 +181,7 @@ done:
 int arc_overlap(const char *orig, const char *a, const char *b, char *name, size_t namesz) {
     Arc o = {0}, x = {0}, y = {0};
     int n = -1;
-    if (arc_open(&o, orig) && arc_open(&x, a) && arc_open(&y, b) && o.version == x.version && o.version == y.version) {
+    if (arc_open(&o, orig, false) && arc_open(&x, a, false) && arc_open(&y, b, false) && o.version == x.version && o.version == y.version) {
         n = 0;
         for (int i = 0; i < x.n; i++) {
             Ent *base = arc_find(&o, x.e[i].name, x.e[i].type), *other = arc_find(&y, x.e[i].name, x.e[i].type);
