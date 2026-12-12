@@ -41,6 +41,7 @@
 #define FN_CATEGORIES     0x5ba8fcu   // sQuestSelector: build the categories anew (at a stage's start)
 #define FN_QUEST_LOOKUP   0x5ba50cu   // (selector, quest number) -> its rQuestData (DLC, loaded, or in the list)
 #define FN_QUEST_UNLOCKED 0x74af8cu   // (quest number, 0xff, 0) -> unlocked in this save (the counters' check)
+#define FN_RES_RELEASE    0xa87660u   // resource: drops an extra reference from a duplicate getResource
 #define G_RESOURCES       0x2326a64u  // the resource manager * (vtable +0x30: getResource(dti, path, mode))
 #define DTI_QUESTDATA     0x1a8ab98u  // rQuestData
 #define SEL_LIST          0x24u       // sQuestSelector: rQuestData *[LIST_MAX], +0x28 their number
@@ -60,6 +61,9 @@ static bool g_village;  // the counter shows Village quests
 static int g_trace;
 
 static bool hub_area(uint8_t a) { return a == AREA_HUB || a == AREA_PUB; }
+
+// Keep hooks active while a Village list is still visible, even if the setting is changed live.
+static bool village_active(void) { return g_village || g_config.village_in_hub; }
 
 static uint32_t area_addr(void) {
     uint32_t gc = LD32(G_GAMECONTROL);
@@ -101,6 +105,7 @@ static bool locked_village_quest(Cpu *c, uint32_t q) {
 
 static void quest_filter(Cpu *c) {
     uint32_t q = c->r[1], type = c->r[2];
+    if (!village_active()) { fnhook_call_original(c, FN_QUEST_FILTER); return; }
     if (g_village && hub_area((uint8_t)type)) c->r[2] = AREA_VILLAGE;
     fnhook_call_original(c, FN_QUEST_FILTER);
     if ((c->r[0] & 1) && hub_area((uint8_t)type) && locked_village_quest(c, q)) c->r[0] = 0;
@@ -115,7 +120,17 @@ static void quest_filter(Cpu *c) {
     }
 }
 
-static void category_build(Cpu *c) { as_village(c, FN_CATEGORY_BUILD); }
+// Category construction walks every quest number, not only quests that can appear in this save. Do not let those
+// lookups trigger the on-demand resource loader below; only an actual quest-board lookup may extend the list.
+static int g_in_categories;
+static uint32_t g_skipped;
+static void category_build(Cpu *c) {
+    if (!g_in_categories) g_skipped = 0;
+    g_in_categories++;
+    as_village(c, FN_CATEGORY_BUILD);
+    if (!--g_in_categories && g_trace && g_skipped)
+        LOG("[vqhub] categories built: %u missing quest lookup(s) ignored\n", g_skipped);
+}
 static void category_fill(Cpu *c) { as_village(c, FN_CATEGORY_FILL); }
 static void category_get(Cpu *c) { as_village(c, FN_CATEGORY_GET); }
 static void ui_rows(Cpu *c) { as_village(c, FN_UI_ROWS); }
@@ -128,33 +143,74 @@ static void as_village_menu(Cpu *c, uint32_t fn) {
 }
 static void ui_draw(Cpu *c) { as_village_menu(c, FN_UI_DRAW); }
 
-// A quest someone else posted in the hub may be from the other list (a Village quest while this counter shows the
-// Hub's, or the other way round): joining looks its data up in the list (0x5ba50c(selector, quest number)) and says
-// "You do not meet the requirements" when it isn't there. So a quest missing from the list is loaded as the list job
-// loads each (the resource loc\quest\questData\questData_<number>) and added to the list, which has room for 864.
+// A posted quest may belong to the other counter list. Add it only when its own list would include it for this
+// save; otherwise repeated board lookups could append unrelated quests and fill the selector's 864-entry capacity.
 static uint32_t g_path;  // (guest memory for the resource path)
+
+static bool village_group(uint32_t q) {
+    uint32_t group = q / 10000 % 100;
+    return group == 0 || group == 3 || group == 10 || group == 13;
+}
+
+// Check the original filter without our Hub->Village display substitution. Its save/rank test does not inspect the
+// list pointer, so it can determine whether this quest belongs in the source list for the current save.
+static bool listed_for_save(Cpu *c, uint32_t sel, uint32_t q, uint8_t area) {
+    bool village = village_group(q);
+    uint32_t saved[16];
+    memcpy(saved, c->r, sizeof saved);
+    c->r[0] = sel;
+    c->r[1] = q;
+    c->r[2] = village ? AREA_VILLAGE : area;
+    fnhook_call_original(c, FN_QUEST_FILTER);
+    bool listed = (c->r[0] & 1) != 0;
+    memcpy(c->r, saved, sizeof saved);
+    return listed && !(village && locked_village_quest(c, q));
+}
+
 static void quest_lookup(Cpu *c) {
     uint32_t sel = c->r[0], q = c->r[1], args[2] = {c->r[0], c->r[1]};
     fnhook_call_original(c, FN_QUEST_LOOKUP);
     uint32_t a = area_addr();
-    if (c->r[0] || !sel || !q || q > 9999999 || !a || !hub_area(LD8(a))) return;
-    static uint32_t failed[16];  // (asked every frame for what the board shows: don't load what isn't there again)
+    if (!c->r[0] && g_in_categories) g_skipped++;
+    if (c->r[0] || g_in_categories || !village_active() || !sel || !q || q > 9999999 ||
+        !a || !hub_area(LD8(a))) return;
+
+    static uint32_t failed[16];  // a missing resource is requested every frame while the board is open
     for (int i = 0; i < 16; i++) if (failed[i] == q) return;
-    if (locked_village_quest(c, q)) {
-        static uint32_t said;
-        if (said != q) LOG("[vqhub] posted Village quest %07u: not unlocked in this save, can't be joined\n", q);
-        said = q;
+
+    if (!listed_for_save(c, sel, q, LD8(a))) {
+        static uint32_t said[16];
+        static int next_said;
+        for (int i = 0; i < 16; i++) if (said[i] == q) return;
+        said[next_said++ % 16] = q;
+        LOG("[vqhub] quest %07u asked for but not loaded: %s\n", q,
+            village_group(q) ? "Village quest not unlocked in this save" : "quest not in this save's Hub/Pub list");
         return;
     }
+
+    // A list job may still be writing its entries. Let it finish before appending, or the same quest can be inserted
+    // many times while the board asks for it on successive frames.
+    if (!call1(c, FN_LIST_DONE, sel)) return;
     uint32_t list = LD32(sel + SEL_LIST), n = LD32(sel + SEL_COUNT), mgr = LD32(G_RESOURCES);
     if (!list || n >= LIST_MAX || !mgr) return;
+
     snprintf((char *)G2H(g_path), 64, "loc\\quest\\questData\\questData_%07u", q);
-    uint32_t res = call4(c, LD32(LD32(mgr) + 0x30), mgr, DTI_QUESTDATA, g_path, 2);  // (getResource, loading now)
+    uint32_t res = call4(c, LD32(LD32(mgr) + 0x30), mgr, DTI_QUESTDATA, g_path, 2);
     if (!res) {
         static int next;
         failed[next++ % 16] = q;
         return;
     }
+
+    // getResource can return the same resource before its first lookup is visible in the list. Drop the extra
+    // reference instead of storing a duplicate pointer and leaking a resource reference.
+    for (uint32_t i = 0; i < n; i++) {
+        if (LD32(list + 4 * i) == res) {
+            call1(c, FN_RES_RELEASE, res);
+            return;
+        }
+    }
+
     ST32(list + 4 * n, res);
     ST32(sel + SEL_COUNT, n + 1);
     LOG("[vqhub] quest %07u added to the counter's list (posted in the hub)\n", q);
