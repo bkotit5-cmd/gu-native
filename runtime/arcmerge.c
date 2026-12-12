@@ -135,8 +135,8 @@ typedef struct { uint64_t key; uint8_t partial; } PartialCacheEntry;
 static PartialCacheEntry *partial_old, *partial_new;
 static size_t partial_old_n, partial_new_n, partial_new_cap;
 static bool partial_cache_loaded;
-#define PARTIAL_CACHE_FILE "cache/arccheck.bin"
-#define PARTIAL_CACHE_MAGIC "ARCCHK01"
+#define PARTIAL_CACHE_FILE "cache/partial_arc_check.bin"
+#define PARTIAL_CACHE_MAGIC "PARTARC1"
 #define PARTIAL_CACHE_MAX 500000u
 
 static int partial_cache_cmp(const void *a, const void *b) {
@@ -243,7 +243,7 @@ void arc_partial_cache_save(void) {
     }
     if (!ok) remove(tmp);
     free(all);
-    if (ok) LOG("[romfs] partial ARC checks cached: %zu entries\n", unique);
+    if (ok) diag_log_detail("[romfs] partial ARC checks cached: %zu entries\n", unique);
 }
 static uint64_t fnv_file(uint64_t h, const char *path) {
     struct stat st;
