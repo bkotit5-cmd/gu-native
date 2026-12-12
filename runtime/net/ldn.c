@@ -601,7 +601,7 @@ static void *station_thread(void *arg) {
         pthread_mutex_unlock(&L.mu);
         frame_send(acc.s, F_REFUSE, &refuse, 4, NULL, 0);
         hclose(acc.s);
-        LOG("[ldn] refused a player%s (result %#x)\\n", acc.relay_pair ? " through the hub server" : "", refuse);
+        LOG("[ldn] refused a player%s (result %#x)\n", acc.relay_pair ? " through the hub server" : "", refuse);
         return NULL;
     }
     Link *l = &L.nodes[slot];
