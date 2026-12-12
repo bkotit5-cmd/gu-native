@@ -151,8 +151,6 @@ static uint64_t g_diag_other_quest, g_diag_rejected, g_diag_distrust, g_diag_no_
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 static bool active(void) { return config_live_lag_compensation() && ldn_net_up() && !ldn_crossplay(); }
-static bool autokicking(void) { return config_live_autokick() && ldn_hosting() && !ldn_crossplay(); }
-static bool judging(void) { return ldn_net_up() && !ldn_crossplay() && (config_live_lag_compensation() || autokicking()); }
 
 // The native Local Play relay is reliable and preserves the sender's message order.
 static void hs_send(const void *m, uint32_t len) { ldn_send_aux(m, len); }
@@ -224,8 +222,7 @@ static bool large(uint32_t en, uint32_t *info) {
 #define PAIR_NS       1500000000ull
 #define PAIR_MIN      20
 #define PAIR_RATIO_X10 13         // 1.3
-enum { TRUST_WEAPON = 1, TRUST_STYLE = 2, TRUST_MOVES = 4, TRUST_DAMAGE = 8, TRUST_CLASS = 16 };
-#define TRUST_KICK (TRUST_CLASS | TRUST_STYLE | TRUST_MOVES)
+enum { TRUST_WEAPON = 1, TRUST_STYLE = 2, TRUST_MOVES = 4, TRUST_DAMAGE = 8 };
 
 #define FACTORY_TABLE 0x475b18u
 #define FACTORY_NONE  0x475db4u
@@ -283,10 +280,6 @@ static void distrust(int slot, int why, const char *fmt, ...) {
         __atomic_fetch_add(&g_diag_distrust, 1, __ATOMIC_RELAXED);
         diag_log_detail("[hitsync] trust check: slot %d: %s; reports for this slot are now ignored for this quest\n", slot, what);
     }
-    if ((why & TRUST_KICK) && autokicking()) {
-        int kind = (why & TRUST_CLASS) ? LDN_KICK_CLASS : (why & TRUST_STYLE) ? LDN_KICK_STYLE : LDN_KICK_MOVES;
-        ldn_autokick(slot, kind, NULL);
-    }
 }
 
 // -- gear
@@ -318,36 +311,12 @@ static void check_gear(Cpu *c, int slot, uint32_t pl) {
     if (!sane(rec)) return;
     uint32_t cls = equipcheck_panel_class(rec);
     if (cls == CLASS_PALICO) return;
-    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_CLASS, "weapon class %u isn't in this game", cls); return; }
+    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_WEAPON, "weapon class %u isn't in this game", cls); return; }
     uint32_t w = rec + REC_WEAPON, kind = LD16(w + 4u) & 0x1fu, id = LD16(w + 6u);
     if (kind >= KIND_WEAPON_FIRST && kind <= KIND_WEAPON_LAST && (!id || !piece_known(c, kind, id)))  // (0: the game took it off)
         distrust(slot, TRUST_WEAPON, "its weapon (kind %u, id %u) isn't in this game", kind, id);
     uint32_t style = LD8(rec + REC_STYLE);
     if (!style_known(cls, style)) distrust(slot, TRUST_STYLE, "hunting style %u of weapon class %u isn't in this game", style, cls);
-}
-
-// In the Hub/Pub, before a quest starts, there is no weapon-action switch to inspect. Class and style can still be
-// checked from the hunter's equipment record, twice a second; the item ID is deliberately not used as a kick reason.
-static void check_gear_town(int slot, uint32_t pl) {
-    uint32_t rec = LD32(pl + PL_INFO);
-    if (!sane(rec)) return;
-    trust_sync(slot, pl);
-    uint32_t cls = equipcheck_panel_class(rec);
-    if (cls == CLASS_PALICO) return;
-    if (!equipcheck_class_known(cls)) { distrust(slot, TRUST_CLASS, "weapon class %u isn't in this game", cls); return; }
-    uint32_t style = LD8(rec + REC_STYLE);
-    if (!style_known(cls, style)) distrust(slot, TRUST_STYLE, "hunting style %u of weapon class %u isn't in this game", style, cls);
-}
-
-static void town_tick(void) {
-    uint32_t sp = LD32(G_SPLAYER);
-    int me = local_slot();
-    if (!sane(sp)) return;
-    for (int slot = 0; slot < 4; slot++) {
-        if (slot == me) continue;
-        uint32_t pl = LD32(sp + 0x1c + 4u * (uint32_t)slot);
-        if (sane(pl)) check_gear_town(slot, pl);
-    }
 }
 
 // -- actions: the weapon's action switch, as this game's code has it
@@ -456,7 +425,7 @@ static void pend_check(int slot, uint64_t now, bool replaced) {
 
 static void pl_action(Cpu *c) {
     uint32_t pl = c->r[1];
-    int slot = judging() && quest_no() ? slot_of(pl) : -1;
+    int slot = active() && quest_no() ? slot_of(pl) : -1;
     if (slot >= 0 && slot != local_slot()) pend_check(slot, plat_now_ns(), true);  // (before the new action replaces it)
     fnhook_call_next(c, FN_PL_ACTION);
     if (slot < 0 || slot == local_slot()) return;
@@ -790,15 +759,7 @@ void hitsync_tick(void) {
     } else if (me < 0) {
         was = false;
     }
-    ldn_autokick_tick(me);  // a station's slot heartbeat (independent of LagCompensation); host's scheduled kicks
-    if (judging()) trust_tick();
-    if (autokicking()) {
-        static uint64_t next_town_check;
-        if (!quest_no() && now >= next_town_check) {
-            next_town_check = now + 500000000ull;
-            town_tick();
-        }
-    }
+    if (on) trust_tick();
     if (diag_detailed_log_enabled() && now - last_detail >= 10000000000ull) {
         last_detail = now;
         diag_log_detail("[hitsync] 10 s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
