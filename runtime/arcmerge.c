@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 
 #include "rt.h"
+#include "diag.h"
 
 #define HEAD 12u
 #define ENTRY 80u
@@ -99,27 +100,31 @@ static bool same(const Ent *a, const Ent *b) {
 
 // 1: the mod contains only some of the game's entries; 0: a full/unrelated archive or incompatible version.
 // Only entry tables are read, not the (often very large) compressed texture data.
-bool arc_partial(const char *orig, const char *mod) {
+int arc_partial(const char *orig, const char *mod) {
     uint64_t key = 0;
     bool keyed = partial_cache_key(orig, mod, &key);
     if (keyed) {
         partial_cache_load();
         int cached = partial_cache_find(key);
-        if (cached >= 0) return cached != 0;
+        if (cached >= 0) return cached;
     }
 
     Arc o = {0}, m = {0};
     int shared = 0, lacks = 0;
     bool valid = arc_open(&o, orig, true) && arc_open(&m, mod, true);
-    if (valid && o.version == m.version) {
+    if (!valid) {
+        arc_free(&o), arc_free(&m);
+        return -1;  // do not treat an unreadable archive as a full replacement
+    }
+    if (o.version == m.version) {
         for (int i = 0; i < o.n; i++) {
             if (arc_find(&m, o.e[i].name, o.e[i].type)) shared++;
             else lacks++;
         }
     }
-    bool partial = shared && lacks;
+    int partial = shared && lacks;
     arc_free(&o), arc_free(&m);
-    if (keyed && valid) partial_cache_add(key, partial);
+    if (keyed) partial_cache_add(key, partial != 0);
     return partial;
 }
 
@@ -258,14 +263,21 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
 
     Arc o = {0}, p = {0}, m = {0};
     bool ok = false;
+    const char *failure = "could not read/open an ARC input or allocate its input data";
     Ent *res = NULL;
     uint8_t *img = NULL;
     if (!arc_open(&o, orig, false) || !arc_open(&p, prev, false) || !arc_open(&m, mod, false)) goto done;
-    if (o.version != p.version || o.version != m.version) goto done;
+    if (o.version != p.version || o.version != m.version) {
+        failure = "archive version mismatch";
+        goto done;
+    }
 
     res = calloc((size_t)p.n + (size_t)m.n + 1, sizeof *res);
     int n = p.n, changed = 0;
-    if (!res) goto done;
+    if (!res) {
+        failure = "out of memory allocating merged ARC entry table";
+        goto done;
+    }
     memcpy(res, p.e, sizeof *res * (size_t)p.n);
     for (int i = 0; i < m.n; i++) {
         Ent *base = arc_find(&o, m.e[i].name, m.e[i].type);
@@ -284,7 +296,15 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
 
     uint64_t data = ((uint64_t)HEAD + (uint64_t)n * ENTRY + ALIGN - 1) / ALIGN * ALIGN, total = data;
     for (int i = 0; i < n; i++) total += res[i].csize;
-    if (total > 0x7FFFFFFFu || !(img = calloc(1, (size_t)total))) goto done;
+    if (total > 0x7FFFFFFFu) {
+        failure = "merged ARC exceeds the 2 GiB format limit";
+        goto done;
+    }
+    img = calloc(1, (size_t)total);
+    if (!img) {
+        failure = "out of memory allocating merged ARC image";
+        goto done;
+    }
     memcpy(img, "ARC", 4);
     img[4] = (uint8_t)o.version, img[5] = (uint8_t)(o.version >> 8), img[6] = (uint8_t)n, img[7] = (uint8_t)(n >> 8);
     uint64_t off = data;
@@ -301,13 +321,27 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
     char tmp[1200];
     snprintf(tmp, sizeof tmp, "%s.tmp", out);
     FILE *f = fopen(tmp, "wb");
-    if (!f) goto done;
-    ok = fwrite(img, 1, (size_t)total, f) == (size_t)total;
-    ok = fclose(f) == 0 && ok;
-    if (ok) ok = rename(tmp, out) == 0;
-    if (!ok) remove(tmp);
-    else LOG("[romfs] archives merged: %s <- %d entries changed by %s\n", prev, changed, mod);
+    if (!f) {
+        failure = "could not create merged ARC cache file";
+        goto done;
+    }
+    bool wrote = fwrite(img, 1, (size_t)total, f) == (size_t)total;
+    bool closed = fclose(f) == 0;
+    if (!wrote || !closed) {
+        failure = "could not write or close merged ARC cache file";
+        remove(tmp);
+        goto done;
+    }
+    if (rename(tmp, out) != 0) {
+        failure = "could not replace merged ARC cache file";
+        remove(tmp);
+        goto done;
+    }
+    ok = true;
+    LOG("[romfs] archives merged: %s <- %d entries changed by %s\n", prev, changed, mod);
 done:
+    if (!ok)
+        diag_log_detail("[romfs] ARC merge failed: %s; orig=%s prev=%s mod=%s\n", failure, orig, prev, mod);
     free(res), free(img);
     arc_free(&o), arc_free(&p), arc_free(&m);
     return ok;
