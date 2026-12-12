@@ -518,7 +518,8 @@ static void create_image(NvnTexture *t, TexBackend *b) {
     b->mip_skip = 0;
     bool depthfmt = renderer_format_is_depth(t->format);
     if (depthfmt) vf = depth_format(t->format, vf);  // (a depth format stays one: below, only what it can do is asked)
-    else if (!format_supports(vf, need)) {
+    else if (!format_supports(vf, need) ||
+             (!g_vk.astc && vf >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && vf <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK)) {
         bool astc = vf >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && vf <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
         const FormatInfo *fi = t->layout.fmt;
         int bcn = vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC1_RGBA_SRGB_BLOCK ? BCN_BC1
