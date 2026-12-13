@@ -21,6 +21,8 @@
 #define INFO_FLAGS    0x1a8u      // u32: 8 = master (sends), 0x80 = simulated locally (small monsters)
 #define INFO_ID       0x1b6u      // u16: network id (0xffff none; small monsters 10000+)
 #define PL_AREA       0x1054u     // player: current area (zone) number, u8 0..12 (setter: uPlayer vtable +0xa4)
+#define PL_MOVE_FLAGS 0x2748u     // player: bit 16 is set while walking out of the current zone
+#define MOVE_LEAVING  0x10000u
 #define F_MASTER      0x8u
 #define F_LOCAL       0x80u
 #define ZAKO_FIRST    10000u
@@ -117,6 +119,9 @@ void emsync_tick(void) {
     areas_update(spl, now);
     int area = slot_area(spl, me), here = 0;
     if (area != g_area) g_claiming = false;  // (a new zone: claims start over)
+    uint32_t my_player = LD32(spl + 0x1c + 4u * (uint32_t)me);
+    bool leaving = sane(my_player) && (LD32(my_player + PL_MOVE_FLAGS) & MOVE_LEAVING) != 0;
+    if (leaving) g_claiming = false;  // release this zone before its area byte changes
     bool other_claim = false, lower_claim = false;
     for (int i = 0; i < 4; i++) {
         if (slot_area(spl, i) != area) continue;
@@ -127,18 +132,20 @@ void emsync_tick(void) {
         }
     }
     if (g_claiming && lower_claim) g_claiming = false;  // (arrived together: the lower slot keeps it)
-    if (!g_claiming && !other_claim && area >= 0 && area <= 12) g_claiming = true;  // nobody runs this zone: we do
+    if (!leaving && !g_claiming && !other_claim && area >= 0 && area <= 12)
+        g_claiming = true;  // nobody runs this zone: we do
     if (g_claiming != (sent_claim == 1) || area != sent_area || now - last_sent > 500000000ull) {
         Claim m = {CLAIM_MAGIC, (uint8_t)me, (uint8_t)area, g_claiming};
         ldn_send_aux(&m, sizeof m);
         sent_area = area, sent_claim = g_claiming, last_sent = now;
     }
     g_area = area, g_shared = here > 1, g_master = g_claiming;
-    int state = !g_shared ? 0 : g_master ? 1 : 2;
+    int state = leaving || !g_shared ? 0 : g_master ? 1 : 2;
     if (state != was || ENV("MHGU_LOG_EMSYNC")) {
         if (state != was)
-            LOG("[emsync] slot %d, area %d, %d player(s) here: small monsters %s\n", me, area, here,
-                state == 0 ? "local (as the game does)" : state == 1 ? "run here, sent to the others" : "follow the master");
+            LOG("[emsync] slot %d, area %d, %d player(s) here: small monsters %s%s\n", me, area, here,
+                state == 0 ? "local (as the game does)" : state == 1 ? "run here, sent to the others" : "follow the master",
+                leaving ? " (leaving zone; claim released early)" : "");
         was = state;
     }
     for (int k = 0; k < 10; k++) {
