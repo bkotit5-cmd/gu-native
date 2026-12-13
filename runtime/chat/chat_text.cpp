@@ -16,6 +16,17 @@ std::string fmt1(const char *f, const std::string &a) {
 std::string game_title(const std::string &g) { return g == "mh4u" ? "MH4U" : "MHGU"; }
 }  // namespace
 
+// A one-tap key is valid only for MHGU and only when it comes from another player.
+// Global lines identify their game; direct lines use the sender's current presence.
+bool share_usable(const Line &l) {
+    if (l.mine || l.system || l.share != SHARE_KEY) return false;
+    std::string g = l.game;
+    if (l.channel == FRIEND)
+        for (const Person &p : people())
+            if (p.id == l.peer) g = p.game;
+    return g.empty() || g == game();
+}
+
 void set_spanish(bool on) { g_es = on; }
 bool spanish() { return g_es; }
 
