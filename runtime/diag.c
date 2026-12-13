@@ -51,6 +51,15 @@ void diag_performance_monitor_set(bool enabled) {
 bool diag_performance_monitor_enabled(void) {
     return atomic_load_explicit(&g_performance_monitor, memory_order_acquire);
 }
+void diag_performance_monitor_log(const char *fmt, ...) {
+    if (!fmt || !diag_performance_monitor_enabled() || diag_detailed_log_enabled()) return;
+    char line[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    rt_logf("[perf-monitor][gpu-stall] %s", line);
+}
 void diag_log_detail(const char *fmt, ...) {
     if (!diag_detailed_log_enabled() || !fmt) return;
     va_list ap;
