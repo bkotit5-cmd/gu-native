@@ -1655,9 +1655,8 @@ static void hud_start(const char *why) {
     // MHGU_PERF_HUDSTART_FUSE, is the linear blit's, and its first comparison is made against that one)
     const int filter = plain_only ? config_live_upscale_sharp() : UPSCALE_SMOOTH;
     const bool sharp = filter == UPSCALE_SHARP;
-    const bool fsr1 = !frame_fsr && UPSCALE_REBUILDS(filter) && !ps1 &&
-                      vk_fsr1_scale(vk_tex(g_h, true), hs->backend, config_live_fsr1_sharpness(),
-                                    filter == UPSCALE_SGSR1);
+    const bool fsr1 = !frame_fsr && filter == UPSCALE_FSR1 && !ps1 &&
+                      vk_fsr1_scale(vk_tex(g_h, true), hs->backend, config_live_fsr1_sharpness());
     if (!frame_fsr && !fsr1 && (sharp || !((hud_fuse & 2) && vk_color_fill_later(hs->backend, vk_tex(g_h, true), 0)))) {
         scale_to_stand(g_h, hs, sharp ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
         if ((hud_fuse & 2) && !sharp) vk_color_fill_check(hs->backend, vk_tex(g_h, true), 0);  // (the first time: the draw compared with it)
@@ -1965,7 +1964,7 @@ static void plain_fallback(const char *why) {
 void vk_fsr_init(void) {
 #ifdef __ANDROID__
     if (!g_fsr_output[0] || (!g_config.fsr && !g_config.low_end && !g_fsr_unavailable &&
-                             !UPSCALE_REBUILDS(g_config.upscale_sharp))) return;
+                             g_config.upscale_sharp != UPSCALE_FSR1)) return;
 #else  // (a desktop: config.c sets the output for plain scaling at any RenderScale below 100, Low-end mode or not)
     if (!g_fsr_output[0]) return;
 #endif
