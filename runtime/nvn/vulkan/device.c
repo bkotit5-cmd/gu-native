@@ -715,15 +715,6 @@ static const char *vendor_name(uint32_t v) {
     }
 }
 
-// FNV-1a identity of the Vulkan implementation that produced cache/vk_pipelines.bin.
-// A driver update or switch must not feed an old binary cache back into a different driver.
-static uint64_t pcache_stamp;
-static void pcache_stamp_mix(const void *data, size_t n) {
-    const unsigned char *p = data;
-    for (size_t i = 0; i < n; i++) pcache_stamp = (pcache_stamp ^ p[i]) * 0x100000001b3ull;
-}
-static const char PCACHE_MAGIC[8] = {'M', 'H', 'G', 'U', 'V', 'K', 'P', 'C'};
-
 static void log_device_info(VkExtensionProperties *ep, uint32_t ne) {
     const VkPhysicalDeviceProperties *p = &g_vk.props;
     uint32_t v = p->driverVersion;
@@ -744,20 +735,6 @@ static void log_device_info(VkExtensionProperties *ep, uint32_t ne) {
     bool have_drv = p->apiVersion >= VK_API_VERSION_1_2 || has_ext(ep, ne, "VK_KHR_driver_properties");
     VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = have_drv ? &drv : NULL};
     vkGetPhysicalDeviceProperties2(g_vk.phys, &p2);
-    // log_device_info runs before create_device opens the saved cache.
-    {
-        const uint32_t numbers[4] = {p->vendorID, p->deviceID, p->driverVersion, p->apiVersion};
-        pcache_stamp = 0xcbf29ce484222325ull;
-        pcache_stamp_mix(numbers, sizeof numbers);
-        pcache_stamp_mix(p->pipelineCacheUUID, VK_UUID_SIZE);
-        if (have_drv) {
-            const uint32_t id = (uint32_t)drv.driverID;
-            pcache_stamp_mix(&id, sizeof id);
-            pcache_stamp_mix(drv.driverName, strnlen(drv.driverName, sizeof drv.driverName));
-            pcache_stamp_mix("|", 1);
-            pcache_stamp_mix(drv.driverInfo, strnlen(drv.driverInfo, sizeof drv.driverInfo));
-        }
-    }
     if (have_drv)
         LOG("[vk] driver: id %d, \"%.*s\", \"%.*s\", conformance %u.%u.%u.%u\n", (int)drv.driverID,
             (int)sizeof drv.driverName, drv.driverName, (int)sizeof drv.driverInfo, drv.driverInfo, drv.conformanceVersion.major,
@@ -1105,40 +1082,13 @@ static void create_device(void) {
     void *data = NULL;
     FILE *fp = fopen("cache/vk_pipelines.bin", "rb");
     if (fp) {
-        if (fseek(fp, 0, SEEK_END) == 0) {
-            long file_size = ftell(fp);
-            if (file_size > 0 && fseek(fp, 0, SEEK_SET) == 0) {
-                sz = (size_t)file_size;
-                data = malloc(sz);
-                if (!data || fread(data, 1, sz, fp) != sz) {
-                    free(data);
-                    data = NULL;
-                    sz = 0;
-                }
-            }
-        }
+        fseek(fp, 0, SEEK_END);
+        sz = (size_t)ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        data = malloc(sz);
+        if (fread(data, 1, sz, fp) != sz) sz = 0;
         fclose(fp);
     }
-    const char *discarded_cache = NULL;
-    if (sz) {
-        uint64_t saved_stamp = 0;
-        if (sz >= 16) memcpy(&saved_stamp, (const uint8_t *)data + 8, sizeof saved_stamp);
-        if (sz < 16 || memcmp(data, PCACHE_MAGIC, sizeof PCACHE_MAGIC))
-            discarded_cache = "an older cache format";
-        else if (saved_stamp != pcache_stamp)
-            discarded_cache = "a different Vulkan driver or driver build";
-        if (discarded_cache) {
-            free(data);
-            data = NULL;
-            sz = 0;
-            remove("cache/vk_pipelines.bin");
-        } else {
-            memmove(data, (const uint8_t *)data + 16, sz - 16);
-            sz -= 16;
-        }
-    }
-    if (discarded_cache)
-        LOG("[vk] previous pipeline cache discarded (%s); starting empty\n", discarded_cache);
     VkPipelineCacheCreateInfo pc = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, .initialDataSize = sz, .pInitialData = data};
     bool taken = true;
     if (vkCreatePipelineCache(g_vk.dev, &pc, NULL, &g_vk.pcache) != VK_SUCCESS) {
@@ -1181,9 +1131,7 @@ static size_t pipeline_cache_write(void) {
         mkdir("cache", 0755);
         FILE *f = fopen("cache/vk_pipelines.bin.tmp", "wb");
         if (f) {
-            bool ok = fwrite(PCACHE_MAGIC, 1, sizeof PCACHE_MAGIC, f) == sizeof PCACHE_MAGIC &&
-                      fwrite(&pcache_stamp, 1, sizeof pcache_stamp, f) == sizeof pcache_stamp &&
-                      fwrite(data, 1, sz, f) == sz;
+            bool ok = fwrite(data, 1, sz, f) == sz;
             ok = !fclose(f) && ok;
             if (ok) { remove("cache/vk_pipelines.bin"); rename("cache/vk_pipelines.bin.tmp", "cache/vk_pipelines.bin"); }
             if (ok) kb = (sz >> 10) ? sz >> 10 : 1;

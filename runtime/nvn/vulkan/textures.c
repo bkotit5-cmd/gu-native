@@ -2058,6 +2058,49 @@ VkImageView vk_dummy_view(int textype) {
     return views[textype];
 }
 
+// [Performance] Shadows Off: a skipped shadow atlas is sampled as depth 1.0, so no shadow is cast and the old atlas
+// memory is never read. One image/view is retained per format and 2D view kind for the renderer's lifetime.
+VkImageView vk_far_depth_view(VkFormat fmt, VkImageAspectFlags aspect, int textype) {
+    static struct { VkFormat format; int type; TexBackend backend; VkImageView view; } far[8];
+    static int nfar;
+    VkImageViewType vt = view_type_for(textype);
+    if (vt != VK_IMAGE_VIEW_TYPE_2D && vt != VK_IMAGE_VIEW_TYPE_2D_ARRAY) return VK_NULL_HANDLE;
+    for (int i = 0; i < nfar; i++)
+        if (far[i].format == fmt && far[i].type == (int)vt) return far[i].view;
+    if (nfar >= (int)(sizeof far / sizeof far[0])) return VK_NULL_HANDLE;
+
+    VkImageAspectFlags all = aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
+    if (!(all & VK_IMAGE_ASPECT_DEPTH_BIT)) return VK_NULL_HANDLE;
+    const VkImageUsageFlags want = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImageUsageFlags usage = vk_usage_supported(fmt, want);
+    if ((usage & want) != want) return VK_NULL_HANDLE;
+
+    TexBackend *b = &far[nfar].backend;
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt,
+                            .extent = {1, 1, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
+    if (vk_create_image(&ci, &b->image, &b->mem) != VK_SUCCESS) return VK_NULL_HANDLE;
+
+    VkCommandBuffer cb = vk_upload_cmd();
+    vk_image_init_layout(cb, b->image, all);
+    VkClearDepthStencilValue clear = {1.0f, 0};
+    VkImageSubresourceRange range = {all, 0, 1, 0, 1};
+    vkCmdClearDepthStencilImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    vk_full_barrier(cb);
+
+    b->format = fmt;
+    b->width = b->height = b->depth = b->layers = b->levels = b->samples = 1;
+    b->aspect = all;
+    b->base_type = VK_IMAGE_VIEW_TYPE_2D;
+    b->gpu_owned = b->uploaded = true;
+    far[nfar].format = fmt;
+    far[nfar].type = (int)vt;
+    far[nfar].view = vk_image_view(b, vt, fmt, 0, 1, 0, 1, IDENTITY, VK_IMAGE_ASPECT_DEPTH_BIT);
+    if (far[nfar].view)
+        LOG("[vk] shadows off: shadow atlas sampled from a 1x1 far-depth view (format %d)\n", fmt);
+    return far[nfar++].view;
+}
+
 // ================================================================== samplers
 static VkCompareOp compare_op(uint32_t f) {
     switch (f) {

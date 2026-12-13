@@ -5740,6 +5740,17 @@ static int ps1_bias(void) {
 }
 static bool ps1_cutout;
 
+static bool shadow_far(const NvnTexture *t) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = getenv("MHGU_SHADOW_FAR");
+        on = !e || atoi(e) != 0;
+    }
+    const TexBackend *b = t ? t->backend : NULL;
+    return on && !config_live_shadows() && b && b->image && (b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) &&
+           b->shadow_off_gen == shadow_off_gen && b->shadow_off_image == b->image;
+}
+
 static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo *out) {
     ShaderTexture *stx = &si->tex[i];
     int slot = ((int)stx->handle_offset - 0x20) / 8;
@@ -5761,6 +5772,11 @@ static void texture_info(int stage, ShaderInfo *si, int i, VkDescriptorImageInfo
                                        kernel_current_thread_handle(), e);
             else
                 view = vk_view(g_fsr_on ? vk_fsr_map(texture, false) : texture, &e->view, e->has_view, false, stx->type);
+            if (shadow_far(texture)) {
+                TexBackend *ab = texture->backend;
+                VkImageView far_view = vk_far_depth_view(ab->format, ab->aspect, stx->type);
+                if (far_view) view = far_view, tb = NULL;
+            }
             for (int k = 0; k < nfeedback; k++)
                 if (texture == feedback_tex[k] && (stx->type == TEXTYPE_2D || stx->type == TEXTYPE_2D_ARRAY)) {
                     if (stx->type == TEXTYPE_2D_ARRAY) view = vk_dummy_view(TEXTYPE_2D_ARRAY);
@@ -6464,14 +6480,16 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 // quest, the village again - uncleared, their garbage putting the whole scene in shadow, dark (#165, as #88, #105). A new
 // atlas has a new TexBackend (0: not cleared), even where its NvnTexture's memory, or its image's handle, was another's.
 // And the same atlas again when its image was made anew. Shadows turned On then Off again: all of them cleared again.
+static uint32_t shadow_off_gen = 1;
 static bool shadow_skipped(void) {
-    static uint32_t off_gen = 1;
+    uint32_t off_gen;
     static bool was_on = true;
     if (config_live_shadows()) {
         was_on = true;
         return false;
     }
-    if (was_on) was_on = false, off_gen++;
+    if (was_on) was_on = false, shadow_off_gen++;
+    off_gen = shadow_off_gen;
     if (st.rt.ncolor) return false;
     NvnTexture *d = st.rt.depth;
     if (!d || (d->width < 512 && d->height < 512) || (d->width == g_render_size[0] && d->height == g_render_size[1])) return false;
