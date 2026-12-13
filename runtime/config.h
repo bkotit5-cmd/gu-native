@@ -232,6 +232,7 @@ typedef struct {
     int performance_monitor;  // [Application] PerformanceMonitor: low-overhead periodic performance summaries
     int fix_walk_cycle;       // [Graphics] FixWalkCycle: the village walk's root motion evened out as it loads (hle/walkcycle.c)
     int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
+    int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -407,7 +408,8 @@ int config_live_frame_gen(void);        // [Graphics] FrameGen (nvn/vulkan/frame
 int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: UPSCALE_* (nvn/vulkan/fsr.c, exec.c)
 float config_live_fsr1_sharpness(void); // [Display] FSR1Sharpness (nvn/vulkan/exec.c)
 void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1|2") as if saved, until the next save
-int config_live_grass(void);            // [Performance] Grass
+int config_live_grass(void);
+int config_live_near_leaves(void); // [Performance] NearLeaves: cutout foliage fade at the camera            // [Performance] Grass
 int config_live_effects(void);          // [Performance] Effects
 int config_live_reverb(void);           // [Audio] Reverb
 int config_live_ps1_filter(void);       // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c, fsr.c)

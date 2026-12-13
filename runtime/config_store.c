@@ -28,7 +28,7 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_fxaa_mode, live_smooth, live_discord, live_discord_hunter, live_binds[BINDS][BIND_KEYS],
                      live_touch, live_touch_hud, live_touch_show[TB_COUNT], live_touch_combo[TOUCH_COMBOS], live_touch_combo_pad[TOUCH_COMBOS], live_touch_cam, live_touch_opacity, live_lock_on = {1}, live_gyro_aim, live_gyro_sens, live_mouse_menus = {1},
                      live_touch_vibration = {1}, live_phone_rumble = {1}, live_show_stats, live_pause_bg = {1}, live_pause_menu = {1},
-                     live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_effects = {1}, live_reverb = {1},
+                     live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_near_leaves, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
                      live_reshade_hud_protect, live_performance_monitor, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
@@ -153,6 +153,7 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->upscale_sharp != saved.upscale_sharp) SDL_SetAtomicInt(&live_upscale_sharp, c->upscale_sharp);
     if (all || c->fsr1_sharpness != saved.fsr1_sharpness) set_float(&live_fsr1_sharp, c->fsr1_sharpness);
     if (all || c->grass != saved.grass) SDL_SetAtomicInt(&live_grass, c->grass);
+    if (all || c->near_leaves != saved.near_leaves) SDL_SetAtomicInt(&live_near_leaves, c->near_leaves);
     if (all || c->flex_cancel != saved.flex_cancel) SDL_SetAtomicInt(&live_flex_cancel, c->flex_cancel);
     if (all || c->sharpen_cancel != saved.sharpen_cancel) SDL_SetAtomicInt(&live_sharpen_cancel, c->sharpen_cancel);
     if (all || c->rewards_no_limit != saved.rewards_no_limit) SDL_SetAtomicInt(&live_rewards_no_limit, c->rewards_no_limit);
@@ -294,6 +295,7 @@ int config_live_frame_gen(void) { return SDL_GetAtomicInt(&live_frame_gen); }
 int config_live_upscale_sharp(void) { return SDL_GetAtomicInt(&live_upscale_sharp); }
 void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_FSR1 ? sharp : UPSCALE_SMOOTH); }
 int config_live_grass(void) { return SDL_GetAtomicInt(&live_grass); }
+int config_live_near_leaves(void) { return SDL_GetAtomicInt(&live_near_leaves); }
 int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }
 int config_live_reverb(void) { return SDL_GetAtomicInt(&live_reverb); }
 // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c and fsr.c read it each frame)
@@ -314,11 +316,12 @@ bool config_hud_preview(const Config *draft) {
 void config_hud_test(int shrink) { SDL_SetAtomicInt(&live_hud_shrink, shrink); }
 int config_live_online_notice(void) { return SDL_GetAtomicInt(&live_online_notice); }
 int config_live_lag_compensation(void) { return SDL_GetAtomicInt(&live_lag_compensation); }
-// (config.c: a test run's MHGU_SHADOWS, MHGU_BLOOM, MHGU_GRASS, MHGU_FPS_LIMIT, after the file: live, not saved)
+// (config.c: test-run overrides MHGU_SHADOWS, MHGU_BLOOM, MHGU_GRASS, MHGU_NEARLEAVES and MHGU_FPS_LIMIT)
 void config_live_test(const Config *c) {
     SDL_SetAtomicInt(&live_shadows, c->shadows);
     SDL_SetAtomicInt(&live_bloom, c->bloom);
     SDL_SetAtomicInt(&live_grass, c->grass);
+    SDL_SetAtomicInt(&live_near_leaves, c->near_leaves);
     SDL_SetAtomicInt(&live_effects, c->effects);
     set_float(&live_fps, (float)c->fps);
 }

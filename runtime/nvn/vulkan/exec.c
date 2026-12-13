@@ -3744,6 +3744,8 @@ static void save_glsl(const char *src, uint64_t addr, const char *suffix) {
 // The first time the filter is on, these programs are translated and built on the workers: the plain ones draw
 // meanwhile (draw()).
 #define PS1_GLSL 2
+#define NEAR_GLSL 3
+#define PS1_NEAR_GLSL 4
 #define PS1_GRID "vec2(120.0, 120.0)"  // (half the cells across each axis: the clip space's -1..1)
 
 static char *str_swap(char *s, const char *old, const char *with) {  // (the first `old` in s becomes `with`; s freed)
@@ -3835,12 +3837,62 @@ static char *ps1_fs(const char *src, uint32_t affine) {
     return r;
 }
 
+static bool glsl_ps1(uint8_t g) { return g == PS1_GLSL || g == PS1_NEAR_GLSL; }
+static bool glsl_near(uint8_t g) { return g == NEAR_GLSL || g == PS1_NEAR_GLSL; }
+
+#define NEAR_IN 90.0f
+#define NEAR_OUT 220.0f
+static char *near_fs(const char *src) {
+    static float in = -1.0f, out = NEAR_OUT;
+    if (in < 0.0f) {
+        in = NEAR_IN;
+        const char *e = getenv("MHGU_NEAR_LEAVES");
+        if (e) sscanf(e, "%f,%f", &in, &out);
+        if (!(in >= 0.0f)) in = NEAR_IN;
+        if (!(out > in)) out = in + 1.0f;
+    }
+    char fn[768];
+    const char *ring = getenv("MHGU_NEAR_LEAVES_RINGS");
+    if (ring && atof(ring) > 0.0) {
+        snprintf(fn, sizeof fn,
+                 "bool near_cut() {\n"
+                 "  if (abs(gl_FragCoord.w - 1.0) < 1e-6) return false;\n"
+                 "  return mod(floor(1.0 / gl_FragCoord.w / %.1f), 2.0) > 0.5;\n"
+                 "}\n"
+                 "void main() {\n"
+                 "  if (near_cut()) discard;\n",
+                 atof(ring));
+    } else {
+        snprintf(fn, sizeof fn,
+                 "bool near_cut() {\n"
+                 "  if (abs(gl_FragCoord.w - 1.0) < 1e-6) return false;\n"
+                 "  float d = 1.0 / gl_FragCoord.w;\n"
+                 "  if (d >= %.1f) return false;\n"
+                 "  if (d < %.1f) return true;\n"
+                 "  const float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
+                 "  ivec2 q = ivec2(gl_FragCoord.xy) & 3;\n"
+                 "  return (d - %.1f) * %.6f < m[q.y * 4 + q.x] + 0.5;\n"
+                 "}\n"
+                 "void main() {\n"
+                 "  if (near_cut()) discard;\n",
+                 out, in, in, 16.0f / (out - in));
+    }
+    char *r = strdup(src);
+    if (!r || !strstr(r, "void main() {\n")) {
+        static _Atomic int nlog;
+        if (atomic_fetch_add(&nlog, 1) < 1)
+            LOG("[nearleaves] fragment shader has no expected main(); using it unchanged\n");
+        return r;
+    }
+    return str_swap(r, "void main() {\n", fn);
+}
+
 static void compile_program(void *arg) {
     Prog *p = arg;
     uint64_t t0 = plat_now_ns();
     size_t nv = 0, nf = 0;
     char *ps1v = NULL, *ps1f = NULL;  // (the PS1 filter's variant, above)
-    if (p->vkey.glsl == PS1_GLSL) {
+    if (glsl_ps1(p->vkey.glsl)) {
         uint32_t affine = maxwell_ipa_fold && vk_ps1_part(PS1_AFFINE) ? ps1_texcoords(p->fi->msl) : 0;
         ps1v = vk_ps1_part(PS1_WOBBLE) ? ps1_vs(p->vi->msl, affine) : NULL;
         ps1f = ps1_fs(p->fi->msl, affine);
@@ -3850,7 +3902,8 @@ static void compile_program(void *arg) {
                 (unsigned long long)p->code[1], ps1v ? "on" : "not possible", affine);
     }
     uint32_t *sv = vk_glsl_to_spirv(ps1v ? ps1v : p->vi->msl, STAGE_VERTEX, "vs", &nv);
-    const char *fsrc = ps1f ? ps1f : p->fi->msl;
+    char *nearf = glsl_near(p->vkey.glsl) ? near_fs(ps1f ? ps1f : p->fi->msl) : NULL;
+    const char *fsrc = nearf ? nearf : ps1f ? ps1f : p->fi->msl;
     char *over = NULL;
     if (getenv("MHGU_GLSL_OVERRIDE")) {  // (debug) glsl_override/<code address>_fs.glsl replaces the translated shader
         char path[96];
@@ -3868,6 +3921,7 @@ static void compile_program(void *arg) {
     }
     uint32_t *sf = sv ? vk_glsl_to_spirv(fsrc, STAGE_FRAGMENT, "fs", &nf) : NULL;
     free(over);
+    free(nearf);
     free(ps1v);
     free(ps1f);
     if (!sv || !sf) { free(sv); free(sf); set_state(&p->state, 2, p->t_req); prewarm_pipelines(p); return; }
@@ -7924,6 +7978,25 @@ static void draw(CmdRec *r, bool indexed) {
         pv.glsl = pf.glsl = 1;
         Prog *plain = get_program(st.program, &pv, &pf);
         if (plain && atomic_load(&plain->state) == 1) pr = plain, vkey = pv, fkey = pf;
+    }
+    if (config_live_near_leaves() && !glsl_near(vkey.glsl) && ps1_world() &&
+        (fkey.alpha_func || st.ms[0xC] || (pr && pr->fi && pr->fi->uses_discard))) {
+        static uint64_t near_missing;
+        ShaderKey nv = vkey, nf = fkey;
+        nv.glsl = nf.glsl = vkey.glsl == PS1_GLSL ? PS1_NEAR_GLSL : NEAR_GLSL;
+        Prog *np = get_program(st.program, &nv, &nf);
+        int ns = np ? atomic_load(&np->state) : 2;
+        if (np && ns != 1 && ns != 2) near_missing = g_present_count + 1;
+        if (ns == 1 && !(near_missing && g_present_count + 1 - near_missing <= 1)) pr = np, vkey = nv, fkey = nf;
+        static uint64_t n_near, n_plain, since;
+        if (glsl_near(vkey.glsl)) n_near++;
+        else n_plain++;
+        if (!since) since = g_present_count;
+        if (g_present_count - since >= 600) {
+            LOG("[nearleaves] the last %llu frames: %llu cutout draws faded at the camera, %llu plain (variant not ready)\n",
+                (unsigned long long)(g_present_count - since), (unsigned long long)n_near, (unsigned long long)n_plain);
+            n_near = n_plain = 0, since = g_present_count;
+        }
     }
     if (ps1v) {  // (how much of the 3D world wobbles: every 600 frames, in the log)
         static uint64_t n_ps1, n_plain, since;

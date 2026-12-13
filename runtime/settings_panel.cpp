@@ -943,6 +943,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(shadows);
     SAME(bloom);
     SAME(grass);
+    SAME(near_leaves);
     SAME(effects);
     SAME(reverb);
     SAME(adreno_fix);
@@ -4320,6 +4321,12 @@ MENU_ENTRY("graphics", 40, rows_graphics_40, reset_graphics_40);
 void rows_graphics_50(std::vector<Row> &r) { add_bool(r, "grass", "Grass", &s.draft.grass, ini("Grass")); }
 void reset_graphics_50() { s.draft.grass = config_defaults().grass; }
 MENU_ENTRY("graphics", 50, rows_graphics_50, reset_graphics_50);
+void rows_graphics_55(std::vector<Row> &r) {
+    add_bool(r, "nearleaves", "Fade leaves at the camera", &s.draft.near_leaves, ini("NearLeaves"));
+    r.back().help = tr("Leaves, ferns and cutout plants right in front of the camera fade away. Off: drawn as always.");
+}
+void reset_graphics_55() { s.draft.near_leaves = config_defaults().near_leaves; }
+MENU_ENTRY("graphics", 55, rows_graphics_55, reset_graphics_55);
 void rows_graphics_60(std::vector<Row> &r) {
     number(r, "volume", "Volume", &s.draft.volume, (int)lo("Volume"), (int)hi("Volume"), 1, ini("Volume"));
     r.back().value = std::to_string(s.draft.volume) + "%";
@@ -5891,6 +5898,8 @@ const PhoneHelp PHONE_HELP[] = {
      "Las sombras de cazadores, monstruos y escenario. Apagadas: un poco más rápido en un teléfono débil."},
     {"Grass", "The grass fields of the maps, as the tall grass of the Marshland's area 8. Off: faster where there is a lot of it on a weak phone. The plants that are part of a map's ground stay.",
      "Los pastizales de los mapas, como el pasto alto de la zona 8 del Pantano. Apagado: más rápido donde hay mucho, en un teléfono débil. Las plantas que son parte del suelo del mapa quedan."},
+    {"NearLeaves", "Leaves, ferns and cutout plants close to the camera fade away. This can reduce overdraw when the camera is inside dense foliage. Off: drawn as always.",
+     "Las hojas, helechos y plantas con transparencia cerca de la cámara se desvanecen. Esto puede reducir el exceso de dibujo cuando la cámara está entre mucha vegetación. Apagado: se dibujan como siempre."},
     {"AdrenoFix", "Some Adreno drivers repeat the 3D picture in a grid at a low 3D resolution: Auto keeps 2x MSAA there. If the picture looks dark or flickers, or for more speed, choose Off.",
      "Algunos drivers de Adreno repiten la imagen 3D en grilla con una resolución 3D baja: Auto deja MSAA 2x en ese caso. Si la imagen se ve oscura o parpadea, o para ganar velocidad, elige Off."},
     {"LockOn", "Tap the Lock-on button on the screen (a controller: click the right stick; hold it with Control Type 3, where the click changes the target) and the camera keeps turning to the monster, the one the Target Cam chose or the nearest large one, until you tap it again. The target button changes the monster. Bows and bowguns fire at it from a normal stance; your own aim, crouching fire and the styles' moves are left to you. Turning the camera yourself pauses it for a moment.",

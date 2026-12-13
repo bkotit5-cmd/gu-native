@@ -339,6 +339,10 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "Grass = On\n"
     "\n"
+    "; Leaves, ferns and other cutout plants very close to the camera fade away. Off: drawn as always\n"
+    "; Default: Off\n"
+    "NearLeaves = Off\n"
+    "\n"
     "; The game's particle effects: hits, sparks, fire, breath, dust, rain. Off: faster on a weak GPU, but the effects\n"
     "; that warn of a monster's attack go too\n"
     "; Default: On\n"
@@ -1050,6 +1054,7 @@ const ConfigSetting g_settings[] = {
      ERR_MISC},
     ON_OFF("Performance", "Shadows", shadows, false),
     ON_OFF("Performance", "Grass", grass, false),
+    ON_OFF("Performance", "NearLeaves", near_leaves, false),
     ON_OFF("Performance", "Effects", effects, false),
     ON_OFF("Performance", "Bloom", bloom, false),
     {"Performance", "AdrenoFix", SET_CHOICE, F(adreno_fix), 0, 0, 0, "Auto,Off", NULL, true, ERR_MISC},
@@ -1810,6 +1815,7 @@ void config_load(void) {
     if ((e = getenv("MHGU_LOWEND"))) g_config.low_end = atoi(e) < 0 ? 0 : atoi(e) > LOW_END_BRICK ? LOW_END_BRICK : atoi(e);
     if ((e = getenv("MHGU_BLOOM"))) g_config.bloom = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_GRASS"))) g_config.grass = atoi(e) != 0, config_live_test(&g_config);
+    if ((e = getenv("MHGU_NEARLEAVES"))) g_config.near_leaves = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_EFFECTS"))) g_config.effects = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_FPS_LIMIT")) && atoi(e) >= FPS_MIN && atoi(e) <= FPS_MAX) g_config.fps = atoi(e), config_live_test(&g_config);
     if ((e = getenv("MHGU_SCALE")) && atoi(e) >= 10 && atoi(e) <= 100) g_config.render_scale = atoi(e);
