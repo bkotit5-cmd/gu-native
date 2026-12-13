@@ -293,7 +293,7 @@ int config_live_shadows(void) { return SDL_GetAtomicInt(&live_shadows); }
 int config_live_bloom(void) { return SDL_GetAtomicInt(&live_bloom); }
 int config_live_frame_gen(void) { return SDL_GetAtomicInt(&live_frame_gen); }
 int config_live_upscale_sharp(void) { return SDL_GetAtomicInt(&live_upscale_sharp); }
-void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_SGSR1 ? sharp : UPSCALE_SMOOTH); }
+void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_FSR1 ? sharp : UPSCALE_SMOOTH); }
 int config_live_grass(void) { return SDL_GetAtomicInt(&live_grass); }
 int config_live_near_leaves(void) { return SDL_GetAtomicInt(&live_near_leaves); }
 int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }
@@ -348,10 +348,7 @@ bool config_confirm_exit(void) { return SDL_GetAtomicInt(&confirm_exit) != 0; }
 bool config_restart_required(const Config *c) {
     if (!runtime_ready) return false;
 #ifdef __ANDROID__
-    if (!c->low_end && !c->fsr &&
-        (UPSCALE_REBUILDS(c->upscale_sharp) || UPSCALE_REBUILDS(startup.upscale_sharp)) &&
-        c->upscale_sharp != startup.upscale_sharp)
-        return true;
+    if (!c->low_end && !c->fsr && (c->upscale_sharp == UPSCALE_FSR1) != (startup.upscale_sharp == UPSCALE_FSR1)) return true;
 #endif
     if (c->hp.quests < 0 || c->hp.quests > HP_QUESTS_MAX) return true;
     for (int i = 0; i < g_nsettings; i++) {
