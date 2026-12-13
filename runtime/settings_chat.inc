@@ -108,71 +108,20 @@ void chat_key_rows(std::vector<Row> &r) {
                        "Global, como una línea que se usa con un toque. Con el mismo servidor y clave, se ven las salas entre "
                        "ustedes. Genera una clave en la fila de la clave.");
 }
-// A key from a line of the chat: save it immediately so the next Gathering Hall search uses it. If the file cannot be
-// written, keep it in the draft and open Multiplayer so the user can still save it manually.
+// A key from a line of the chat: in the draft (Save keeps it), on the Multiplayer page
 void chat_use_share(const chat::Line &l) {
-    if (!chat::share_usable(l)) return;
-    Config c = config_editable();
-    SDL_strlcpy(c.ldn_key, l.share_b.c_str(), sizeof c.ldn_key);
-    if (!l.share_a.empty()) SDL_strlcpy(c.ldn_server, l.share_a.c_str(), sizeof c.ldn_server);
-    char error[512];
-    SDL_strlcpy(s.draft.ldn_key, c.ldn_key, sizeof s.draft.ldn_key);
-    SDL_strlcpy(s.draft.ldn_server, c.ldn_server, sizeof s.draft.ldn_server);
-    SDL_strlcpy(s.saved.ldn_key, c.ldn_key, sizeof s.saved.ldn_key);
-    SDL_strlcpy(s.saved.ldn_server, c.ldn_server, sizeof s.saved.ldn_server);
-    if (config_save(&c, error, sizeof error)) {
-        fprintf(stderr, "[settings] a matchmaking key from the chat was saved (hub server %s)\n",
-                c.ldn_server[0] ? c.ldn_server : "the default");
-        overlay_notice(cs("Matchmaking key", "Clave de emparejamiento"),
-                       cs("Set from the chat and saved. Search for hubs at the Gathering Hall: those with this key show.",
-                          "Puesta desde el chat y guardada. Busca salas en el Salón de reuniones: salen las que tienen esta clave."));
-        return;
-    }
-    fprintf(stderr, "[settings] a matchmaking key from the chat could not be saved: %s\n", error);
-    for (int i = 0; i < g_nsettings; i++)
-        if (!config_valid(&g_settings[i], &c)) {
-            fprintf(stderr, "[settings] invalid setting while saving chat key: [%s] %s\n",
-                    g_settings[i].section, g_settings[i].key);
-            break;
-        }
-    Config saved = config_editable();
-    SDL_strlcpy(s.saved.ldn_key, saved.ldn_key, sizeof s.saved.ldn_key);
-    SDL_strlcpy(s.saved.ldn_server, saved.ldn_server, sizeof s.saved.ldn_server);
-    first_page(3);
+    if (l.share != chat::SHARE_KEY) return;
+    SDL_strlcpy(s.draft.ldn_key, l.share_b.c_str(), sizeof s.draft.ldn_key);
+    if (!l.share_a.empty()) SDL_strlcpy(s.draft.ldn_server, l.share_a.c_str(), sizeof s.draft.ldn_server);
+    first_page(3);  // (Multiplayer: page_ids)
     focus("key");
     overlay_notice(cs("Matchmaking key", "Clave de emparejamiento"),
-                   cs("Set from the chat, but it could not be saved. Save it on Multiplayer to keep it.",
-                      "Puesta desde el chat, pero no se pudo guardar. Guárdala en Multijugador para conservarla."));
+                   cs("Set from the chat: Save to keep it. Then the hubs with this key show in the game's search.",
+                      "Puesta desde el chat: Guarda para conservarla. Así las salas con esta clave salen en la búsqueda del juego."));
 }
 
 // The hub's chat: a switch of its own, off as it comes (1.0). On, the hub's lines come here and over the game, and in a
 // hub the chat button shows; off, the port's chat takes no part in the hub (its lines are passed on unread)
-// Invite a friend or the General/Global chat to the hubs using the saved server and key.
-void chat_invite_row(std::vector<Row> &r) {
-    const std::string key = s.saved.ldn_key;
-    char server[sizeof s.saved.ldn_server];
-    const std::string at =
-        ldn_server_name(s.saved.ldn_server, server, sizeof server) ? std::string(server) : std::string();
-    action(r, "chat.invite", cs("Invite to your hubs", "Invitar a tus salas"),
-           [key, at]() {
-               if (!chat::enabled()) {
-                   chat_turn_on();
-                   return;
-               }
-               chat_share(chat::SHARE_KEY, at, key);
-           },
-           !key.empty() && !at.empty());
-    r.back().help = !key.empty() && !at.empty()
-                        ? cs("Sends your saved hub server and matchmaking key to a friend online, General or Global. They can use "
-                             "the received line with one tap; then your hubs appear in their Gathering Hall search.",
-                             "Envía tu servidor de salas y clave guardados a un amigo en línea, General o Global. Puede usar la "
-                             "línea recibida con un toque; así tus salas aparecen en su búsqueda del Salón de reuniones.")
-                        : cs("First generate a matchmaking key in Multiplayer and save it. Then only people you invite can find "
-                             "your hubs on that server.",
-                             "Primero genera una clave de emparejamiento en Multijugador y guárdala. Así solo las personas "
-                             "invitadas podrán encontrar tus salas en ese servidor.");
-}
-
 void chat_hub_row(std::vector<Row> &r) {
     Row row;
     row.id = "chat.hub", row.title = chat::hub_chat_name();
@@ -293,7 +242,7 @@ void chat_page_rows(std::vector<Row> &r) {
             if (g_chat == chat::GLOBAL && !l.game.empty()) n.who += l.game == "mh4u" ? "  (MH4U)" : "  (MHGU)";
             n.who_mine = l.mine;
         }
-        if (chat::share_usable(l)) {
+        if (l.share == chat::SHARE_KEY && !l.mine) {
             chat::Line copy = l;
             action(r, "chat.use." + std::to_string(l.serial), cs("Use this key", "Usar esta clave"), [copy]() { chat_use_share(copy); });
         }
@@ -342,7 +291,6 @@ void chat_page_rows(std::vector<Row> &r) {
         for (const chat::Person &p : people) on += p.is_friend && p.online;
         r.back().value = fmt("%d %s", on, cs("online", "en línea"));
     }
-    chat_invite_row(r);
     header(r, "chat.options", cs("Options", "Opciones"));
     add_choice(r, "chat.overlay", cs("Lines over the game", "Líneas sobre el juego"), chat::overlay(),
                {cs("Off", "Apagado"), cs("Hub and friends", "Sala y amigos"), cs("All", "Todos")},
