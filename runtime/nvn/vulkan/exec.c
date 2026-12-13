@@ -5794,6 +5794,8 @@ static int ps1_bias(void) {
 }
 static bool ps1_cutout;
 
+static uint32_t shadow_off_gen = 1;
+
 static bool shadow_far(const NvnTexture *t) {
     static int on = -1;
     if (on < 0) {
@@ -6534,7 +6536,6 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 // quest, the village again - uncleared, their garbage putting the whole scene in shadow, dark (#165, as #88, #105). A new
 // atlas has a new TexBackend (0: not cleared), even where its NvnTexture's memory, or its image's handle, was another's.
 // And the same atlas again when its image was made anew. Shadows turned On then Off again: all of them cleared again.
-static uint32_t shadow_off_gen = 1;
 static bool shadow_skipped(void) {
     uint32_t off_gen;
     static bool was_on = true;
