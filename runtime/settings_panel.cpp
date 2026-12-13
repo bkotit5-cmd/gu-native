@@ -4230,7 +4230,7 @@ MENU_ENTRY("graphics", 30, rows_graphics_30, reset_graphics_30);
 // exec.c vk_present_draw: a picture with its HUD in it). FSR rebuilds the picture itself: none there
 void rows_graphics_35(std::vector<Row> &r) {
     add_choice(r, "upscale", en_es("Upscale filter", "Filtro de escalado"), s.draft.upscale_sharp,
-               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)"), "FSR 1", "SGSR 1"},
+               {en_es("Smooth", "Suave"), en_es("Sharp (nearest)", "Nítido (vecino más cercano)"), "FSR 1"},
                [](int v) { s.draft.upscale_sharp = v; }, ini("UpscaleFilter"));
     Row &row = r.back();
     // (the 3D resolution's row isn't there either: FSRQuality sets the size. Where FSR can't run, g_fsr_unavailable, its
@@ -4241,7 +4241,7 @@ void rows_graphics_35(std::vector<Row> &r) {
     }
 #ifdef __ANDROID__
     if (!s.draft.low_end && !s.draft.fsr)
-        row.cold = UPSCALE_REBUILDS(s.draft.upscale_sharp) || UPSCALE_REBUILDS(s.saved.upscale_sharp);
+        row.cold = s.draft.upscale_sharp == UPSCALE_FSR1 || s.saved.upscale_sharp == UPSCALE_FSR1;
 #endif
 #ifdef __ANDROID__
     row.help = en_es(
@@ -4280,20 +4280,13 @@ void rows_graphics_35(std::vector<Row> &r) {
     if (s.draft.upscale_sharp == UPSCALE_FSR1) {
         row.help = en_es("AMD FSR 1 (EASU + RCAS) reconstructs the smaller 3D image before displaying it at full size. Use the separate FSR 1 sharpness control below. This is a spatial upscaler, not FSR 3.1 frame reconstruction.",
                          "AMD FSR 1 (EASU + RCAS) reconstruye la imagen 3D más pequeña antes de mostrarla a tamaño completo. Usa el control de nitidez de FSR 1 de abajo. Es un escalador espacial, no la reconstrucción temporal de FSR 3.1.");
-    } else if (s.draft.upscale_sharp == UPSCALE_SGSR1) {
-        row.help = en_es("Snapdragon Game Super Resolution 1 (SGSR 1) is a single-pass spatial upscaler with a separate sharpness control below. Speed and image quality depend on the GPU and driver; it is optional and does not change render resolution.",
-                         "Snapdragon Game Super Resolution 1 (SGSR 1) es un escalador espacial de una sola pasada con un control de nitidez aparte. La velocidad y la calidad dependen de la GPU y del controlador; es opcional y no cambia la resolución de renderizado.");
     }
-    if ((s.draft.upscale_sharp == UPSCALE_FSR1 || s.draft.upscale_sharp == UPSCALE_SGSR1) && row.enabled) {
-        const bool sgsr = s.draft.upscale_sharp == UPSCALE_SGSR1;
-        number(r, "upscale.fsr1sharp", sgsr ? std::string("SGSR 1 sharpness") : en_es("FSR 1 sharpness", "Nitidez de FSR 1"),
-               &s.draft.fsr1_sharpness, lo("FSR1Sharpness"), hi("FSR1Sharpness"), .05f, ini("FSR1Sharpness"));
+    if (s.draft.upscale_sharp == UPSCALE_FSR1 && row.enabled) {
+        number(r, "upscale.fsr1sharp", en_es("FSR 1 sharpness", "Nitidez de FSR 1"), &s.draft.fsr1_sharpness,
+               lo("FSR1Sharpness"), hi("FSR1Sharpness"), .05f, ini("FSR1Sharpness"));
         r.back().value = std::to_string((int)std::lround(s.draft.fsr1_sharpness * 100)) + " %";
-        r.back().help = sgsr
-            ? en_es("How much SGSR 1 sharpens the image as it scales up: 0% least, 100% most. Live.",
-                    "Cuánto afila SGSR 1 la imagen al agrandarla: 0% lo menos, 100% lo máximo. En vivo.")
-            : en_es("How much FSR 1 sharpens the 3D picture after scaling it up: 0% not at all, 100% the most. Live.",
-                    "Cuánto afila FSR 1 la imagen 3D después de agrandarla: 0% nada, 100% lo máximo. En vivo.");
+        r.back().help = en_es("How much FSR 1 sharpens the 3D picture after scaling it up: 0% not at all, 100% the most. Live.",
+                              "Cuánto afila FSR 1 la imagen 3D después de agrandarla: 0% nada, 100% lo máximo. En vivo.");
     }
 }
 void reset_graphics_35() {
