@@ -707,13 +707,8 @@ static void draw_plate(const std::string &title, const std::string &text, float 
     // along its top and bottom, Blue and Gold a panel with a bar at its left
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
-        float line = 2 * scale;
-        dl->AddRectFilled(p0, p1, color(50 / 255.f, 25 / 255.f, 24 / 255.f, .93f));
-        dl->AddRect(p0, p1, color(0, 0, 0, 1), 0, 0, 2 * scale);
-        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), color(176 / 255.f, 34 / 255.f, 30 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), color(80 / 255.f, 142 / 255.f, 54 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), color(80 / 255.f, 142 / 255.f, 54 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, color(176 / 255.f, 34 / 255.f, 30 / 255.f, 1));
+        // (glass: translucent grey, rounded, no edge and no rules)
+        dl->AddRectFilled(p0, p1, color(52 / 255.f, 54 / 255.f, 58 / 255.f, .78f), 8 * scale);
     } else if (theme == THEME_GOLD) {
         dl->AddRectFilled(p0, p1, color(34 / 255.f, 25 / 255.f, 19 / 255.f, .94f), 6 * scale);
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), color(213 / 255.f, 162 / 255.f, 79 / 255.f, 1), 6 * scale,
@@ -723,8 +718,10 @@ static void draw_plate(const std::string &title, const std::string &text, float 
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), color(1, .72f, .3f, 1), 6 * scale, ImDrawFlags_RoundCornersLeft);
     }
     ImVec2 at_text(p0.x + bar + pad, p0.y + pad);
-    dl->AddText(font, size, at_text, color(1, .8f, .45f, 1), title.c_str(), nullptr, wrap);
-    ImVec4 ink = theme == THEME_BLUE ? ImVec4(.96f, .97f, 1, 1) : ImVec4(242 / 255.f, 216 / 255.f, 170 / 255.f, 1);
+    dl->AddText(font, size, at_text, theme == THEME_HUNTER ? color(1, 1, 1, 1) : color(1, .8f, .45f, 1), title.c_str(), nullptr, wrap);
+    ImVec4 ink = theme == THEME_HUNTER ? ImVec4(.93f, .94f, .95f, 1)
+                                         : theme == THEME_BLUE ? ImVec4(.96f, .97f, 1, 1)
+                                                               : ImVec4(242 / 255.f, 216 / 255.f, 170 / 255.f, 1);
     dl->AddText(font, size, ImVec2(at_text.x, at_text.y + ts.y + gap), color(ink.x, ink.y, ink.z, 1), text.c_str(), nullptr, wrap);
 }
 
@@ -749,20 +746,16 @@ static void draw_chat(const char *line, uint64_t now, float scale) {
     // with a bar at its left, Hunter the game's window with a red and green rule along its top and bottom
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
-        float line = 2 * scale;
-        dl->AddRectFilled(p0, p1, IM_COL32(50, 25, 24, 236));
-        dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 255), 0, 0, 2 * scale);
-        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), IM_COL32(176, 34, 30, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), IM_COL32(80, 142, 54, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), IM_COL32(80, 142, 54, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, IM_COL32(176, 34, 30, 255));
+        dl->AddRectFilled(p0, p1, IM_COL32(52, 54, 58, 200), 8 * scale);  // (glass: no edge, no rules)
     } else {
         bool gold = theme == THEME_GOLD;
         dl->AddRectFilled(p0, p1, gold ? IM_COL32(34, 25, 19, 240) : IM_COL32(6, 10, 17, 235), 6 * scale);
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), gold ? IM_COL32(213, 162, 79, 255) : IM_COL32(111, 216, 255, 255),
                           6 * scale, ImDrawFlags_RoundCornersLeft);
     }
-    ImU32 ink = theme == THEME_GOLD ? IM_COL32(242, 216, 170, 255) : IM_COL32(244, 247, 252, 255);
+    ImU32 ink = theme == THEME_HUNTER ? IM_COL32(230, 232, 235, 255)
+                                      : theme == THEME_GOLD ? IM_COL32(242, 216, 170, 255)
+                                                            : IM_COL32(244, 247, 252, 255);
     dl->AddText(font, size, ImVec2(p0.x + bar + pad, p0.y + pad), ink, text.c_str(), nullptr, wrap);
 }
 

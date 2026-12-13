@@ -274,12 +274,12 @@ const Theme &theme() {
                                IM_COL32(240, 240, 240, 255), IM_COL32(175, 175, 175, 255), IM_COL32(125, 125, 125, 255),
                                IM_COL32(220, 220, 220, 255), IM_COL32(130, 130, 130, 90), IM_COL32(26, 26, 26, 252),
                                true, 6.f};
-    static const Theme hunter = {IM_COL32(12, 12, 12, 236), IM_COL32(245, 245, 245, 255), IM_COL32(0, 0, 0, 0),
+    static const Theme hunter = {IM_COL32(52, 54, 58, 190), IM_COL32(245, 245, 245, 255), IM_COL32(0, 0, 0, 0),
                                  IM_COL32(255, 255, 255, 22), IM_COL32(145, 145, 145, 235), IM_COL32(0, 0, 0, 0),
                                  IM_COL32(0, 0, 0, 0), IM_COL32(230, 230, 230, 255), IM_COL32(255, 255, 255, 255),
                                  IM_COL32(245, 245, 245, 255), IM_COL32(195, 195, 195, 255), IM_COL32(135, 135, 135, 255),
-                                 IM_COL32(225, 225, 225, 255), IM_COL32(100, 100, 100, 255), IM_COL32(18, 18, 18, 250),
-                                 false, 0.f, true, IM_COL32(35, 35, 35, 255)};
+                                 IM_COL32(225, 225, 225, 255), IM_COL32(100, 100, 100, 255), IM_COL32(50, 52, 56, 225),
+                                 false, 0.f, true, IM_COL32(255, 255, 255, 16)};
     return s.draft.menu_theme == THEME_BLUE ? blue : s.draft.menu_theme == THEME_HUNTER ? hunter : gold;
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
@@ -424,10 +424,10 @@ struct Look {
 Look touch_look() {
     const Theme &t = theme();
     if (t.game)
-        return {IM_COL32(14, 14, 14, 235), IM_COL32(180, 180, 180, 255), IM_COL32(245, 245, 245, 255),
-                IM_COL32(84, 84, 84, 255), IM_COL32(255, 255, 255, 255), IM_COL32(205, 205, 205, 255),
-                IM_COL32(255, 255, 255, 255), IM_COL32(190, 190, 190, 240), IM_COL32(95, 95, 95, 225),
-                IM_COL32(28, 28, 28, 255)};
+        return {IM_COL32(255, 255, 255, 26), IM_COL32(255, 255, 255, 60), IM_COL32(235, 235, 235, 255),
+                IM_COL32(255, 255, 255, 60), IM_COL32(255, 255, 255, 255), IM_COL32(205, 205, 205, 255),
+                IM_COL32(255, 255, 255, 255), IM_COL32(255, 255, 255, 78), IM_COL32(255, 255, 255, 40),
+                IM_COL32(255, 255, 255, 16)};
     return {t.popup, t.divider | IM_COL32_A_MASK, t.accent, fade(t.accent, .35f), t.text, t.text_dim, t.accent_bright,
             fade(t.accent, .55f), fade(t.accent, .25f), t.popup};
 }
@@ -452,22 +452,50 @@ ImFont *title_font() {
     ImGuiIO &io = ImGui::GetIO();
     return io.Fonts->Fonts.Size > 1 ? io.Fonts->Fonts[1] : ImGui::GetFont();
 }
-// A finger's button: a dark square plate with an edge and a rule inside (the touch controls' discs, made square), gold
-// studs on its corners (Hunter); lit while held, faded while it does nothing
+// The menu's glass: no outlines anywhere, only translucent grey fills with rounded corners. glass_radius: the window's
+// (and the header's top corners'); glass_round: a plate's, never more than a third of its height
+float glass_radius(float H) { return std::max(8.f, H * .022f); }
+float glass_round(const ImRect &r, float line) { return std::min(line * 3.5f, r.GetHeight() * .3f); }
+// A finger's button: a rounded plate of frosted grey, a little lighter at its top, no edge; lighter while held, faded
+// while it does nothing
 void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled) {
     const Look k = touch_look();
-    float a = enabled ? 1.f : .45f, in = line * 1.8f;
-    dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Max.y + line), fade(IM_COL32(0, 0, 0, 110), a));
-    dl->AddRectFilled(r.Min, r.Max, fade(held ? k.lit : k.plate, a));
-    dl->AddRect(r.Min, r.Max, fade(k.edge, a), 0, 0, line);
-    dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in), fade(k.rule, a * .7f), 0, 0,
-                std::max(1.f, line * .45f));
-    if (theme().game)
-        for (ImVec2 c : {r.Min, ImVec2(r.Max.x, r.Min.y), ImVec2(r.Min.x, r.Max.y), r.Max})
-            diamond(dl, c, line * 1.5f, fade(k.rule, a));
+    if (!theme().game) {
+        float a = enabled ? 1.f : .45f, in = line * 1.8f;
+        dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Max.y + line),
+                          fade(IM_COL32(0, 0, 0, 110), a));
+        dl->AddRectFilled(r.Min, r.Max, fade(held ? k.lit : k.plate, a));
+        dl->AddRect(r.Min, r.Max, fade(k.edge, a), 0, 0, line);
+        dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in),
+                    fade(k.rule, a * .7f), 0, 0, std::max(1.f, line * .45f));
+        if (held)
+            dl->AddRect(ImVec2(r.Min.x - line, r.Min.y - line), ImVec2(r.Max.x + line, r.Max.y + line),
+                        fade(k.glow, .7f), 0, 0, line);
+        return;
+    }
+    float a = enabled ? 1.f : .45f, rd = glass_round(r, line);
+    dl->AddRectFilled(r.Min, r.Max,
+                      fade(held ? IM_COL32(255, 255, 255, 62) : IM_COL32(255, 255, 255, 26), a), rd);
+    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f),
+                      fade(IM_COL32(255, 255, 255, 10), a), rd, ImDrawFlags_RoundCornersTop);
+}
+// The picked row, tab or tile: a lighter pane of the glass (lighter still at its top and while held), no edge
+void lit_glass(ImDrawList *dl, const ImRect &r, float line, bool held, float edge = .7f,
+                float normal_alpha = .85f, bool held_fill = false, bool blue_held = true) {
+    const Look k = touch_look();
+    if (!theme().game) {
+        dl->AddRectFilledMultiColor(r.Min, r.Max, k.bar0, k.bar1, k.bar1, k.bar0);
+        dl->AddRect(r.Min, r.Max, fade(k.glow, blue_held && held ? 1.f : normal_alpha), 0, 0, line * edge);
+        if (held_fill && held)
+            dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 255, 255, 40));
+        return;
+    }
+    float rd = glass_round(r, line);
+    dl->AddRectFilled(r.Min, r.Max, k.bar1, rd);
+    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f),
+                      fade(k.bar0, .4f), rd, ImDrawFlags_RoundCornersTop);
     if (held)
-        dl->AddRect(ImVec2(r.Min.x - line, r.Min.y - line), ImVec2(r.Max.x + line, r.Max.y + line), fade(k.glow, .7f), 0,
-                    0, line);
+        dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 255, 255, 34), rd);
 }
 // The glyphs on the phone's buttons: an arrow (dir -1: back), a cross (close), - and +
 void chevron(ImDrawList *dl, ImVec2 c, float r, int dir, ImU32 col, float thick) {
@@ -573,13 +601,24 @@ void open_discord() {
 void switch_mark(ImDrawList *dl, const ImRect &r, bool on) {
     const Look k = touch_look();
     float line = s.m.line, in = line * 1.3f, side = r.GetHeight() - in * 2;
-    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(238, 238, 238, 255) : IM_COL32(18, 18, 18, 230));
-    dl->AddRect(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 255) : k.edge, 0, 0, line * .7f);
+    if (!theme().game) {
+        dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(238, 238, 238, 255) : IM_COL32(18, 18, 18, 230));
+        dl->AddRect(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 255) : k.edge, 0, 0, line * .7f);
+        float x_old = on ? r.Max.x - in - side : r.Min.x + in;
+        ImRect knob_old(x_old, r.Min.y + in, x_old + side, r.Max.y - in);
+        dl->AddRectFilled(knob_old.Min, knob_old.Max,
+                          on ? IM_COL32(12, 12, 12, 255) : IM_COL32(165, 165, 165, 255));
+        dl->AddRect(knob_old.Min, knob_old.Max, IM_COL32(0, 0, 0, 170), 0, 0, std::max(1.f, line * .4f));
+        diamond(dl, knob_old.GetCenter(), side * .2f,
+                on ? IM_COL32(255, 255, 255, 255) : IM_COL32(12, 12, 12, 255));
+        return;
+    }
+    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 205) : IM_COL32(255, 255, 255, 42),
+                      r.GetHeight() * .5f);
     float x = on ? r.Max.x - in - side : r.Min.x + in;
     ImRect knob(x, r.Min.y + in, x + side, r.Max.y - in);
-    dl->AddRectFilled(knob.Min, knob.Max, on ? IM_COL32(12, 12, 12, 255) : IM_COL32(165, 165, 165, 255));
-    dl->AddRect(knob.Min, knob.Max, IM_COL32(0, 0, 0, 170), 0, 0, std::max(1.f, line * .4f));
-    diamond(dl, knob.GetCenter(), side * .2f, on ? IM_COL32(255, 255, 255, 255) : IM_COL32(12, 12, 12, 255));
+    dl->AddCircleFilled(knob.GetCenter(), side * .5f,
+                        on ? IM_COL32(52, 54, 58, 255) : IM_COL32(255, 255, 255, 175));
 }
 // The sections' marks in the column at the left (the MH4U port's the same), drawn as lines in col at c, about size
 // across: a controller, an eye, two crossed swords, two hunters, the smithy's hammer, a cog and a scroll
@@ -649,15 +688,22 @@ void section_icon(ImDrawList *dl, int section, ImVec2 c, float size, ImU32 col) 
 // titles' serif; lit while its help is open
 void help_seal(ImDrawList *dl, ImVec2 c, float r, bool open, bool held) {
     const Look k = touch_look();
-    float line = std::max(1.5f, s.m.line * .8f);
-    dl->AddCircleFilled(ImVec2(c.x, c.y + line), r, IM_COL32(0, 0, 0, 110));
-    dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
-    dl->AddCircle(c, r, k.edge, 0, line);
-    dl->AddCircle(c, r - line * 1.7f, fade(k.rule, open ? .9f : .55f), 0, std::max(1.f, line * .5f));
+    if (!theme().game) {
+        float line = std::max(1.5f, s.m.line * .8f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y + line), r, IM_COL32(0, 0, 0, 110));
+        dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
+        dl->AddCircle(c, r, k.edge, 0, line);
+        dl->AddCircle(c, r - line * 1.7f, fade(k.rule, open ? .9f : .55f), 0, std::max(1.f, line * .5f));
+    } else {
+        dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
+    }
     ImFont *tf = title_font();
     float size = std::floor(r * 1.25f);
     ImVec2 ts = tf->CalcTextSizeA(size, FLT_MAX, 0, "?");
-    shadow_text(dl, tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
+    if (theme().game)
+        dl->AddText(tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
+    else
+        shadow_text(dl, tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
 }
 // A controller's button in the guide strip at the foot of the phone's menu, as the touch controls draw theirs (the MH4U
 // port's): a dark disc with a bronze rim and the controller's own letter or shape (physical: 0 south, 1 east, 2 west,
@@ -681,15 +727,17 @@ void guide_button(ImDrawList *dl, ImVec2 p, float size, int physical, bool shoul
         const char *name = layout == 0 ? (right ? "RB" : "LB") : layout == 1 ? (right ? "R" : "L") : (right ? "R1" : "L1");
         ImVec2 a(p.x, p.y + size * .14f), b(p.x + size * 1.5f, p.y + size * .86f);
         dl->AddRectFilled(a, b, k.plate, size * .3f);
-        dl->AddRect(a, b, k.edge, size * .3f, 0, line);
+        if (!theme().game) dl->AddRect(a, b, k.edge, size * .3f, 0, line);
         ImVec2 ts = font->CalcTextSizeA(text, FLT_MAX, 0, name);
         shadow_text(dl, font, text, ImVec2((a.x + b.x - ts.x) * .5f, (a.y + b.y - ts.y) * .5f), k.ink, name);
         return;
     }
     ImVec2 c(p.x + size * .5f, p.y + size * .5f);
     dl->AddCircleFilled(c, size * .48f, k.plate);
-    dl->AddCircle(c, size * .48f, k.edge, 0, line);
-    dl->AddCircle(c, size * .48f - line * 1.6f, fade(k.rule, .5f), 0, line * .6f);
+    if (!theme().game) {
+        dl->AddCircle(c, size * .48f, k.edge, 0, line);
+        dl->AddCircle(c, size * .48f - line * 1.6f, fade(k.rule, .5f), 0, line * .6f);
+    }
     if (layout == 2) {  // (PlayStation: its shapes, in the rule's gold)
         float r = size * .2f, t = std::max(1.5f, line * .9f);
         if (physical == 0) dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), k.rule, t), dl->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), k.rule, t);
@@ -6170,18 +6218,19 @@ void touch_row(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
     if (plated && !lit)
         plate(dl, rect, line * .8f, held, r.enabled);
     if (lit) {
-        dl->AddRectFilledMultiColor(rect.Min, rect.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-        dl->AddRect(rect.Min, rect.Max, fade(k.glow, held ? 1.f : .8f), 0, 0, line * .6f);
-        if (held)
-            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 40));
-    } else if (held && !plated)
-        dl->AddRectFilled(rect.Min, rect.Max, fade(k.glow, .14f));
+        lit_glass(dl, rect, line, held, .6f, .8f, true);
+    } else if (held && !plated) {
+        if (t.game)
+            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 34), glass_round(rect, line));
+        else
+            dl->AddRectFilled(rect.Min, rect.Max, fade(k.glow, .14f));
+    }
     if (!plated && t.game) {  // (lines between the rows, as in the game's lists)
         float y = rect.Max.y + ImGui::GetStyle().ItemSpacing.y * .5f;
-        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(t.divider, .8f), std::max(1.f, line * .5f));
+        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(IM_COL32(255, 255, 255, 255), .09f), std::max(1.f, line * .4f));
     }
     dl->PushClipRect(rect.Min, rect.Max, true);
-    if (lit && !plated)
+    if (lit && !plated && !t.game)
         diamond(dl, ImVec2(rect.Min.x + font * .55f, cy), font * .2f, k.glow);
     ImU32 ink = !r.enabled ? t.text_off : lit ? IM_COL32(255, 255, 255, 255) : r.current ? k.glow : k.ink;
     float x = plated ? rect.GetCenter().x - label.x * .5f : rect.Min.x + font * 1.1f;
@@ -6234,14 +6283,13 @@ void tile_draw(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
     ImFont *font = ImGui::GetFont();
     float f = ImGui::GetFontSize(), line = s.m.line, cy = rect.GetCenter().y;
     if (lit) {
-        dl->AddRectFilledMultiColor(rect.Min, rect.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-        dl->AddRect(rect.Min, rect.Max, fade(k.glow, held ? 1.f : .85f), 0, 0, line * .7f);
+        lit_glass(dl, rect, line, held, .7f, .85f, false);
     } else
         plate(dl, rect, line * .8f, held, r.enabled);
     ImU32 ink = !r.enabled ? theme().text_off : lit ? IM_COL32(255, 255, 255, 255) : k.ink;
     float right = rect.Max.x - f * .75f, x = rect.Min.x + f * .8f, room = right - f * .7f - x;
     chevron(dl, ImVec2(right, cy), f * .26f, 1, lit ? ink : fade(k.rule, .85f), std::max(2.f, line));
-    if (lit)
+    if (lit && !theme().game)
         diamond(dl, ImVec2(rect.Min.x + f * .42f, cy), f * .17f, k.glow);
     float size = f, wide = font->CalcTextSizeA(size, FLT_MAX, 0, r.title.c_str()).x;
     if (wide > room)  // (a long title: smaller, down to .8 of the letters, then cut at a word)
@@ -6312,10 +6360,14 @@ void help_box(ImGuiWindow *w, const Row &r, float width) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(width, box.GetHeight()));
     ImDrawList *dl = w->DrawList;
-    dl->AddRectFilled(box.Min, box.Max, theme().game ? IM_COL32(62, 42, 30, 240) : fade(k.plate, .9f));
-    dl->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
-    dl->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
-    diamond(dl, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+    if (theme().game) {
+        dl->AddRectFilled(box.Min, box.Max, IM_COL32(255, 255, 255, 24), glass_round(box, line));
+    } else {
+        dl->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
+        dl->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
+        dl->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
+        diamond(dl, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+    }
     dl->AddText(font, size, ImVec2(box.Min.x + in - f * .4f, box.Min.y + f * .5f), held ? k.glow : k.ink, text.c_str(), nullptr, wrap);
     if (s.help_scroll) {  // (just opened: in sight, its row too)
         s.help_scroll = false;
@@ -6380,10 +6432,12 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                 float round = std::min(bar * .5f, theme().rounding), x = a.x + (b.x - a.x) * std::clamp(r.progress, 0.f, 1.f);
                 w->DrawList->AddRectFilled(a, b, IM_COL32(0, 0, 0, 120), round);
                 if (x > a.x + 1) w->DrawList->AddRectFilled(a, ImVec2(x, b.y), theme().accent, round);
-                w->DrawList->AddRect(a, b, fade(theme().accent, .55f), round, 0, std::max(1.f, s.m.line * .5f));
+                if (!theme().game)
+                    w->DrawList->AddRect(a, b, fade(theme().accent, .55f), round, 0, std::max(1.f, s.m.line * .5f));
             }
-            diamond(w->DrawList, ImVec2(p.x + font * .6f, p.y + top + (who ? who * .55f : size * .55f)), size * .18f,
-                    r.warn ? theme().warn : theme().accent);
+            if (!theme().game)
+                diamond(w->DrawList, ImVec2(p.x + font * .6f, p.y + top + (who ? who * .55f : size * .55f)), size * .18f,
+                        r.warn ? theme().warn : theme().accent);
             if (who)
                 shadow_text(w->DrawList, who, ImVec2(p.x + indent, p.y + top), r.who_mine ? theme().text_dim : theme().accent,
                             r.who.c_str());
@@ -6431,16 +6485,20 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                 if (!list && ImGui::IsItemHovered()) s.hovered = tab.id;
                 if (!list && ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride)) s.pointing = true;
                 if (s.focus == tab.id && tab.enabled && !passive) own_focus(w, id, rect);
-                const ImU32 fill = tab.current ? t.tab_active : t.tab;
+                const ImU32 fill = t.game ? (tab.current ? IM_COL32(255, 255, 255, 62) : IM_COL32(255, 255, 255, 18))
+                                          : tab.current ? t.tab_active : t.tab;  // (glass: the picked tab a lighter pane)
                 const ImU32 ink = tab.enabled ? (tab.current ? t.accent_bright : t.text) : t.text_off;
-                w->DrawList->AddRectFilled(rect.Min, rect.Max, fill, t.rounding);
-                w->DrawList->AddRect(rect.Min, rect.Max, tab.current ? t.accent : t.divider, t.rounding, 0,
-                                     tab.current ? 2.f : std::max(1.f, s.m.line * .5f));
-                if (tab.current)
+                w->DrawList->AddRectFilled(rect.Min, rect.Max, fill, t.game ? glass_round(rect, s.m.line) : t.rounding);
+                if (!t.game)
+                    w->DrawList->AddRect(rect.Min, rect.Max, tab.current ? t.accent : t.divider, t.rounding, 0,
+                                         tab.current ? 2.f : std::max(1.f, s.m.line * .5f));
+                if (tab.current && !t.game)
                     w->DrawList->AddRectFilled(ImVec2(rect.Min.x + tw * .25f, rect.Max.y - std::max(2.f, font * .12f)),
                                                ImVec2(rect.Max.x - tw * .25f, rect.Max.y), t.accent, t.rounding);
                 if (held)
-                    w->DrawList->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 22), t.rounding);
+                    w->DrawList->AddRectFilled(rect.Min, rect.Max,
+                                               t.game ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 22),
+                                               t.game ? glass_round(rect, s.m.line) : t.rounding);
                 ImVec2 label = ImGui::CalcTextSize(tab.title.c_str());
                 w->DrawList->AddText(ImVec2(rect.GetCenter().x - label.x * .5f, rect.GetCenter().y - label.y * .5f),
                                      ink, tab.title.c_str());
@@ -6797,29 +6855,11 @@ void draw_dropdown(std::vector<Row> &options, float scale, float base) {
     s.dropdown_up = up;
 #endif
 }
-// Hunter's window frame, over the rest: a red rule with a green one inside it along the top and the bottom, and a gold
-// square on each corner
+// (The game's window frame - the white rules along the top and bottom and the squares on the corners - is gone: the menu
+// is plain glass now, so there is nothing to draw over it. Kept so the callers stay as they were)
 void draw_frame(ImGuiWindow *w, const Theme &look) {
-    if (!look.game)
-        return;
-    const ImU32 red = IM_COL32(235, 235, 235, 255), green = IM_COL32(105, 105, 105, 255), gold = IM_COL32(245, 245, 245, 255);
-    float b = w->WindowBorderSize, x0 = w->Pos.x + b, x1 = w->Pos.x + w->Size.x - b, y0 = w->Pos.y + b,
-          y1 = w->Pos.y + w->Size.y - b, line = std::max(2.f, ImGui::GetFontSize() * .14f);
-    w->DrawList->PushClipRectFullScreen();
-    w->DrawList->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + line), red);
-    w->DrawList->AddRectFilled(ImVec2(x0, y0 + line), ImVec2(x1, y0 + line * 1.7f), green);
-    w->DrawList->AddRectFilled(ImVec2(x0, y1 - line * 1.7f), ImVec2(x1, y1 - line), green);
-    w->DrawList->AddRectFilled(ImVec2(x0, y1 - line), ImVec2(x1, y1), red);
-    float c = ImGui::GetFontSize() * .5f;
-    for (ImVec2 corner : {w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y), ImVec2(w->Pos.x, w->Pos.y + w->Size.y),
-                          ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y)}) {
-        ImVec2 a(corner.x - c * .5f, corner.y - c * .5f), z(corner.x + c * .5f, corner.y + c * .5f);
-        w->DrawList->AddRectFilled(a, z, IM_COL32(0, 0, 0, 255));
-        w->DrawList->AddRect(ImVec2(a.x + 1, a.y + 1), ImVec2(z.x - 1, z.y - 1), gold, 0, 0, std::max(1.f, c * .16f));
-        w->DrawList->AddRectFilled(ImVec2(corner.x - c * .14f, corner.y - c * .14f),
-                                   ImVec2(corner.x + c * .14f, corner.y + c * .14f), gold);
-    }
-    w->DrawList->PopClipRect();
+    (void)w;
+    (void)look;
 }
 // The corner grip that sizes the menu (mouse_drag): three short lines across the bottom right corner
 float grip_size() { return ImGui::GetFontSize() * 1.3f; }
@@ -6916,10 +6956,11 @@ void page_keys() {
     next |= (ctrl_tab && !io.KeyShift) || (!io.KeyCtrl && !io.KeyAlt && pressed(ImGuiKey_E));
     before |= (ctrl_tab && io.KeyShift) || (!io.KeyCtrl && !io.KeyAlt && pressed(ImGuiKey_Q));
 #endif
+    const int page_count = theme().game ? PAGES - 1 : PAGES;
     if (next)
-        first_page((s.page + 1) % PAGES);
+        first_page((s.page + 1) % page_count);
     if (before)
-        first_page((s.page + PAGES - 1) % PAGES);
+        first_page((s.page + page_count - 1) % page_count);
 }
 // The Keyboard view's keys from a real keyboard: typed text, Backspace / Delete, Ctrl+V / Ctrl+A, Enter; L / R move
 // the cursor
@@ -7127,16 +7168,21 @@ void touch_picker(std::vector<Row> &options, float scale) {
         ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.popup));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,
+                        look.game ? glass_radius(s.m.H) : ImGui::GetStyle().WindowRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,
+                        look.game ? 0.f : ImGui::GetStyle().WindowBorderSize);
     ImGui::Begin("Settings##dropdown", nullptr, fixed_window);
     ImGui::SetWindowFontScale(scale);
     auto *win = ImGui::GetCurrentWindow();
     auto *dl = win->DrawList;
     float x0 = win->Pos.x, y0 = win->Pos.y, x1 = x0 + win->Size.x, by = y0 + (band - side) * .5f + line * .5f;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
     if (look.game) {
-        dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line), IM_COL32(235, 235, 235, 255));
-        dl->AddRectFilled(ImVec2(x0, y0 + band + line), ImVec2(x1, y0 + band + line * 1.7f),
-                          IM_COL32(105, 105, 105, 255));
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(s.m.H), ImDrawFlags_RoundCornersTop);
+        dl->AddRectFilled(ImVec2(x0, y0 + band),
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(255, 255, 255, 22));
+    } else {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
     }
     ImRect shut(x1 - pad - side, by, x1 - pad, by + side);
     bool held = false;
@@ -7175,10 +7221,14 @@ void touch_picker(std::vector<Row> &options, float scale) {
         float cw = ImGui::GetContentRegionAvail().x - s.m.line * 3;
         ImRect box(p, ImVec2(p.x + cw, p.y + help_h - spacing));
         ImGui::Dummy(box.GetSize());
-        choices->DrawList->AddRectFilled(box.Min, box.Max, theme().game ? IM_COL32(62, 42, 30, 240) : fade(k.plate, .9f));
-        choices->DrawList->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
-        choices->DrawList->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
-        diamond(choices->DrawList, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+        if (look.game)
+            choices->DrawList->AddRectFilled(box.Min, box.Max, IM_COL32(255, 255, 255, 24), glass_round(box, line));
+        else {
+            choices->DrawList->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
+            choices->DrawList->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
+            choices->DrawList->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
+            diamond(choices->DrawList, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+        }
         choices->DrawList->AddText(font, hsize, ImVec2(box.Min.x + f * .7f, box.Min.y + f * .5f), k.ink, s.dropdown.help.c_str(), nullptr, hwrap);
     }
     draw_rows(options, true);
@@ -7189,6 +7239,7 @@ void touch_picker(std::vector<Row> &options, float scale) {
     s.dropdown.hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     draw_frame(win, look);
     ImGui::End();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 }
 // The phone's menu: nearly the whole screen - a header with the title, Back (in a submenu or a dialog), Save and Close
@@ -7210,8 +7261,8 @@ void touch_panel(bool *open, const Config &before) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(look.text));
     ImGui::PushStyleColor(ImGuiCol_Border, vec(look.edge));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, look.game ? 0.f : look.rounding * 2);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, look.game ? glass_radius(H) : look.rounding * 2.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, look.game ? 0.f : 2.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("Settings##main", nullptr, fixed_window);
     ImGui::SetWindowFontScale(scale);
@@ -7223,8 +7274,11 @@ void touch_panel(bool *open, const Config &before) {
     float pad = s.m.pad, line = s.m.line;
     s.guide_height = 0;  // (own_focus: the list scrolls to the row picked)
     back_keys(open);
-    if (s.view == View::Main || s.view == View::Page)
+    if (s.view == View::Main || s.view == View::Page) {
         page_keys();
+        if (look.game && s.page >= PAGES - 1)
+            first_page(PAGES - 2);
+    }
     if (s.view == View::Keyboard)
         keyboard_keys();
     auto rows = rows_for_view(open);
@@ -7241,17 +7295,17 @@ void touch_panel(bool *open, const Config &before) {
     help_keys(rows);
     bool dialog = confirmation() || s.view == View::KeyCapture || s.view == View::Move;
     bool picking = s.dropdown.open && !options.empty();  // (the picker over the menu this frame: the menu dimmed)
-    // The header: Back at its left, the community's Discord and the official page (their marks), Save and Close at its
-    // right, the title between
+    // The header: Back at its left, Save and Close at its right, the title between
     float x0 = window->Pos.x, y0 = window->Pos.y, x1 = x0 + window->Size.x, y1 = y0 + window->Size.y;
     float band = std::max(.11f * H, f * 2.9f), side = band * .8f, by = y0 + (band - side) * .5f + line * .5f;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
-    if (look.game) {  // (the game's red and green rules under it)
-        dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line), IM_COL32(235, 235, 235, 255));
-        dl->AddRectFilled(ImVec2(x0, y0 + band + line), ImVec2(x1, y0 + band + line * 1.7f),
-                          IM_COL32(105, 105, 105, 255));
-    } else
+    if (look.game) {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(H), ImDrawFlags_RoundCornersTop);
+        dl->AddRectFilled(ImVec2(x0, y0 + band),
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(255, 255, 255, 22));
+    } else {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
         dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line * .7f), look.accent);
+    }
     float title_x = x0 + pad * 1.5f, right = x1 - pad;
     bool held = false;
     std::function<void()> later;  // (what the header or a tab asked for: once the frame is drawn as it began)
@@ -7280,6 +7334,7 @@ void touch_panel(bool *open, const Config &before) {
         shadow_text(dl, f,
                     ImVec2(save_rect.GetCenter().x - ts.x * .5f, save_rect.GetCenter().y - ts.y * .5f),
                     can ? k.glow : look.text_off, label);
+        if (!look.game) {
         // (the project's page, a little apart from Save: GitHub's mark, as in the MH4U port)
         ImRect site(save_rect.Min.x - pad * 1.6f - side, by, save_rect.Min.x - pad * 1.6f, by + side);
         if (touch_button("###site", site, true, &held))  // (asks first: the browser can make Android close the game)
@@ -7293,7 +7348,11 @@ void touch_panel(bool *open, const Config &before) {
         plate(dl, chat, line, held, true);
         discord_mark(dl, chat.GetCenter(), side * .27f, held ? k.glow : k.ink);
         right = chat.Min.x - pad;
+        } else {
+            right = save_rect.Min.x - pad;
+        }
     }
+    if (!look.game) {
     {  // (the title; the tab's name or the submenu's after it. Where the header's buttons leave less room (a large Menu
        // size on a 4:3 screen), both smaller to fit, down to .6 of their size; narrower still, the name alone, its last
        // words left out if need be: never a word cut in two. The same in the MH4U port)
@@ -7336,6 +7395,7 @@ void touch_panel(bool *open, const Config &before) {
         }
         dl->PopClipRect();
     }
+    }
     // The body: the sections at the left of a section's pages; a submenu's or a dialog's rows alone; under them, a strip
     // with the last save's outcome, what the restart mark means and, with a controller, its buttons
     float frame = std::max(2.f, f * .14f) * 1.7f;  // (draw_frame's rules at the bottom)
@@ -7357,11 +7417,14 @@ void touch_panel(bool *open, const Config &before) {
         for (int i = 0; i < PAGES - 1; i++)
             tw = std::max(tw, ImGui::CalcTextSize(tr(page_names[i])).x);
         tw = std::clamp(tw + f * 3.f, (end - left) * .16f, (end - left) * .3f);  // (a 4:3 screen: up to .3, the names at their size)
-        float gap = pad * .5f, credits = std::max(f * 2.f, s.m.row * .62f), ornament = pad * 1.6f;
-        float th = std::min((bottom - top - credits - ornament - gap * (PAGES - 2)) / (PAGES - 1), s.m.row * 1.1f);
+        const int page_count = look.game ? PAGES - 1 : PAGES;
+        float gap = pad * .5f, credits = look.game ? 0.f : std::max(f * 2.f, s.m.row * .62f),
+              ornament = look.game ? pad * 1.1f : pad * 1.6f;
+        float th = std::min((bottom - top - credits - ornament - gap * (PAGES - 2)) / (PAGES - 1),
+                            s.m.row * 1.1f);
         ImU32 bright = IM_COL32(255, 255, 255, 255);
-        for (int i = 0; i < PAGES; i++) {
-            bool small = i == ABOUT_PAGE;
+        for (int i = 0; i < page_count; i++) {
+            bool small = !look.game && i == ABOUT_PAGE;
             ImRect r = small ? ImRect(left + tw * .05f, bottom - credits, left + tw * .95f, bottom)
                              : ImRect(left, top + i * (th + gap), left + tw, top + i * (th + gap) + th);
             ImGui::PushID(i);
@@ -7372,9 +7435,8 @@ void touch_panel(bool *open, const Config &before) {
             float cy = r.GetCenter().y, h = r.GetHeight();
             if (active) {  // (lit as the picked row, a notch at its right pointing at the rows)
                 float n = std::min(h * .18f, pad);
-                dl->AddRectFilledMultiColor(r.Min, r.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-                dl->AddRect(r.Min, r.Max, fade(k.glow, .9f), 0, 0, line * .7f);
-                if (!small)
+                lit_glass(dl, r, line, held, .7f, .9f, false, false);
+                if (!small && !look.game)
                     dl->AddTriangleFilled(ImVec2(r.Max.x, cy - n), ImVec2(r.Max.x + pad * .75f, cy), ImVec2(r.Max.x, cy + n), k.glow);
             } else
                 plate(dl, r, line * .8f, held, true);
@@ -7387,7 +7449,11 @@ void touch_panel(bool *open, const Config &before) {
             ImVec2 ts = font->CalcTextSizeA(text, FLT_MAX, 0, name);
             shadow_text(dl, text, ImVec2(tx, cy - ts.y * .5f), active ? bright : k.dim, name);
         }
-        {  // (between the sections and Credits & Licenses: a gold diamond between two rules)
+        if (look.game) {
+            float y = bottom - ornament * .5f;
+            dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(left + tw * .9f, y),
+                        IM_COL32(255, 255, 255, 22), std::max(1.f, line * .4f));
+        } else {
             float y = bottom - credits - ornament * .5f, cx = left + tw * .5f;
             dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(cx - f * .55f, y), fade(k.rule, .5f), std::max(1.f, line * .5f));
             dl->AddLine(ImVec2(cx + f * .55f, y), ImVec2(left + tw * .9f, y), fade(k.rule, .5f), std::max(1.f, line * .5f));
@@ -7403,8 +7469,12 @@ void touch_panel(bool *open, const Config &before) {
         list_rect = ImRect(left, y, end, bottom);
     } else if (s.view == View::Keyboard) {  // (the text typed so far, the keys under it)
         ImRect field(left, top, end, top + f * 2.3f);
-        dl->AddRectFilled(field.Min, field.Max, IM_COL32(14, 14, 14, 235));
-        dl->AddRect(field.Min, field.Max, k.rule, 0, 0, line * .7f);
+        if (look.game)
+            dl->AddRectFilled(field.Min, field.Max, IM_COL32(255, 255, 255, 26), glass_round(field, line));
+        else {
+            dl->AddRectFilled(field.Min, field.Max, IM_COL32(14, 14, 14, 235));
+            dl->AddRect(field.Min, field.Max, k.rule, 0, 0, line * .7f);
+        }
         std::string text = s.keyboard.buffer;
         text.insert(s.keyboard.cursor, "|");
         float room = field.GetWidth() - f * 1.2f;

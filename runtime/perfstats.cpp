@@ -36,6 +36,7 @@
 #include "config.h"
 #include "logwriter.h"
 #include "perfstats.h"
+#include "settings_panel.h"
 #include "touch.h"  // (touch_fps_place: the plate where the layout editor put it)
 #ifdef _WIN32
 #include "platform/win_stats.h"
@@ -448,12 +449,16 @@ extern "C" void perfstats_draw(float w, float h) {
     g_plate_bottom = p1.y, g_plate_ns = now, g_plate_top = y0 < .1f * h;  // (perfstats_bottom: the port's notices go under it)
     g_plate[0] = p0.x, g_plate[1] = p0.y, g_plate[2] = p1.x, g_plate[3] = p1.y, g_plate_at = now;
     ImDrawList *dl = ImGui::GetBackgroundDrawList();  // (under the port's menus and notices, as the touch controls)
-    dl->AddRectFilled(p0, p1, WINE);
-    dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 255), 0, 0, line);
-    dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), RED);
-    dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), MOSS);
-    dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), MOSS);
-    dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, RED);
+    if (settings_panel_theme() == THEME_HUNTER) {
+        dl->AddRectFilled(p0, p1, IM_COL32(52, 54, 58, 190), line * 4);
+    } else {
+        dl->AddRectFilled(p0, p1, WINE);
+        dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 255), 0, 0, line);
+        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), RED);
+        dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), MOSS);
+        dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), MOSS);
+        dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, RED);
+    }
     float y = p0.y + line * 1.7f + pady;
     for (int l = 0; l < nl; l++, y += fs + lead) {
         float x = p0.x + padx;
