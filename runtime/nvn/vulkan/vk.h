@@ -179,7 +179,7 @@ VkSampler vk_sampler(NvnSamplerDesc *d);
 VkSampler vk_sampler_ps1(NvnSamplerDesc *d, int level);  // (pixelated textures: PS1 filter, Brick: textures.c)
 // (the PS1 filter's 15-bit colour: exec.c) the picture b in place, 5 bits a channel with a 4x4 ordered dither
 void vk_ps1_dither(TexBackend *b);
-bool vk_fsr1_scale(TexBackend *src, TexBackend *dst, float sharpness, bool sgsr);
+bool vk_fsr1_scale(TexBackend *src, TexBackend *dst, float sharpness);
 bool vk_low_memory_device(void);
 void vk_tex_decode_cache_pressure(bool pressure);  // (textures.c) release decoded CPU copies while Android MemAvailable is low
 // The PS1 filter ([Graphics] PS1Filter) is on, with one of these parts (ps1.c; MHGU_PS1_PARTS=<mask> for tests)
