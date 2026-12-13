@@ -5372,7 +5372,7 @@ void touch_button_rows(std::vector<Row> &r) {
         header(r, "tb.head", tr("Buttons on the screen"));
         for (int n = 0; n < TB_COUNT; n++) {
             int i = TB_ORDER[n];
-            if (tb_elsewhere(i) || i == TB_DPAD_MENUS || i == TB_MENU_LR || i == TB_MENU_ZL || i == TB_MENU_ZR)
+            if (tb_elsewhere(i) || i == TB_STICK_RUN || i == TB_DPAD_MENUS || i == TB_MENU_LR || i == TB_MENU_ZL || i == TB_MENU_ZR)
                 continue;
             add_bool(r, ("tb." + std::to_string(i)).c_str(), TB_TITLES[i], &c.touch_show[i], nullptr);
             r.back().key = TB_KEYS[i];
