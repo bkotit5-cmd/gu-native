@@ -466,7 +466,7 @@ static const char DEFAULT_INI[] =
     "ShowDpadIndividual = On\n"
     "; On: show separate buttons for Hunter Arts 1, 2 and 3 in a hunt. Off: use the game HUD panel only\n"
     "; Default: On\n"
-    "ShowArtButtons = On\n"
+    "ShowArtButtons = Off\n"
     "ShowL = On\n"
     "ShowZL = On\n"
     "ShowZR = Off\n"
