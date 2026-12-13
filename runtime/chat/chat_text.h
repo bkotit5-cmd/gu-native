@@ -12,8 +12,7 @@ bool spanish();
 inline const char *t(const char *en, const char *es) { return spanish() ? es : en; }
 
 std::string explain(const std::string &coded);  // a reason from say(), add_friend()...: a sentence ("" stays "")
-std::string line_text(const Line &l);
-bool share_usable(const Line &l);  // only another MHGU player's matchmaking key           // a line's text as shown (the chat's own lines, a share in words)
+std::string line_text(const Line &l);           // a line's text as shown (the chat's own lines, a share in words)
 std::string channel_name(int channel);          // Global, General (MHGU), Hub / Room, Friends
 std::string channel_help(int channel);          // who reads it
 std::string status_text(Status s, int up, int total);  // the online chat's
