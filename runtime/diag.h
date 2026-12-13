@@ -17,6 +17,8 @@ void diag_detailed_log_set(bool enabled);
 bool diag_detailed_log_enabled(void);
 void diag_performance_monitor_set(bool enabled);
 bool diag_performance_monitor_enabled(void);
+// GPU-stall diagnostics are routed only to the active Performance Monitor stream.
+void diag_performance_monitor_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void diag_log_detail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // BCn texture decode accounting for DetailedLog's periodic GPU/CPU comparison.
 void diag_bc_decode_record(bool gpu, uint64_t source_bytes, uint64_t output_bytes, uint64_t cpu_ns);
