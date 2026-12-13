@@ -404,8 +404,7 @@ void licenses_text(const Theme &look, float reserve = 0) {
 ImU32 fade(ImU32 c, float a) {
     return (c & 0x00ffffffu) | ((ImU32)std::clamp(((c >> 24) & 0xff) * a, 0.f, 255.f) << 24);
 }
-// The phone's colours beside the theme's: Hunter's are the touch controls' (touch.cpp) - dark plates with a bronze edge
-// and a gold rule, the picked row and tab lit ochre to gold as the game's cursor
+// The phone's colours beside the theme's: Hunter uses translucent charcoal plates, muted separators and pale text.
 struct Look {
     ImU32 plate, edge, rule, lit, ink, dim, glow, bar0, bar1, band;
 };
@@ -440,12 +439,11 @@ ImFont *title_font() {
     ImGuiIO &io = ImGui::GetIO();
     return io.Fonts->Fonts.Size > 1 ? io.Fonts->Fonts[1] : ImGui::GetFont();
 }
-// The menu's glass: no outlines anywhere, only translucent grey fills with rounded corners. glass_radius: the window's
-// (and the header's top corners'); glass_round: a plate's, never more than a third of its height
+// The menu's panels use square corners and dark translucent fills. Keep the radius helpers at zero so custom-drawn
+// controls, headers, pickers and help plates follow the same geometry.
 float glass_radius(float) { return 0.f; }
 float glass_round(const ImRect &, float) { return 0.f; }
-// A finger's button: a rounded plate of frosted grey, a little lighter at its top, no edge; lighter while held, faded
-// while it does nothing
+// A finger's button: a dark translucent square plate, lighter while held and faded while disabled.
 void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled, bool flat = false) {
     const Look k = touch_look();
     if (!theme().game) {
@@ -6766,7 +6764,7 @@ void draw_frame(ImGuiWindow *w, const Theme &look) {
     (void)look;
 }
 // The corner grip that sizes the menu (mouse_drag): three short lines across the bottom right corner
-float grip_size() { return ImGui::GetFontSize() * 1.3f; }
+float grip_size(float font_scale = 1.f) { return ImGui::GetFontSize() * 1.3f * font_scale; }
 void draw_grip(ImGuiWindow *w, const Theme &look) {
     ImVec2 corner(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
     float g = grip_size(), inset = look.bar ? g * .35f : g * .2f;
@@ -6782,13 +6780,13 @@ void draw_grip(ImGuiWindow *w, const Theme &look) {
 }
 // The mouse on the menu, before it is drawn: a press on its top part (the tabs, or a dialog's title) and a drag moves
 // it, one on the grip at its bottom right corner sizes it. Either one detaches it (Menu Options: Attach menu puts it back).
-void mouse_drag(ImGuiViewport *vp, float width) {
+void mouse_drag(ImGuiViewport *vp, float width, float font_scale) {
     ImGuiIO &io = ImGui::GetIO();
     auto *w = ImGui::FindWindowByName("Settings##main");
     if (!w || s.view == View::Move)
         return;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !s.dropdown.open) {
-        float g = grip_size();
+        float g = grip_size(font_scale);
         ImVec2 corner(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
         s.dragged = false;
         bool grip = ImRect(ImVec2(corner.x - g, corner.y - g), corner).Contains(io.MousePos);
@@ -8277,7 +8275,7 @@ void settings_panel(bool *open) {
     } else {
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, vp->WorkSize.y - 2 * margin));
     }
-    mouse_drag(vp, width);
+    mouse_drag(vp, width, scale);
     if (s.view == View::Move) {
         float x =
             (direction(ImGuiKey_RightArrow, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight) ? 1 : 0) -
