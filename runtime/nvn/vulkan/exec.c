@@ -319,7 +319,7 @@ static void *fence_thread(void *arg) {
         VkFence f = seq_fence[seq % SUBS];
         VkResult r;
         while ((r = vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, 10ull * 1000000000ull)) == VK_TIMEOUT) {
-            LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
+            diag_performance_monitor_log("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
             lost_report_slow(seq);
         }
         if (r != VK_SUCCESS) {
@@ -385,7 +385,7 @@ void vk_wait_seq(uint64_t seq) {
         if (HITCH_ON) hitch_add(HC_GPU_OTHER + site, d_, 0);  // ((debug) MHGU_HITCHLOG: the sites in the same order)
     }
     if (r == VK_TIMEOUT) {
-        LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
+        diag_performance_monitor_log("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
         lost_report_slow(seq);
     } else if (r != VK_SUCCESS) {
         if (r == VK_ERROR_DEVICE_LOST) lost_report("vkWaitSemaphores");
@@ -551,10 +551,12 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal) {
 
 static void renderer_submit(void) { vk_submit_extra(VK_NULL_HANDLE, VK_NULL_HANDLE); }
 
+#define LOST_LOG(performance_monitor_only, ...) do { if (performance_monitor_only) diag_performance_monitor_log(__VA_ARGS__); else LOG(__VA_ARGS__); } while (0)
+
 #ifdef __ANDROID__
 // (device lost) the GPU driver's own lines in this process's logcat (an app reads its own): Adreno's say a page fault
 // from a hang, a Mali's the same
-static void lost_logcat(void) {
+static void lost_logcat(bool performance_monitor_only) {
     FILE *f = popen("logcat -d -v brief -t 800 2>/dev/null", "r");
     if (!f) return;
     char line[512];
@@ -566,11 +568,11 @@ static void lost_logcat(void) {
         for (size_t i = 0; i < sizeof keys / sizeof keys[0] && !hit; i++) hit = strstr(line, keys[i]) != NULL;
         if (!hit) continue;
         line[strcspn(line, "\r\n")] = 0;
-        LOG("[vk]   logcat: %.300s\n", line);
+        LOST_LOG(performance_monitor_only, "[vk]   logcat: %.300s\n", line);
         n++;
     }
     pclose(f);
-    if (!n) LOG("[vk]   logcat: no line of the GPU driver's\n");
+    if (!n) LOST_LOG(performance_monitor_only, "[vk]   logcat: no line of the GPU driver's\n");
 }
 #endif
 
@@ -580,24 +582,26 @@ static void lost_logcat(void) {
 // of Android 10 (1.1.87, #160, #191) retires a batch that faulted, its fence signalled, and refuses the next submission
 // (KGSL's EPROTO: "the context faulted before"), so 0.1.9.1's report named only that next one, an empty submission.
 #define LOST_FINISHED 4
-static void lost_dump(const char *what, const char *where);
+static void lost_dump(const char *what, const char *where, bool performance_monitor_only);
 static void lost_report(const char *where) {
     static _Atomic int once;
     if (atomic_exchange(&once, 1)) return;
-    lost_dump("device lost", where);
+    lost_dump("device lost", where, false);
 }
 // Include the queued work when a GPU wait exceeds ten seconds, once per session.
 static void lost_report_slow(uint64_t seq) {
+    // Stall reports belong to Performance Monitor, not the ordinary log. Detailed Log takes precedence.
+    if (!diag_performance_monitor_enabled() || diag_detailed_log_enabled()) return;
     static _Atomic int once;
     if (atomic_exchange(&once, 1)) return;
     char what[96];
     snprintf(what, sizeof what, "submission %llu not finished in 10 s", (unsigned long long)seq);
-    lost_dump(what, "a wait");
+    lost_dump(what, "a wait", true);
 }
-static void lost_dump(const char *what, const char *where) {
+static void lost_dump(const char *what, const char *where, bool performance_monitor_only) {
     uint64_t done = g_vk.has_timeline ? 0 : atomic_load(&fence_done), last = submit_seq + 1;
     if (g_vk.has_timeline && vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &done) != VK_SUCCESS) done = 0;
-    LOG("[vk] %s (%s): submission %llu was being submitted, %llu known finished; the last finished and the work since:\n",
+    LOST_LOG(performance_monitor_only, "[vk] %s (%s): submission %llu was being submitted, %llu known finished; the last finished and the work since:\n",
         what, where, (unsigned long long)last, (unsigned long long)done);
     uint64_t first = last >= SUBS ? last - SUBS + 1 : 1;
     if (done >= LOST_FINISHED && done + 1 - LOST_FINISHED > first) first = done + 1 - LOST_FINISHED;
@@ -606,18 +610,18 @@ static void lost_dump(const char *what, const char *where) {
         for (int i = 0; i < SUBS; i++)
             if (lost_rec[i].seq == q) r = &lost_rec[i];
         if (!r) continue;
-        LOG("[vk]  submission %llu%s: %u passes, %u draws, %u clears drawn, %u copies (%u of depth)\n", (unsigned long long)q,
+        LOST_LOG(performance_monitor_only, "[vk]  submission %llu%s: %u passes, %u draws, %u clears drawn, %u copies (%u of depth)\n", (unsigned long long)q,
             q <= done ? " (finished)" : "", r->passes, r->draws, r->drawn_clears, r->copies, r->depth_copies);
         if (r->up_bufs || r->up_imgs || r->new_progs)
-            LOG("[vk]   uploads: %u into buffers (%llu KB), %u into images (%llu KB, the biggest %ux%u, format %d); %u program(s) "
+            LOST_LOG(performance_monitor_only, "[vk]   uploads: %u into buffers (%llu KB), %u into images (%llu KB, the biggest %ux%u, format %d); %u program(s) "
                 "drawn for the first time this session (marked +)\n", r->up_bufs, (unsigned long long)(r->up_buf_bytes >> 10),
                 r->up_imgs, (unsigned long long)(r->up_img_bytes >> 10), r->big_w, r->big_h, r->big_fmt, r->new_progs);
         for (int i = 0; i < r->npass; i++) {
             const LostPass *p = &r->pass[i];
             if (p->depth == -1)
-                LOG("[vk]   pass %d: %ux%u, the window image (the 3D picture, the HUD and the overlay drawn on it)\n", i, p->w, p->h);
+                LOST_LOG(performance_monitor_only, "[vk]   pass %d: %ux%u, the window image (the 3D picture, the HUD and the overlay drawn on it)\n", i, p->w, p->h);
             else
-                LOG("[vk]   pass %d: %ux%u, colour %d x%u, depth %d, %ux, %u draws\n", i, p->w, p->h, p->color, p->ncolor, p->depth,
+                LOST_LOG(performance_monitor_only, "[vk]   pass %d: %ux%u, colour %d x%u, depth %d, %ux, %u draws\n", i, p->w, p->h, p->color, p->ncolor, p->depth,
                     p->samples, p->draws);
         }
         for (int i0 = 0; i0 < r->nprog;) {  // (a line a pass, 12 at most)
@@ -625,15 +629,17 @@ static void lost_dump(const char *what, const char *where) {
             int k = 0, i = i0;
             for (; i < r->nprog && i < i0 + 12 && r->prog_pass[i] == r->prog_pass[i0]; i++)
                 k += snprintf(progs + k, sizeof progs - k, " %x/%x%s", r->prog[i][0], r->prog[i][1], r->prog_new[i] ? "+" : "");
-            if (r->prog_pass[i0] == 255) LOG("[vk]   programs (vertex/fragment code), a later pass:%s\n", progs);
-            else LOG("[vk]   programs (vertex/fragment code), pass %d:%s\n", r->prog_pass[i0], progs);
+            if (r->prog_pass[i0] == 255) LOST_LOG(performance_monitor_only, "[vk]   programs (vertex/fragment code), a later pass:%s\n", progs);
+            else LOST_LOG(performance_monitor_only, "[vk]   programs (vertex/fragment code), pass %d:%s\n", r->prog_pass[i0], progs);
             i0 = i;
         }
     }
 #ifdef __ANDROID__
-    lost_logcat();
+    lost_logcat(performance_monitor_only);
 #endif
 }
+
+#undef LOST_LOG
 
 void renderer_flush(void) {
     if (vk_exiting()) return;
