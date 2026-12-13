@@ -262,12 +262,12 @@ struct Theme {
 };
 const Theme &theme() {
     // Hunter is the only supported settings-menu theme.
-    static const Theme hunter = {IM_COL32(52, 54, 58, 190), IM_COL32(245, 245, 245, 255), IM_COL32(0, 0, 0, 0),
-                                 IM_COL32(255, 255, 255, 22), IM_COL32(145, 145, 145, 235), IM_COL32(0, 0, 0, 0),
-                                 IM_COL32(0, 0, 0, 0), IM_COL32(230, 230, 230, 255), IM_COL32(255, 255, 255, 255),
-                                 IM_COL32(245, 245, 245, 255), IM_COL32(195, 195, 195, 255), IM_COL32(135, 135, 135, 255),
-                                 IM_COL32(225, 225, 225, 255), IM_COL32(100, 100, 100, 255), IM_COL32(50, 52, 56, 225),
-                                 false, 0.f, true, IM_COL32(255, 255, 255, 16)};
+    static const Theme hunter = {IM_COL32(8, 10, 13, 158), IM_COL32(120, 124, 130, 105), IM_COL32(0, 0, 0, 0),
+                                 IM_COL32(0, 0, 0, 58), IM_COL32(31, 34, 38, 178), IM_COL32(0, 0, 0, 0),
+                                 IM_COL32(0, 0, 0, 0), IM_COL32(220, 223, 227, 255), IM_COL32(245, 247, 249, 255),
+                                 IM_COL32(240, 242, 245, 255), IM_COL32(178, 182, 188, 235), IM_COL32(125, 130, 137, 255),
+                                 IM_COL32(225, 225, 225, 255), IM_COL32(78, 82, 89, 150), IM_COL32(8, 10, 13, 182),
+                                 false, 0.f, true, IM_COL32(8, 10, 13, 138)};
     return hunter;
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
@@ -412,10 +412,10 @@ struct Look {
 Look touch_look() {
     const Theme &t = theme();
     if (t.game)
-        return {IM_COL32(255, 255, 255, 26), IM_COL32(255, 255, 255, 60), IM_COL32(235, 235, 235, 255),
-                IM_COL32(255, 255, 255, 60), IM_COL32(255, 255, 255, 255), IM_COL32(205, 205, 205, 255),
-                IM_COL32(255, 255, 255, 255), IM_COL32(255, 255, 255, 78), IM_COL32(255, 255, 255, 40),
-                IM_COL32(255, 255, 255, 0)};
+        return {IM_COL32(8, 10, 13, 36), IM_COL32(0, 0, 0, 105), IM_COL32(150, 154, 160, 190),
+                IM_COL32(31, 34, 39, 150), IM_COL32(245, 247, 249, 255), IM_COL32(178, 182, 188, 225),
+                IM_COL32(235, 238, 242, 245), IM_COL32(0, 0, 0, 78), IM_COL32(18, 21, 25, 105),
+                IM_COL32(7, 9, 12, 142)};
     return {t.popup, t.divider | IM_COL32_A_MASK, t.accent, fade(t.accent, .35f), t.text, t.text_dim, t.accent_bright,
             fade(t.accent, .55f), fade(t.accent, .25f), t.popup};
 }
@@ -442,8 +442,8 @@ ImFont *title_font() {
 }
 // The menu's glass: no outlines anywhere, only translucent grey fills with rounded corners. glass_radius: the window's
 // (and the header's top corners'); glass_round: a plate's, never more than a third of its height
-float glass_radius(float H) { return std::max(8.f, H * .022f); }
-float glass_round(const ImRect &r, float line) { return std::min(line * 3.5f, r.GetHeight() * .3f); }
+float glass_radius(float) { return 0.f; }
+float glass_round(const ImRect &, float) { return 0.f; }
 // A finger's button: a rounded plate of frosted grey, a little lighter at its top, no edge; lighter while held, faded
 // while it does nothing
 void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled, bool flat = false) {
@@ -463,11 +463,9 @@ void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled,
     }
     if (flat && !held)
         return;
-    float a = enabled ? 1.f : .45f, rd = glass_round(r, line);
-    dl->AddRectFilled(r.Min, r.Max,
-                      fade(held ? IM_COL32(255, 255, 255, 62) : IM_COL32(255, 255, 255, 26), a), rd);
-    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f),
-                      fade(IM_COL32(255, 255, 255, 10), a), rd, ImDrawFlags_RoundCornersTop);
+    float a = enabled ? 1.f : .45f;
+    dl->AddRectFilled(r.Min, r.Max, fade(held ? k.lit : k.plate, a));
+    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f), fade(k.bar1, a * .28f));
 }
 // The picked row, tab or tile: a lighter pane of the glass (lighter still at its top and while held), no edge
 void lit_glass(ImDrawList *dl, const ImRect &r, float line, bool held, float edge = .7f,
@@ -485,7 +483,7 @@ void lit_glass(ImDrawList *dl, const ImRect &r, float line, bool held, float edg
     dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f),
                       fade(k.bar0, .4f), rd, ImDrawFlags_RoundCornersTop);
     if (held)
-        dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 255, 255, 34), rd);
+        dl->AddRectFilled(r.Min, r.Max, IM_COL32(0, 0, 0, 48), rd);
 }
 // The glyphs on the phone's buttons: an arrow (dir -1: back), a cross (close), - and +
 void chevron(ImDrawList *dl, ImVec2 c, float r, int dir, ImU32 col, float thick) {
@@ -603,12 +601,12 @@ void switch_mark(ImDrawList *dl, const ImRect &r, bool on) {
                 on ? IM_COL32(255, 255, 255, 255) : IM_COL32(12, 12, 12, 255));
         return;
     }
-    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 205) : IM_COL32(255, 255, 255, 42),
-                      r.GetHeight() * .5f);
+    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(26, 29, 33, 168) : IM_COL32(5, 7, 10, 92));
+    dl->AddRect(r.Min, r.Max, fade(k.edge, .85f), 0, 0, std::max(1.f, line * .5f));
     float x = on ? r.Max.x - in - side : r.Min.x + in;
     ImRect knob(x, r.Min.y + in, x + side, r.Max.y - in);
-    dl->AddCircleFilled(knob.GetCenter(), side * .5f,
-                        on ? IM_COL32(52, 54, 58, 255) : IM_COL32(255, 255, 255, 175));
+    dl->AddRectFilled(knob.Min, knob.Max,
+                      on ? IM_COL32(205, 209, 214, 205) : IM_COL32(92, 97, 104, 160));
 }
 // The sections' marks in the column at the left (the MH4U port's the same), drawn as lines in col at c, about size
 // across: a controller, an eye, two crossed swords, two hunters, the smithy's hammer, a cog and a scroll
@@ -3466,9 +3464,6 @@ void user_shader_rows(std::vector<Row> &r) {
                     else
                         LOG("[shader][reshade] could not select preset: %s\n", name.c_str());
                 };
-                preset_row.help = en_es(
-                    "Select this preset. Its effect sources and dependencies are scanned separately. On Android, press and hold this row to delete only the .ini; installed .fx/.fxh files and textures are kept.",
-                    "Selecciona este preset. Sus efectos y dependencias se analizan por separado. En Android, mantén pulsada esta fila para eliminar solo el .ini; los archivos .fx/.fxh y las texturas instalados se conservan.");
 #ifdef __ANDROID__
                 preset_row.long_press = [name]() {
                     s.shader_remove_is_preset = true;
@@ -3498,9 +3493,6 @@ void user_shader_rows(std::vector<Row> &r) {
                        ui_request_shader_preset_export(selected_preset.c_str());
 #endif
                    });
-            r.back().help = en_es(
-                "Saves a copy of the selected preset INI with the system save dialog. FX/FXH files and textures are separate assets.",
-                "Guarda una copia del INI del preset seleccionado con el diálogo del sistema. Los archivos FX/FXH y las texturas son recursos separados.");
             if (!preset) {
                 const std::string error = reshade_preset_load_error();
                 note(r, "shader.preset.error",
@@ -3578,8 +3570,6 @@ void user_shader_rows(std::vector<Row> &r) {
                             setting_row.id = "shader.preset.setting." + std::to_string(i);
                             setting_row.title = "[" + setting.section + "] " + setting.name;
                             setting_row.value = setting.value;
-                            setting_row.help = en_es("Read from the imported INI. Live runtime editing for ReShade uniforms and preset variables is not connected yet.",
-                                                      "Leído del INI importado. La edición en vivo de uniformes ReShade y variables del preset aún no está conectada.");
                             r.push_back(std::move(setting_row));
                         }
                         if (preset->parameters.size() > max_settings)
@@ -3595,13 +3585,9 @@ void user_shader_rows(std::vector<Row> &r) {
         }
         action(r, "shader.import.preset", en_es("Import ReShade preset (.ini)", "Importar preset ReShade (.ini)"),
                []() { request_shader_file_picker(); });
-        r.back().help = en_es("Imports a ReShade .ini preset. Its .fx/.fxh files and textures are separate files and must also be installed.",
-                              "Importa un preset ReShade .ini. Sus archivos .fx/.fxh y texturas son archivos separados y también deben instalarse.");
 #ifdef __ANDROID__
         action(r, "shader.import.preset.pack", en_es("Import shader/preset pack (.zip)", "Importar paquete de shaders/preset (.zip)"),
                []() { request_shader_file_picker(); });
-        r.back().help = en_es("Safely installs supported .fx/.fxh files, textures and any single root-level .ini preset from the ZIP. A bundled preset is selected automatically.",
-                              "Instala de forma segura archivos .fx/.fxh, texturas y un único preset .ini en la raíz del ZIP. El preset incluido se selecciona automáticamente.");
 #endif
 
 
@@ -3623,8 +3609,6 @@ void user_shader_rows(std::vector<Row> &r) {
             });
             r.back().value = g_reshade_library_query.empty()
                 ? en_es("FX, FXH and textures", "FX, FXH y texturas") : g_reshade_library_query;
-            r.back().help = en_es("Search by filename, folder, package, or declared technique. FX effects, include files, and textures are shown only in this Library tab.",
-                                  "Busca por nombre, carpeta, paquete o técnica declarada. Los efectos FX, archivos include y texturas solo aparecen en esta pestaña Library.");
             if (!g_reshade_library_query.empty()) action(r, "shader.library.search.clear", en_es("Clear search", "Borrar búsqueda"), []() { g_reshade_library_query.clear(); });
 
             std::string folded_query = g_reshade_library_query;
@@ -3762,17 +3746,11 @@ void user_shader_rows(std::vector<Row> &r) {
         }
 #ifdef __ANDROID__
         action(r, "shader.import.pack", en_es("Import ReShade shader pack (.zip)", "Importar paquete ReShade (.zip)"), []() { request_shader_file_picker(); });
-        r.back().help = en_es("Safely imports .fx effects, .fxh includes, textures, and .ini presets while preserving relative folders.",
-                              "Importa de forma segura efectos .fx, includes .fxh, texturas y presets .ini conservando las carpetas relativas.");
 #endif
         action(r, "shader.import.fx", en_es("Import ReShade effect (.fx)", "Importar efecto ReShade (.fx)"), []() { request_shader_file_picker(); });
-        r.back().help = en_es("Adds one .fx effect to the ReShade Library. Its .fxh includes and external textures remain separate library files.",
-                              "Añade un efecto .fx a la biblioteca ReShade. Sus includes .fxh y texturas externas siguen siendo archivos separados de la biblioteca.");
     }
 
-        note(r, "shader.reshade.status",
-             en_es("ReShade Vulkan graphics multi-pass runtime is integrated, including MRT, per-target blend, sRGB output and stencil. The compute executor supports typed 1D/2D storage images (1D internal storage targets only), 1D/2D sampled-image and UBO bindings, reflected image-dimension checks, bounded X/Y/Z dispatch, and Workgroup/groupshared atomics plus storage-image atomics when the bound Vulkan format advertises VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT. Storage-buffer/unknown atomics, formatless storage images, storage buffers, 3D images and same-pass read/write aliases remain unsupported and fall back to the original game image. HDR10 and frame-generation presentation also bypass this executor. Detailed Log records compute entry points, local workgroup size, dispatch groups, storage bindings, and execution fallbacks. Android device validation is still pending.",
-                   "El motor gráfico Vulkan multipase de ReShade está integrado, incluidos MRT, mezcla por destino, salida sRGB y stencil. El ejecutor compute admite imágenes storage 1D/2D con formato explícito (solo destinos storage internos 1D), imágenes muestreadas 1D/2D y enlaces UBO, comprobación de dimensiones reflejadas, dispatch X/Y/Z limitado por Vulkan y atomics Workgroup/groupshared más atomics de imágenes storage cuando el formato Vulkan enlazado anuncia VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT. Los atomics de storage buffers o punteros desconocidos, las imágenes storage sin formato, los storage buffers, las imágenes 3D y los alias de lectura/escritura en el mismo pase siguen sin admitirse y vuelven a la imagen original del juego. HDR10 y la generación de fotogramas también omiten este motor. El registro detallado incluye entradas compute, tamaño local de grupo, grupos de dispatch, enlaces storage y fallos de ejecución. La validación en Android sigue pendiente."));
+
     }
 }
 MENU_ENTRY("shader", 10, user_shader_rows);
@@ -5302,7 +5280,7 @@ std::vector<Row> main_rows() {
     std::vector<Row> r = page_rows(id);
     if (!touch_ui() || SDL_HasGamepad())  // (a finger has the header's Save; a controller can't reach that one)
         action(r, "save", tr("Save"), []() { s.command = Command::Save; }, dirty());
-    if (s.page != ABOUT_PAGE)  // (Credits & Licenses: nothing to reset)
+    if (s.page != ABOUT_PAGE && !(id == "shader" && g_shader_settings_tab == 1))
         action(r, "reset", tr(s.view == View::Page ? "Reset this page" : "Reset this section"), [id]() {
             s.reset_at = id;
             push(View::Reset, "dialog.cancel");
@@ -5396,7 +5374,8 @@ void touch_button_rows(std::vector<Row> &r) {
         header(r, "tb.head", tr("Buttons on the screen"));
         for (int n = 0; n < TB_COUNT; n++) {
             int i = TB_ORDER[n];
-            if (tb_elsewhere(i)) continue;  // (a row of its own elsewhere in the menu)
+            if (tb_elsewhere(i) || i == TB_DPAD_MENUS || i == TB_MENU_LR || i == TB_MENU_ZL || i == TB_MENU_ZR)
+                continue;
             add_bool(r, ("tb." + std::to_string(i)).c_str(), TB_TITLES[i], &c.touch_show[i], nullptr);
             r.back().key = TB_KEYS[i];
             if (i == TB_MINUS)  // (both platforms: the default ini's says only what the buttons are)
@@ -6146,13 +6125,13 @@ void touch_row(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
         lit_glass(dl, rect, line, held, .6f, .8f, true);
     } else if (held && !plated) {
         if (t.game)
-            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 34), glass_round(rect, line));
+            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(20, 23, 27, 82), glass_round(rect, line));
         else
             dl->AddRectFilled(rect.Min, rect.Max, fade(k.glow, .14f));
     }
     if (!plated && t.game) {  // (lines between the rows, as in the game's lists)
         float y = rect.Max.y + ImGui::GetStyle().ItemSpacing.y * .5f;
-        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(IM_COL32(255, 255, 255, 255), .09f), std::max(1.f, line * .4f));
+        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(IM_COL32(0, 0, 0, 255), .28f), std::max(1.f, line * .4f));
     }
     dl->PushClipRect(rect.Min, rect.Max, true);
     if (lit && !plated && !t.game)
@@ -6286,7 +6265,7 @@ void help_box(ImGuiWindow *w, const Row &r, float width) {
     ImGui::Dummy(ImVec2(width, box.GetHeight()));
     ImDrawList *dl = w->DrawList;
     if (theme().game) {
-        dl->AddRectFilled(box.Min, box.Max, IM_COL32(255, 255, 255, 24), glass_round(box, line));
+        dl->AddRectFilled(box.Min, box.Max, IM_COL32(8, 10, 13, 108), glass_round(box, line));
     } else {
         dl->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
         dl->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
@@ -6410,7 +6389,7 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                 if (!list && ImGui::IsItemHovered()) s.hovered = tab.id;
                 if (!list && ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride)) s.pointing = true;
                 if (s.focus == tab.id && tab.enabled && !passive) own_focus(w, id, rect);
-                const ImU32 fill = t.game ? (tab.current ? IM_COL32(255, 255, 255, 62) : IM_COL32(255, 255, 255, 18))
+                const ImU32 fill = t.game ? (tab.current ? IM_COL32(34, 37, 42, 148) : IM_COL32(8, 10, 13, 42))
                                           : tab.current ? t.tab_active : t.tab;  // (glass: the picked tab a lighter pane)
                 const ImU32 ink = tab.enabled ? (tab.current ? t.accent_bright : t.text) : t.text_off;
                 w->DrawList->AddRectFilled(rect.Min, rect.Max, fill, t.game ? glass_round(rect, s.m.line) : t.rounding);
@@ -6422,7 +6401,7 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                                                ImVec2(rect.Max.x - tw * .25f, rect.Max.y), t.accent, t.rounding);
                 if (held)
                     w->DrawList->AddRectFilled(rect.Min, rect.Max,
-                                               t.game ? IM_COL32(255, 255, 255, 34) : IM_COL32(255, 255, 255, 22),
+                                               t.game ? IM_COL32(20, 23, 27, 82) : IM_COL32(0, 0, 0, 72),
                                                t.game ? glass_round(rect, s.m.line) : t.rounding);
                 ImVec2 label = ImGui::CalcTextSize(tab.title.c_str());
                 w->DrawList->AddText(ImVec2(rect.GetCenter().x - label.x * .5f, rect.GetCenter().y - label.y * .5f),
@@ -6998,7 +6977,7 @@ void commands(const Config &before) {
         s.command = Command::None;
         // (the Save row is greyed once saved: Reset is picked; the phone's header Save leaves the row picked be)
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
-            focus("reset");
+            focus(current_page() == "shader" && g_shader_settings_tab == 1 ? "save" : "reset");
     }
     if (!equal(before, s.draft) && dirty())
         s.saved_notice = false;
@@ -7105,7 +7084,7 @@ void touch_picker(std::vector<Row> &options, float scale) {
     if (look.game) {
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(s.m.H), ImDrawFlags_RoundCornersTop);
         dl->AddRectFilled(ImVec2(x0, y0 + band),
-                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(255, 255, 255, 22));
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(0, 0, 0, 72));
     } else {
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
     }
@@ -7147,7 +7126,7 @@ void touch_picker(std::vector<Row> &options, float scale) {
         ImRect box(p, ImVec2(p.x + cw, p.y + help_h - spacing));
         ImGui::Dummy(box.GetSize());
         if (look.game)
-            choices->DrawList->AddRectFilled(box.Min, box.Max, IM_COL32(255, 255, 255, 24), glass_round(box, line));
+            choices->DrawList->AddRectFilled(box.Min, box.Max, IM_COL32(8, 10, 13, 108), glass_round(box, line));
         else {
             choices->DrawList->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
             choices->DrawList->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
@@ -7175,13 +7154,28 @@ void touch_panel(bool *open, const Config &before) {
     ImGuiViewport *vp = ImGui::GetMainViewport();
     const Theme &look = theme();
     const Look k = touch_look();
-    float H = vp->WorkSize.y, base = ImGui::GetFontSize();
-    float scale = std::clamp(.034f * H * s.draft.menu_scale / 100.f, .022f * H, .05f * H) / base;
-    ImVec2 panel(std::min(vp->WorkSize.x * .92f, H * 2.6f), H * .92f);
+    const float ui_scale = std::clamp(s.draft.menu_scale / 100.f, .5f, 2.f);
+    const float screen_h = vp->WorkSize.y;
+    float H = screen_h * ui_scale, base = ImGui::GetFontSize();
+    float scale = .034f * H / base;
+    ImVec2 panel(std::min(vp->WorkSize.x * .92f, H * 2.6f),
+                 std::min(vp->WorkSize.y * .92f, H * .92f));
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - panel.x) * .5f,
                                    vp->WorkPos.y + (vp->WorkSize.y - panel.y) * .5f),
                             ImGuiCond_Always);
     ImGui::SetNextWindowSize(panel, ImGuiCond_Always);
+    const ImGuiStyle menu_style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(menu_style.ItemSpacing.x * ui_scale, menu_style.ItemSpacing.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                        ImVec2(menu_style.ItemInnerSpacing.x * ui_scale, menu_style.ItemInnerSpacing.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(menu_style.FramePadding.x * ui_scale, menu_style.FramePadding.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                        ImVec2(menu_style.CellPadding.x * ui_scale, menu_style.CellPadding.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, menu_style.IndentSpacing * ui_scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, menu_style.ScrollbarSize * ui_scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, menu_style.GrabMinSize * ui_scale);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.panel));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(look.text));
@@ -7226,7 +7220,7 @@ void touch_panel(bool *open, const Config &before) {
     if (look.game) {
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(H), ImDrawFlags_RoundCornersTop);
         dl->AddRectFilled(ImVec2(x0, y0 + band),
-                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(255, 255, 255, 22));
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(0, 0, 0, 72));
     } else {
         dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
         dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line * .7f), look.accent);
@@ -7377,7 +7371,7 @@ void touch_panel(bool *open, const Config &before) {
         if (look.game) {
             float y = bottom - ornament * .5f;
             dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(left + tw * .9f, y),
-                        IM_COL32(255, 255, 255, 22), std::max(1.f, line * .4f));
+                        IM_COL32(0, 0, 0, 72), std::max(1.f, line * .4f));
         } else {
             float y = bottom - credits - ornament * .5f, cx = left + tw * .5f;
             dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(cx - f * .55f, y), fade(k.rule, .5f), std::max(1.f, line * .5f));
@@ -7395,7 +7389,7 @@ void touch_panel(bool *open, const Config &before) {
     } else if (s.view == View::Keyboard) {  // (the text typed so far, the keys under it)
         ImRect field(left, top, end, top + f * 2.3f);
         if (look.game)
-            dl->AddRectFilled(field.Min, field.Max, IM_COL32(255, 255, 255, 26), glass_round(field, line));
+            dl->AddRectFilled(field.Min, field.Max, IM_COL32(8, 10, 13, 92), glass_round(field, line));
         else {
             dl->AddRectFilled(field.Min, field.Max, IM_COL32(14, 14, 14, 235));
             dl->AddRect(field.Min, field.Max, k.rule, 0, 0, line * .7f);
@@ -7525,7 +7519,7 @@ void touch_panel(bool *open, const Config &before) {
         touch_picker(options, scale);
     else
         s.dropdown.hovered = false;
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(10);
     ImGui::PopStyleColor(4);
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
         s.swallow = false;  // (the press it was for has let go)
@@ -8271,7 +8265,7 @@ void settings_panel(bool *open) {
     ImGuiViewport *vp = ImGui::GetMainViewport();
     float scale = s.draft.menu_scale / 100.f;
     float base = ImGui::GetFontSize();
-    float margin = std::min(16.f, vp->WorkSize.x * .025f);
+    float margin = std::min(16.f * scale, vp->WorkSize.x * .025f);
     float width = std::min(vp->WorkSize.x - 2 * margin, base * scale * 56);
     bool sized = s.custom_size.x > 0;
     if (sized) {
@@ -8293,9 +8287,9 @@ void settings_panel(bool *open) {
             (direction(ImGuiKey_UpArrow, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp) ? 1 : 0);
         auto *w = ImGui::FindWindowByName("Settings##main");
         float h = w ? w->Size.y : 200;
-        s.move_position.x = std::clamp(s.move_position.x + x * 16, vp->WorkPos.x,
+        s.move_position.x = std::clamp(s.move_position.x + x * 16 * scale, vp->WorkPos.x,
                                        vp->WorkPos.x + std::max(0.f, vp->WorkSize.x - width));
-        s.move_position.y = std::clamp(s.move_position.y + y * 16, vp->WorkPos.y,
+        s.move_position.y = std::clamp(s.move_position.y + y * 16 * scale, vp->WorkPos.y,
                                        vp->WorkPos.y + std::max(0.f, vp->WorkSize.y - h));
         s.position_override = true;
     }
@@ -8307,6 +8301,20 @@ void settings_panel(bool *open) {
         ImGui::SetNextWindowPos(
             ImVec2(vp->WorkPos.x + (vp->WorkSize.x - width) * .5f, vp->WorkPos.y + margin), ImGuiCond_Always);
     const Theme &look = theme();
+    const ImGuiStyle menu_style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(menu_style.WindowPadding.x * scale, menu_style.WindowPadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(menu_style.FramePadding.x * scale, menu_style.FramePadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(menu_style.ItemSpacing.x * scale, menu_style.ItemSpacing.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                        ImVec2(menu_style.ItemInnerSpacing.x * scale, menu_style.ItemInnerSpacing.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                        ImVec2(menu_style.CellPadding.x * scale, menu_style.CellPadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, menu_style.IndentSpacing * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, menu_style.ScrollbarSize * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, menu_style.GrabMinSize * scale);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.panel));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(look.text));
     ImGui::PushStyleColor(ImGuiCol_Border, vec(look.edge));
@@ -8547,7 +8555,7 @@ void settings_panel(bool *open) {
         draw_dropdown(options, scale, base);
     else
         s.dropdown.hovered = false;
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(10);
     ImGui::PopStyleColor(3);
 #ifndef __ANDROID__
     // Coming in: the menu down into place, fading in; a dialog or a page, its contents over the panel that stays.
