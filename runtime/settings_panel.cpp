@@ -427,7 +427,7 @@ Look touch_look() {
         return {IM_COL32(255, 255, 255, 26), IM_COL32(255, 255, 255, 60), IM_COL32(235, 235, 235, 255),
                 IM_COL32(255, 255, 255, 60), IM_COL32(255, 255, 255, 255), IM_COL32(205, 205, 205, 255),
                 IM_COL32(255, 255, 255, 255), IM_COL32(255, 255, 255, 78), IM_COL32(255, 255, 255, 40),
-                IM_COL32(255, 255, 255, 16)};
+                IM_COL32(255, 255, 255, 0)};
     return {t.popup, t.divider | IM_COL32_A_MASK, t.accent, fade(t.accent, .35f), t.text, t.text_dim, t.accent_bright,
             fade(t.accent, .55f), fade(t.accent, .25f), t.popup};
 }
@@ -458,7 +458,7 @@ float glass_radius(float H) { return std::max(8.f, H * .022f); }
 float glass_round(const ImRect &r, float line) { return std::min(line * 3.5f, r.GetHeight() * .3f); }
 // A finger's button: a rounded plate of frosted grey, a little lighter at its top, no edge; lighter while held, faded
 // while it does nothing
-void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled) {
+void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled, bool flat = false) {
     const Look k = touch_look();
     if (!theme().game) {
         float a = enabled ? 1.f : .45f, in = line * 1.8f;
@@ -473,6 +473,8 @@ void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled)
                         fade(k.glow, .7f), 0, 0, line);
         return;
     }
+    if (flat && !held)
+        return;
     float a = enabled ? 1.f : .45f, rd = glass_round(r, line);
     dl->AddRectFilled(r.Min, r.Max,
                       fade(held ? IM_COL32(255, 255, 255, 62) : IM_COL32(255, 255, 255, 26), a), rd);
@@ -695,7 +697,8 @@ void help_seal(ImDrawList *dl, ImVec2 c, float r, bool open, bool held) {
         dl->AddCircle(c, r, k.edge, 0, line);
         dl->AddCircle(c, r - line * 1.7f, fade(k.rule, open ? .9f : .55f), 0, std::max(1.f, line * .5f));
     } else {
-        dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
+        if (held || open)
+            dl->AddCircleFilled(c, r, k.lit);
     }
     ImFont *tf = title_font();
     float size = std::floor(r * 1.25f);
@@ -7188,7 +7191,7 @@ void touch_picker(std::vector<Row> &options, float scale) {
     bool held = false;
     if (touch_button("###shut", shut, true, &held))
         close_dropdown();
-    plate(dl, shut, line, held, true);
+    plate(dl, shut, line, held, true, true);
     cross(dl, shut.GetCenter(), side * .2f, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
     float title_end = shut.Min.x - pad * .5f;
     if (helped) {  // (its "?", left of the X)
@@ -7313,7 +7316,7 @@ void touch_panel(bool *open, const Config &before) {
         ImRect r(x0 + pad, by, x0 + pad + side, by + side);
         if (touch_button("###back", r, true, &held))
             later = [open]() { ask_back(open); };
-        plate(dl, r, line, held, true);
+        plate(dl, r, line, held, true, true);
         chevron(dl, r.GetCenter(), side * .2f, -1, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
         title_x = r.Max.x + pad * 1.2f;
     }
@@ -7321,7 +7324,7 @@ void touch_panel(bool *open, const Config &before) {
         ImRect r(right - side, by, right, by + side);
         if (touch_button("###close", r, true, &held))
             later = [open]() { ask_close(open); };
-        plate(dl, r, line, held, true);
+        plate(dl, r, line, held, true, true);
         cross(dl, r.GetCenter(), side * .2f, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
         bool can = dirty() || pending_text();
         const char *label = tr("Save");
@@ -7330,7 +7333,7 @@ void touch_panel(bool *open, const Config &before) {
         ImRect save_rect(r.Min.x - pad - sw, by, r.Min.x - pad, by + side);
         if (touch_button("###save", save_rect, can, &held))
             s.command = Command::Save;
-        plate(dl, save_rect, line, held, can);
+        plate(dl, save_rect, line, held, can, true);
         shadow_text(dl, f,
                     ImVec2(save_rect.GetCenter().x - ts.x * .5f, save_rect.GetCenter().y - ts.y * .5f),
                     can ? k.glow : look.text_off, label);
@@ -7439,7 +7442,7 @@ void touch_panel(bool *open, const Config &before) {
                 if (!small && !look.game)
                     dl->AddTriangleFilled(ImVec2(r.Max.x, cy - n), ImVec2(r.Max.x + pad * .75f, cy), ImVec2(r.Max.x, cy + n), k.glow);
             } else
-                plate(dl, r, line * .8f, held, true);
+                plate(dl, r, line * .8f, held, true, true);
             float mark = small ? f * .95f : f * 1.25f, mx = r.Min.x + mark * .5f + f * .45f;
             section_icon(dl, i, ImVec2(mx, cy), mark, active ? bright : fade(k.rule, .95f));
             const char *name = tr(page_names[i]);
