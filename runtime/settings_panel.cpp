@@ -2441,7 +2441,7 @@ void mods_rows(std::vector<Row> &r) {
     auto result = mods.scan;  // (the scan thread fills it; `done` says when)
 #ifdef __ANDROID__  // (as the cheats: copied into the app's folders by ImportActivity)
     action(r, "mods.add", tr("Add a mod"), []() { ui_request_import(1); });
-    r.back().help = tr("Copies a mod's folder (with romfs or exefs in it) or its .zip from your phone's storage. You can also put it yourself in the mods folder inside your game folder. The game restarts to load it.");
+    r.back().help = tr("Choose a mod .zip from your phone's storage. The game restarts to load it.");
     // (DLC: the game takes them only in its Download menu, which needs its online services, and stops with an error
     // without them, even with a connection said to be there. The rest is in place - services/dlc.c, ImportActivity -
     // and the row shows in a test run with MHGU_DLC=1)
@@ -5278,7 +5278,7 @@ std::vector<Row> main_rows() {
     std::vector<Row> r = page_rows(id);
     if (!touch_ui() || SDL_HasGamepad())  // (a finger has the header's Save; a controller can't reach that one)
         action(r, "save", tr("Save"), []() { s.command = Command::Save; }, dirty());
-    if (s.page != ABOUT_PAGE && !(id == "shader" && g_shader_settings_tab == 1))
+    if (s.page != ABOUT_PAGE && id != "shader")
         action(r, "reset", tr(s.view == View::Page ? "Reset this page" : "Reset this section"), [id]() {
             s.reset_at = id;
             push(View::Reset, "dialog.cancel");
@@ -6975,7 +6975,7 @@ void commands(const Config &before) {
         s.command = Command::None;
         // (the Save row is greyed once saved: Reset is picked; the phone's header Save leaves the row picked be)
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
-            focus(current_page() == "shader" && g_shader_settings_tab == 1 ? "save" : "reset");
+            focus(current_page() == "shader" ? "save" : "reset");
     }
     if (!equal(before, s.draft) && dirty())
         s.saved_notice = false;
