@@ -369,7 +369,7 @@ static void apply_input(ImGuiIO &io) {
 // ------------------------------------------------------------------ setup
 static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graphics.cpp, Graphics::setupStyle)
     style.WindowPadding = {12.0f, 12.0f};
-    style.WindowRounding = 2.0f;
+    style.WindowRounding = 0.0f;
     style.WindowBorderSize = 1.0f;
     style.WindowMinSize = {20.0f, 20.0f};
     style.WindowTitleAlign = {0.5f, 0.5f};
@@ -379,7 +379,7 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     style.PopupRounding = 0.0f;
     style.PopupBorderSize = 1.0f;
     style.FramePadding = {6.0f, 6.0f};
-    style.FrameRounding = 1.0f;
+    style.FrameRounding = 0.0f;
     style.FrameBorderSize = 0.0f;
     style.ItemSpacing = {12.0f, 6.0f};
     style.ItemInnerSpacing = {6.0f, 3.0f};
@@ -389,21 +389,21 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     style.ScrollbarSize = 12.0f;
     style.ScrollbarRounding = 0.0f;
     style.GrabMinSize = 12.0f;
-    style.GrabRounding = 1.0f;
+    style.GrabRounding = 0.0f;
     style.TabRounding = 0.0f;
     style.TabBorderSize = 0.0f;
     style.TabCloseButtonMinWidthUnselected = 0.0f;
     style.ColorButtonPosition = ImGuiDir_Right;
     style.ButtonTextAlign = {0.5f, 0.5f};
     style.SelectableTextAlign = {0.0f, 0.0f};
-    const ImVec4 bg = {0.078f, 0.086f, 0.102f, 1.0f}, dark = {0.047f, 0.055f, 0.071f, 1.0f},
-                 frame = {0.118f, 0.133f, 0.149f, 1.0f}, line = {0.157f, 0.169f, 0.192f, 1.0f},
-                 hover = {0.196f, 0.176f, 0.545f, 1.0f}, active = {0.235f, 0.216f, 0.596f, 1.0f},
-                 accent = {0.498f, 0.514f, 1.0f, 1.0f}, bar = {0.098f, 0.106f, 0.122f, 1.0f},
-                 dim = {0.196f, 0.176f, 0.545f, 0.502f}, sep = {0.157f, 0.184f, 0.251f, 1.0f};
+    const ImVec4 bg = {0.020f, 0.024f, 0.030f, 0.72f}, dark = {0.008f, 0.011f, 0.016f, 0.78f},
+                 frame = {0.035f, 0.041f, 0.050f, 0.66f}, line = {0.105f, 0.116f, 0.132f, 0.58f},
+                 hover = {0.070f, 0.074f, 0.090f, 0.74f}, active = {0.105f, 0.110f, 0.132f, 0.82f},
+                 accent = {0.690f, 0.700f, 0.730f, 0.96f}, bar = {0.018f, 0.022f, 0.029f, 0.70f},
+                 dim = {0.020f, 0.024f, 0.032f, 0.42f}, sep = {0.085f, 0.098f, 0.116f, 0.62f};
     ImVec4 *c = style.Colors;
     c[ImGuiCol_Text] = {1.0f, 1.0f, 1.0f, 1.0f};
-    c[ImGuiCol_TextDisabled] = {0.275f, 0.318f, 0.451f, 1.0f};
+    c[ImGuiCol_TextDisabled] = {0.48f, 0.50f, 0.54f, 0.90f};
     c[ImGuiCol_WindowBg] = c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = c[ImGuiCol_BorderShadow] = bg;
     c[ImGuiCol_Border] = line;
     c[ImGuiCol_FrameBg] = frame;
@@ -417,7 +417,7 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     c[ImGuiCol_ScrollbarGrabHovered] = line;
     c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = accent;
     c[ImGuiCol_SliderGrabActive] = {0.537f, 0.553f, 1.0f, 1.0f};
-    c[ImGuiCol_Button] = {0.257f, 0.267f, 0.554f, 1.0f};
+    c[ImGuiCol_Button] = {0.050f, 0.056f, 0.066f, 0.72f};
     c[ImGuiCol_ButtonHovered] = c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ResizeGripHovered] = hover;
     c[ImGuiCol_ButtonActive] = c[ImGuiCol_HeaderActive] = c[ImGuiCol_ResizeGripActive] = active;
     c[ImGuiCol_Header] = c[ImGuiCol_ResizeGrip] = frame;
@@ -708,7 +708,7 @@ static void draw_plate(const std::string &title, const std::string &text, float 
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
         // (glass: translucent grey, rounded, no edge and no rules)
-        dl->AddRectFilled(p0, p1, color(52 / 255.f, 54 / 255.f, 58 / 255.f, .78f), 8 * scale);
+        dl->AddRectFilled(p0, p1, color(8 / 255.f, 10 / 255.f, 14 / 255.f, .66f));
     } else if (theme == THEME_GOLD) {
         dl->AddRectFilled(p0, p1, color(34 / 255.f, 25 / 255.f, 19 / 255.f, .94f), 6 * scale);
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), color(213 / 255.f, 162 / 255.f, 79 / 255.f, 1), 6 * scale,
@@ -746,7 +746,7 @@ static void draw_chat(const char *line, uint64_t now, float scale) {
     // with a bar at its left, Hunter the game's window with a red and green rule along its top and bottom
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
-        dl->AddRectFilled(p0, p1, IM_COL32(52, 54, 58, 200), 8 * scale);  // (glass: no edge, no rules)
+        dl->AddRectFilled(p0, p1, IM_COL32(8, 10, 14, 166));  // (square, dark translucent glass)
     } else {
         bool gold = theme == THEME_GOLD;
         dl->AddRectFilled(p0, p1, gold ? IM_COL32(34, 25, 19, 240) : IM_COL32(6, 10, 17, 235), 6 * scale);
