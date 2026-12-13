@@ -3,6 +3,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,8 @@ typedef struct {
 int mods_installed(ModEntry *out, int max);
 // Did the game load the mod `name` at its start (mods.c)? It reads that mod's files while it runs.
 bool mods_loaded(const char *name);
+// Its position in the actual load order, or -1 when it was not loaded.
+int mods_load_order_index(const char *name);
 // The part of mod `name` the port could not use at this start (an exefs/main not laid out as the game's: "exefs/main"), or
 // NULL (mods.c)
 const char *mods_refused_part(const char *name);
@@ -32,12 +35,23 @@ const char *mods_refused_part(const char *name);
 // set when it can't
 bool mods_save_order(const ModEntry *e, int n, char *err, size_t errsz);
 
-// What a mod pair changes in common
+// What two mods both change. ARC entries can be resolved independently; ordinary files use load order.
 #define MODSCAN_FIELD 160
+#define MODSCAN_ARCHIVE 1400
+#define MODSCAN_ENTRY 65
+enum { MOD_CONFLICT_FILE = 0, MOD_CONFLICT_DATA_DIFFERENT = 1, MOD_CONFLICT_IDENTICAL = 2 };
 typedef struct {
-    int a, b;                 // indexes of two mods in the list given to modscan_run (a < b)
-    int replaced, merged;     // files only one of the two can win; archives whose entries both can keep
+    char archive[MODSCAN_ARCHIVE];
+    char entry[MODSCAN_ENTRY]; // empty for a whole-file conflict
+    uint32_t type;             // ARC entry type; zero for a whole-file conflict
+    int kind;
+} ModConflictEntry;
+typedef struct {
+    int a, b;
+    int replaced, merged;
     char example[MODSCAN_FIELD];
+    ModConflictEntry *entries;
+    int nentries, capentries;
 } ModConflict;
 typedef struct {
     int nmods, nconflicts;

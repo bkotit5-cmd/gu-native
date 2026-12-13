@@ -66,6 +66,13 @@ bool mods_loaded(const char *name) {  // (the list made at the start, fixed from
     return false;
 }
 
+int mods_load_order_index(const char *name) {
+    if (!name) return -1;
+    for (int i = 0; i < g_nmods; i++)
+        if (!strcmp(g_names[i], name)) return i;
+    return -1;
+}
+
 int mods_romfs_layers(const char **out, int max) {
     list_mods();
     int k = 0;

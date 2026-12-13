@@ -237,9 +237,27 @@ static void walk(Items *it, int mod, const char *root, const char *rel, int dept
         if (S_ISDIR(st.st_mode)) {
             walk(it, mod, root, r, depth + 1);
         } else if (S_ISREG(st.st_mode)) {
-            if (it->n == it->cap) it->v = realloc(it->v, sizeof *it->v * (size_t)(it->cap = it->cap ? it->cap * 2 : 1024));
-            for (char *c = r; *c; c++) *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
-            it->v[it->n++] = (Item){strdup(r), strdup(p), (long long)st.st_size, mod};
+            char target[1400];
+            const char *canonical = r;
+            const char partial_prefix[] = "nativeNX/partial/";
+            if (!strncasecmp(r, partial_prefix, sizeof partial_prefix - 1)) {
+                const char *group = r + sizeof partial_prefix - 1;
+                const char *slash = strchr(group, '/');
+                if (!slash || !slash[1]) continue;
+                snprintf(target, sizeof target, "nativeNX/%s", slash + 1);
+                canonical = target;
+            }
+            if (it->n == it->cap) {
+                int next_cap = it->cap ? it->cap * 2 : 1024;
+                Item *next = realloc(it->v, sizeof *it->v * (size_t)next_cap);
+                if (!next) { closedir(d); return; }
+                it->v = next;
+                it->cap = next_cap;
+            }
+            char *relative = strdup(canonical), *full = strdup(p);
+            if (!relative || !full) { free(relative); free(full); continue; }
+            for (char *c = relative; *c; c++) *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+            it->v[it->n++] = (Item){relative, full, (long long)st.st_size, mod};
         }
     }
     closedir(d);
@@ -296,15 +314,37 @@ static bool same_file(const Item *a, const Item *b) {
 static ModConflict *pair(ModScan *s, int *cap, int a, int b) {
     for (int i = 0; i < s->nconflicts; i++)
         if (s->conflicts[i].a == a && s->conflicts[i].b == b) return &s->conflicts[i];
-    if (s->nconflicts == *cap) s->conflicts = realloc(s->conflicts, sizeof *s->conflicts * (size_t)(*cap = *cap ? *cap * 2 : 16));
+    if (s->nconflicts == *cap) {
+        int next = *cap ? *cap * 2 : 16;
+        ModConflict *p = realloc(s->conflicts, sizeof *s->conflicts * (size_t)next);
+        if (!p) return NULL;
+        s->conflicts = p; *cap = next;
+    }
     ModConflict *c = &s->conflicts[s->nconflicts++];
     memset(c, 0, sizeof *c);
-    c->a = a, c->b = b;
+    c->a = a; c->b = b;
     return c;
 }
-
+static bool conflict_entry(ModConflict *c, const char *archive, const char *entry, uint32_t type, int kind) {
+    if (!c) return false;
+    if (c->nentries == c->capentries) {
+        int next = c->capentries ? c->capentries * 2 : 8;
+        ModConflictEntry *p = realloc(c->entries, sizeof *c->entries * (size_t)next);
+        if (!p) return false;
+        c->entries = p; c->capentries = next;
+    }
+    ModConflictEntry *e = &c->entries[c->nentries++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->archive, sizeof e->archive, "%s", archive);
+    if (entry) snprintf(e->entry, sizeof e->entry, "%s", entry);
+    e->type = type; e->kind = kind;
+    c->replaced++;
+    if (!c->example[0]) snprintf(c->example, sizeof c->example, "%s", archive);
+    return true;
+}
 void modscan_run(const char (*names)[128], int n, ModScan *out) {
     memset(out, 0, sizeof *out);
+    arc_resolutions_load();
     if (n > MODS_MAX) n = MODS_MAX;
     out->nmods = n;
     Items it = {0};
@@ -323,30 +363,40 @@ void modscan_run(const char (*names)[128], int n, ModScan *out) {
         bool arc = len > 4 && !strcmp(it.v[i].rel + len - 4, ".arc");
         char orig[1500];
         bool have_orig = j - i > 1 && arc && game_file(it.v[i].rel, orig, sizeof orig);
-        for (int x = i; x < j; x++)
+        for (int x = i; x < j; x++) {
             for (int y = x + 1; y < j; y++) {
-                if (it.v[x].mod == it.v[y].mod) continue;  // (the same mod's folder twice)
-                int ov = -1;
-                char entry[80] = "";
-                if (have_orig) ov = arc_overlap(orig, it.v[x].path, it.v[y].path, entry, sizeof entry);
-                if (ov == 0) {
-                    ModConflict *c = pair(out, &cap, it.v[x].mod, it.v[y].mod);
-                    c->merged++;
-                    if (!c->example[0]) snprintf(c->example, sizeof c->example, "%s", it.v[x].rel);
-                    continue;
+                if (it.v[x].mod == it.v[y].mod) continue;
+                if (have_orig) {
+                    ArcConflictEntry *entries = NULL;
+                    int count = arc_conflicts(orig, it.v[x].path, it.v[y].path, &entries);
+                    if (count >= 0) {
+                        ModConflict *c = pair(out, &cap, it.v[x].mod, it.v[y].mod);
+                        if (c) {
+                            c->merged++;
+                            if (!c->example[0]) snprintf(c->example, sizeof c->example, "%s", it.v[i].rel);
+                            for (int z = 0; z < count; z++)
+                                conflict_entry(c, it.v[i].rel, entries[z].name, entries[z].type,
+                                               entries[z].kind == ARC_CONFLICT_IDENTICAL
+                                                   ? MOD_CONFLICT_IDENTICAL : MOD_CONFLICT_DATA_DIFFERENT);
+                        }
+                        free(entries);
+                        continue;
+                    }
+                    free(entries);
                 }
-                if (ov < 0 && same_file(&it.v[x], &it.v[y])) continue;
+                if (same_file(&it.v[x], &it.v[y])) continue;
                 ModConflict *c = pair(out, &cap, it.v[x].mod, it.v[y].mod);
-                c->replaced++;
-                if (c->replaced == 1) snprintf(c->example, sizeof c->example, "%s", it.v[x].rel);
+                conflict_entry(c, it.v[i].rel, NULL, 0, MOD_CONFLICT_FILE);
             }
+        }
         i = j;
     }
     for (int i = 0; i < it.n; i++) free(it.v[i].rel), free(it.v[i].path);
     free(it.v);
 }
-
 void modscan_free(ModScan *s) {
+    if (s->conflicts)
+        for (int i = 0; i < s->nconflicts; i++) free(s->conflicts[i].entries);
     free(s->conflicts);
     s->conflicts = NULL;
     s->nconflicts = 0;

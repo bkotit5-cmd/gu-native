@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "arcmerge.h"
+#include "modorder.h"
 #include "rt.h"
 #include "diag.h"
 #include "verify.h"
@@ -37,6 +38,7 @@ typedef struct Dir Dir;
 typedef struct {
     char *name, *path;  // path: the host file
     char *orig;         // the game's own file, once a mod has replaced it
+    char *source_mod;   // mod currently providing the whole archive (per-entry owners live in the ARC sidecar)
     uint64_t size, data_off;
     int64_t mtime, ctime;  // filesystem timestamps captured for persistent ARC cache validation
     uint64_t ctime_nsec, inode, device;  // POSIX sub-second change time and file identity
@@ -406,7 +408,7 @@ static void check_ahead(Dir *dst, Dir *src, ArcMergeStats *stats) {
     free(checks.items);
 }
 
-static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
+static int merge(Dir *dst, Dir *src, ArcMergeStats *stats, const char *mod_name, const char *rel_dir) {
     int changed = 0;
     for (int i = 0; i < src->nfiles; i++) {
         File *f = src->files[i];
@@ -425,7 +427,11 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                 else if (f->partial < 0) partial = -1;
                 else if (!d->orig) partial = arc_partial(orig, f->path);
             }
-            char merged[1200];
+            char merged[1200], archive_rel[1500];
+            snprintf(archive_rel, sizeof archive_rel, "%s%s%s", rel_dir && *rel_dir ? rel_dir : "",
+                     rel_dir && *rel_dir ? "/" : "", f->name);
+            for (char *p = archive_rel; *p; p++)
+                if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + ('a' - 'A'));
             if (partial < 0) {
                 stats->partial_failed++;
                 diag_log_detail("[romfs] partial ARC inspection failed; kept previous archive: mod=%s original=%s\n",
@@ -433,7 +439,7 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                 continue;
             }
             if (arc && (d->orig || partial) &&
-                arc_merge(orig, d->path, f->path, merged, sizeof merged)) {
+                arc_merge(orig, d->path, f->path, archive_rel, mod_name, d->source_mod, merged, sizeof merged)) {
                 struct stat st;
                 if (!stat(merged, &st)) {
                     if (!d->orig) d->orig = strdup(orig);
@@ -441,13 +447,14 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
                     d->path = strdup(merged);
                     d->size = (uint64_t)st.st_size;
                     file_arc_stat(d, &st);
+                    free(d->source_mod);
+                    d->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
                     if (partial > 0) stats->partial_merged++;
                     changed++;
                     continue;
                 }
             }
             if (partial > 0) {
-                // Neither detected partials nor nativeNX/partial files may replace the base when merging fails.
                 stats->partial_failed++;
                 diag_log_detail("[romfs] partial ARC merge failed; kept previous archive: mod=%s original=%s\n",
                                 f->path, orig);
@@ -458,10 +465,13 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             d->path = strdup(f->path);
             d->size = f->size, d->mtime = f->mtime, d->ctime = f->ctime;
             d->ctime_nsec = f->ctime_nsec, d->inode = f->inode, d->device = f->device;
+            free(d->source_mod);
+            d->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
         } else {
             File *n = calloc(1, sizeof *n);
             n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size, n->mtime = f->mtime;
             n->ctime = f->ctime, n->ctime_nsec = f->ctime_nsec, n->inode = f->inode, n->device = f->device;
+            n->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
             file_asset_profile_init(n);
             add_file(dst, n);
         }
@@ -476,13 +486,14 @@ static int merge(Dir *dst, Dir *src, ArcMergeStats *stats) {
             n->name = strdup(s->name);
             add_dir(dst, n);
         }
-        changed += merge(dst->dirs[k], s, stats);
+        char child_rel[1500];
+        snprintf(child_rel, sizeof child_rel, "%s%s%s", rel_dir && *rel_dir ? rel_dir : "",
+                 rel_dir && *rel_dir ? "/" : "", s->name);
+        changed += merge(dst->dirs[k], s, stats, mod_name, child_rel);
     }
     return changed;
 }
 
-// ArcBarber layout: nativeNX/partial/<folder>/<path under nativeNX>. It is removed from the normal layer and applied
-// after that mod's ordinary files, in case those files replace or already merge the same game archive.
 static Dir *find_dir(const Dir *d, const char *name) {
     for (int i = 0; d && i < d->ndirs; i++)
         if (!strcasecmp(d->dirs[i]->name, name)) return d->dirs[i];
@@ -538,7 +549,7 @@ static bool keep_partial(Dir *dst, Dir *src, int *dropped) {
     return src->nfiles || src->ndirs;
 }
 
-static int apply_partial(Dir *root, Dir *partial, const char *mod, ArcMergeStats *stats) {
+static int apply_partial(Dir *root, Dir *partial, const char *mod_path, const char *mod_name, ArcMergeStats *stats) {
     Dir *nx = find_dir(root, "nativeNX");
     int changed = 0;
     if (partial->nfiles) {
@@ -552,10 +563,10 @@ static int apply_partial(Dir *root, Dir *partial, const char *mod, ArcMergeStats
         Dir *folder = partial->dirs[i];
         int dropped = 0;
         int kept = keep_partial(nx, folder, &dropped);
-        int merged = kept && nx ? merge(nx, folder, stats) : 0;
+        int merged = kept && nx ? merge(nx, folder, stats, mod_name, "nativeNX") : 0;
         changed += merged;
         diag_log_detail("[romfs] mod %s ArcBarber folder %s: %d archive(s) merged, %d file(s) skipped\n",
-                        mod, folder->name, merged, dropped);
+                        mod_path, folder->name, merged, dropped);
     }
     return changed;
 }
@@ -769,6 +780,39 @@ static void romfs_check(const Dir *root, const char *base_dir) {
 }
 #endif
 
+static void overlay_mod_name(const char *overlay, char *out, size_t outsz) {
+    ModEntry installed[MODS_MAX];
+    int count = mods_installed(installed, MODS_MAX);
+    for (int i = 0; i < count; i++) {
+        char path[1200];
+        if (mods_romfs_of(installed[i].name, path, sizeof path) && !strcasecmp(path, overlay)) {
+            snprintf(out, outsz, "%s", installed[i].name);
+            return;
+        }
+    }
+    const char *end = strrchr(overlay, '/');
+#ifdef _WIN32
+    const char *back = strrchr(overlay, '\\');
+    if (!end || (back && back > end)) end = back;
+#endif
+    const char *name = end ? end + 1 : overlay;
+    if (!strcasecmp(name, "romfs") && end) {
+        char parent[1200];
+        size_t len = (size_t)(end - overlay);
+        if (len >= sizeof parent) len = sizeof parent - 1;
+        memcpy(parent, overlay, len); parent[len] = 0;
+        const char *parent_end = strrchr(parent, '/');
+#ifdef _WIN32
+        const char *parent_back = strrchr(parent, '\\');
+        if (!parent_end || (parent_back && parent_back > parent_end)) parent_end = parent_back;
+#endif
+        name = parent_end ? parent_end + 1 : parent;
+        snprintf(out, outsz, "%s", name);
+        return;
+    }
+    snprintf(out, outsz, "%s", name);
+}
+
 static bool build(RomfsImage *im, const char *base_dir, const char *const *overlays, int noverlays, bool game) {
     int unread0 = g_unread;
     uint64_t t0 = plat_now_ns();
@@ -789,6 +833,7 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
     if (game) own_bytes(root, 0, false, &own, &movies);
     int unread_own = g_unread - unread0;
     arc_check_load();  // persistent ARC answer and base-table caches, before any parallel checks
+    arc_resolutions_load();
     for (int i = 0; i < noverlays; i++) {
         atomic_store(&g_mods_done, 0);
         atomic_store(&g_mods_phase, MODS_READING);
@@ -803,9 +848,11 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
         ArcMergeStats arc_stats = {0};
         const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
         Dir *partial = partial_env && *partial_env == '1' ? NULL : take_partial(o);
+        char mod_name[128];
+        overlay_mod_name(overlays[i], mod_name, sizeof mod_name);
         check_ahead(root, o, &arc_stats);
-        int n = merge(root, o, &arc_stats);
-        if (partial) n += apply_partial(root, partial, overlays[i], &arc_stats);
+        int n = merge(root, o, &arc_stats, mod_name, "");
+        if (partial) n += apply_partial(root, partial, overlays[i], mod_name, &arc_stats);
         atomic_store(&g_mods_phase, MODS_IDLE);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",

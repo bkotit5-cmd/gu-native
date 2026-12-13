@@ -503,17 +503,331 @@ int arc_partial_cached(const ArcFile *orig, const ArcFile *mod) {
 
 static bool write_atomic(const char *path, const void *a, size_t alen, const void *b, size_t blen, const void *c,
                          size_t clen) {
-    char tmp[256];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    char tmp[1400];
+    int tmp_len = snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if (tmp_len < 0 || (size_t)tmp_len >= sizeof tmp) return false;
     FILE *f = fopen(tmp, "wb");
     if (!f) return false;
     bool ok = fwrite(a, 1, alen, f) == alen && (!blen || fwrite(b, 1, blen, f) == blen) &&
               (!clen || fwrite(c, 1, clen, f) == clen);
     ok = fclose(f) == 0 && ok;
-    remove(path);  // (Windows' rename doesn't replace)
+#ifdef _WIN32
+    remove(path);  // Windows' rename doesn't replace an existing destination
+#endif
     if (ok) ok = rename(tmp, path) == 0;
     if (!ok) remove(tmp);
     return ok;
+}
+
+
+#define ARC_RESOLUTION_MAGIC "ARCCON01"
+#define ARC_OWNER_MAGIC "ARCOWN01"
+#define ARC_RESOLUTION_LIMIT 100000u
+#define ARC_OWNER_LIMIT (32u << 20)
+
+typedef struct {
+    char *archive, *entry, *winner;
+    uint32_t type;
+} ArcResolution;
+static ArcResolution *g_arc_resolutions;
+static size_t g_arc_resolution_count, g_arc_resolution_cap;
+static bool g_arc_resolutions_loaded;
+static pthread_mutex_t g_arc_resolution_lock = PTHREAD_MUTEX_INITIALIZER;
+extern const char *mods_dir(void);
+
+static bool resolution_path(char *out, size_t outsz) {
+    const char *dir = mods_dir();
+    if (!dir || !*dir) dir = "mods";
+    size_t len = strlen(dir);
+    const char *sep = len && (dir[len - 1] == '/' || dir[len - 1] == '\\') ? "" : "/";
+    int written = snprintf(out, outsz, "%s%sarc_conflict_resolutions.bin", dir, sep);
+    return written >= 0 && (size_t)written < outsz;
+}
+
+static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static char *dup_bytes(const uint8_t *p, size_t n) {
+    char *s = malloc(n + 1);
+    if (s) memcpy(s, p, n), s[n] = 0;
+    return s;
+}
+static void resolution_free(ArcResolution *r) {
+    free(r->archive); free(r->entry); free(r->winner);
+    memset(r, 0, sizeof *r);
+}
+static void resolution_load_locked(void) {
+    if (g_arc_resolutions_loaded) return;
+    g_arc_resolutions_loaded = true;
+    char path[1200];
+    if (!resolution_path(path, sizeof path)) return;
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return; }
+    long len = ftell(f);
+    if (len < 12 || (size_t)len > ARC_OWNER_LIMIT || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return; }
+    uint8_t *buf = malloc((size_t)len);
+    if (!buf) { fclose(f); return; }
+    bool ok = fread(buf, 1, (size_t)len, f) == (size_t)len;
+    fclose(f);
+    if (!ok || memcmp(buf, ARC_RESOLUTION_MAGIC, 8)) { free(buf); return; }
+    uint32_t count = rd32(buf + 8);
+    if (count > ARC_RESOLUTION_LIMIT) { free(buf); return; }
+    size_t pos = 12;
+    for (uint32_t i = 0; i < count; i++) {
+        if (pos + 10 > (size_t)len) { free(buf); return; }
+        uint32_t type = rd32(buf + pos);
+        uint16_t al = rd16(buf + pos + 4), el = rd16(buf + pos + 6), wl = rd16(buf + pos + 8);
+        pos += 10;
+        size_t bytes = (size_t)al + el + wl;
+        if (!al || !el || !wl || bytes > (size_t)len - pos) { free(buf); return; }
+        ArcResolution r = {0};
+        r.archive = dup_bytes(buf + pos, al); pos += al;
+        r.entry = dup_bytes(buf + pos, el); pos += el;
+        r.winner = dup_bytes(buf + pos, wl); pos += wl;
+        r.type = type;
+        if (!r.archive || !r.entry || !r.winner) {
+            resolution_free(&r);
+            for (size_t k = 0; k < g_arc_resolution_count; k++) resolution_free(&g_arc_resolutions[k]);
+            free(g_arc_resolutions); g_arc_resolutions = NULL;
+            g_arc_resolution_count = g_arc_resolution_cap = 0;
+            free(buf); return;
+        }
+        if (g_arc_resolution_count == g_arc_resolution_cap) {
+            size_t cap = g_arc_resolution_cap ? g_arc_resolution_cap * 2 : 32;
+            ArcResolution *next = realloc(g_arc_resolutions, cap * sizeof *next);
+            if (!next) { resolution_free(&r); free(buf); return; }
+            g_arc_resolutions = next; g_arc_resolution_cap = cap;
+        }
+        g_arc_resolutions[g_arc_resolution_count++] = r;
+    }
+    if (pos != (size_t)len) {
+        for (size_t k = 0; k < g_arc_resolution_count; k++) resolution_free(&g_arc_resolutions[k]);
+        free(g_arc_resolutions); g_arc_resolutions = NULL;
+        g_arc_resolution_count = g_arc_resolution_cap = 0;
+    }
+    free(buf);
+}
+static bool resolution_key_equal(const ArcResolution *r, const char *archive, const char *entry, uint32_t type) {
+    return r->type == type && !strcmp(r->archive, archive) && !strcmp(r->entry, entry);
+}
+static bool resolution_save_locked(void) {
+    size_t total = 12;
+    for (size_t i = 0; i < g_arc_resolution_count; i++) {
+        ArcResolution *r = &g_arc_resolutions[i];
+        size_t al = strlen(r->archive), el = strlen(r->entry), wl = strlen(r->winner);
+        if (!al || !el || !wl || al > 65535 || el > 65535 || wl > 65535) return false;
+        total += 10 + al + el + wl;
+        if (total > ARC_OWNER_LIMIT) return false;
+    }
+    uint8_t *buf = malloc(total);
+    if (!buf) return false;
+    memcpy(buf, ARC_RESOLUTION_MAGIC, 8);
+    wr32(buf + 8, (uint32_t)g_arc_resolution_count);
+    size_t pos = 12;
+    for (size_t i = 0; i < g_arc_resolution_count; i++) {
+        ArcResolution *r = &g_arc_resolutions[i];
+        size_t al = strlen(r->archive), el = strlen(r->entry), wl = strlen(r->winner);
+        wr32(buf + pos, r->type);
+        wr16(buf + pos + 4, (uint16_t)al); wr16(buf + pos + 6, (uint16_t)el); wr16(buf + pos + 8, (uint16_t)wl);
+        pos += 10;
+        memcpy(buf + pos, r->archive, al); pos += al;
+        memcpy(buf + pos, r->entry, el); pos += el;
+        memcpy(buf + pos, r->winner, wl); pos += wl;
+    }
+    const char *dir = mods_dir();
+    if (!dir || !*dir) dir = "mods";
+    struct stat dir_st;
+    if (stat(dir, &dir_st) != 0 && mkdir(dir, 0755) != 0) { free(buf); return false; }
+    if (stat(dir, &dir_st) != 0 || !S_ISDIR(dir_st.st_mode)) { free(buf); return false; }
+    char path[1200];
+    if (!resolution_path(path, sizeof path)) { free(buf); return false; }
+    bool ok = write_atomic(path, buf, total, NULL, 0, NULL, 0);
+    free(buf);
+    return ok;
+}
+void arc_resolutions_load(void) {
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+}
+void arc_resolutions_save(void) {
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    resolution_save_locked();
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+}
+bool arc_resolution_get(const char *archive, const char *entry, uint32_t type, char *winner, size_t winnersz) {
+    if (!archive || !entry || !winner || !winnersz) return false;
+    bool found = false;
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    for (size_t i = 0; i < g_arc_resolution_count; i++)
+        if (resolution_key_equal(&g_arc_resolutions[i], archive, entry, type)) {
+            snprintf(winner, winnersz, "%s", g_arc_resolutions[i].winner);
+            found = true; break;
+        }
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+    return found;
+}
+bool arc_resolution_set(const char *archive, const char *entry, uint32_t type, const char *winner) {
+    if (!archive || !*archive || !entry || !*entry || !winner || !*winner) return false;
+    bool ok = false, stored = false, replaced = false;
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    ArcResolution *existing = NULL;
+    for (size_t i = 0; i < g_arc_resolution_count; i++)
+        if (resolution_key_equal(&g_arc_resolutions[i], archive, entry, type)) {
+            existing = &g_arc_resolutions[i]; break;
+        }
+    ArcResolution old = {0};
+    ArcResolution fresh = {strdup(archive), strdup(entry), strdup(winner), type};
+    if (fresh.archive && fresh.entry && fresh.winner) {
+        if (existing) {
+            old = *existing;
+            *existing = fresh;
+            replaced = stored = true;
+        } else if (g_arc_resolution_count < ARC_RESOLUTION_LIMIT) {
+            if (g_arc_resolution_count == g_arc_resolution_cap) {
+                size_t cap = g_arc_resolution_cap ? g_arc_resolution_cap * 2 : 32;
+                ArcResolution *next = realloc(g_arc_resolutions, cap * sizeof *next);
+                if (next) g_arc_resolutions = next, g_arc_resolution_cap = cap;
+            }
+            if (g_arc_resolution_count < g_arc_resolution_cap) {
+                g_arc_resolutions[g_arc_resolution_count++] = fresh;
+                stored = true;
+            } else resolution_free(&fresh);
+        } else resolution_free(&fresh);
+    } else resolution_free(&fresh);
+
+    if (stored) {
+        ok = resolution_save_locked();
+        if (!ok) {
+            if (replaced) {
+                resolution_free(existing);
+                *existing = old;
+                memset(&old, 0, sizeof old);
+            } else {
+                resolution_free(&g_arc_resolutions[--g_arc_resolution_count]);
+            }
+        } else if (replaced) {
+            resolution_free(&old);
+        }
+    }
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+    return ok;
+}
+bool arc_resolution_clear(const char *archive, const char *entry, uint32_t type) {
+    if (!archive || !entry) return false;
+    bool changed = false, ok = true;
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    size_t old_count = g_arc_resolution_count;
+    ArcResolution *snapshot = old_count ? malloc(old_count * sizeof *snapshot) : NULL;
+    if (old_count && !snapshot) {
+        pthread_mutex_unlock(&g_arc_resolution_lock);
+        return false;
+    }
+    if (old_count) memcpy(snapshot, g_arc_resolutions, old_count * sizeof *snapshot);
+    for (size_t i = 0; i < g_arc_resolution_count; ) {
+        if (resolution_key_equal(&g_arc_resolutions[i], archive, entry, type)) {
+            g_arc_resolutions[i] = g_arc_resolutions[--g_arc_resolution_count];
+            changed = true;
+        } else i++;
+    }
+    if (changed) {
+        ok = resolution_save_locked();
+        if (!ok) {
+            free(g_arc_resolutions); // strings remain owned by the snapshot; restore the original array
+            g_arc_resolutions = snapshot;
+            g_arc_resolution_count = g_arc_resolution_cap = old_count;
+            snapshot = NULL;
+        } else {
+            for (size_t i = 0; i < old_count; i++)
+                if (resolution_key_equal(&snapshot[i], archive, entry, type))
+                    resolution_free(&snapshot[i]);
+        }
+    }
+    free(snapshot);
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+    return ok;
+}
+uint64_t arc_resolution_revision(void) {
+    uint64_t h = 14695981039346656037ull;
+    pthread_mutex_lock(&g_arc_resolution_lock);
+    resolution_load_locked();
+    for (size_t i = 0; i < g_arc_resolution_count; i++) {
+        ArcResolution *r = &g_arc_resolutions[i];
+        h = fnv(h, r->archive, strlen(r->archive) + 1);
+        h = fnv(h, r->entry, strlen(r->entry) + 1);
+        h = fnv(h, &r->type, sizeof r->type);
+        h = fnv(h, r->winner, strlen(r->winner) + 1);
+    }
+    pthread_mutex_unlock(&g_arc_resolution_lock);
+    return h;
+}
+
+static bool owners_read(const char *path, Arc *prev, char ***owners_out) {
+    char side[1300]; snprintf(side, sizeof side, "%s.owners", path);
+    FILE *f = fopen(side, "rb");
+    if (!f) return false;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
+    long len = ftell(f);
+    if (len < 12 || (size_t)len > ARC_OWNER_LIMIT || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return false; }
+    uint8_t *buf = malloc((size_t)len);
+    if (!buf) { fclose(f); return false; }
+    bool ok = fread(buf, 1, (size_t)len, f) == (size_t)len;
+    fclose(f);
+    if (!ok || memcmp(buf, ARC_OWNER_MAGIC, 8) || rd32(buf + 8) != (uint32_t)prev->n) {
+        free(buf); return false;
+    }
+    char **owners = calloc((size_t)prev->n + 1, sizeof *owners);
+    if (!owners) { free(buf); return false; }
+    size_t pos = 12;
+    for (int i = 0; i < prev->n; i++) {
+        if (pos + 6 > (size_t)len) { ok = false; break; }
+        uint32_t type = rd32(buf + pos);
+        uint8_t nl = buf[pos + 4], ol = buf[pos + 5]; pos += 6;
+        if (!nl || nl > 64 || ol > 127 || (size_t)nl + ol > (size_t)len - pos) { ok = false; break; }
+        char name[65]; memcpy(name, buf + pos, nl); name[nl] = 0; pos += nl;
+        if (ol) owners[i] = dup_bytes(buf + pos, ol);
+        pos += ol;
+        if (strcmp(name, prev->e[i].name) || type != prev->e[i].type || (ol && !owners[i])) { ok = false; break; }
+    }
+    if (pos != (size_t)len) ok = false;
+    free(buf);
+    if (!ok) {
+        for (int i = 0; i < prev->n; i++) free(owners[i]);
+        free(owners); return false;
+    }
+    *owners_out = owners;
+    return true;
+}
+static bool owners_write(const char *path, Arc *arc, char **owners) {
+    size_t total = 12;
+    for (int i = 0; i < arc->n; i++) {
+        size_t nl = strnlen(arc->e[i].name, 64), ol = owners[i] ? strlen(owners[i]) : 0;
+        if (!nl || nl > 64 || ol > 127) return false;
+        total += 6 + nl + ol;
+        if (total > ARC_OWNER_LIMIT) return false;
+    }
+    uint8_t *buf = malloc(total);
+    if (!buf) return false;
+    memcpy(buf, ARC_OWNER_MAGIC, 8); wr32(buf + 8, (uint32_t)arc->n);
+    size_t pos = 12;
+    for (int i = 0; i < arc->n; i++) {
+        size_t nl = strnlen(arc->e[i].name, 64), ol = owners[i] ? strlen(owners[i]) : 0;
+        wr32(buf + pos, arc->e[i].type); buf[pos + 4] = (uint8_t)nl; buf[pos + 5] = (uint8_t)ol; pos += 6;
+        memcpy(buf + pos, arc->e[i].name, nl); pos += nl;
+        if (ol) memcpy(buf + pos, owners[i], ol), pos += ol;
+    }
+    char side[1300]; snprintf(side, sizeof side, "%s.owners", path);
+    bool ok = write_atomic(side, buf, total, NULL, 0, NULL, 0);
+    free(buf);
+    return ok;
+}
+static int ent_index(Ent *entries, int n, const Ent *needle) {
+    for (int i = 0; i < n; i++)
+        if (entries[i].type == needle->type && !strcmp(entries[i].name, needle->name)) return i;
+    return -1;
 }
 
 void arc_check_save(void) {
@@ -554,46 +868,104 @@ static uint64_t fnv_file(uint64_t h, const char *path) {
     return fnv(fnv(h, path, strlen(path)), fields, sizeof fields);
 }
 
-bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, size_t outsz) {
-    uint64_t h = 14695981039346656037ull;
-    h = fnv(h, "3", 1);  // (new ctime/identity fields invalidate caches made before same-mtime replacement checks)
-    h = fnv_file(fnv_file(fnv_file(h, orig), prev), mod);
-    snprintf(out, outsz, "cache/arcmerge/%016llx.arc", (unsigned long long)h);
-    struct stat st;
-    bool cached = !stat(out, &st) && st.st_size > 0;  // (the same files merged on an earlier start)
-    if (cached && !strcmp(orig, prev)) return true;
+// mods_loaded() is the enabled-mod set for the current game start.
+extern int mods_load_order_index(const char *name);
 
-    Arc o = {0}, p = {0}, m = {0};
+bool arc_merge(const char *orig, const char *prev, const char *mod, const char *archive_rel,
+               const char *mod_name, const char *prev_mod, char *out, size_t outsz) {
+    uint64_t h = 14695981039346656037ull;
+    uint64_t revision = arc_resolution_revision();
+    h = fnv(h, "4", 1);
+    h = fnv_file(fnv_file(fnv_file(h, orig), prev), mod);
+    if (archive_rel) h = fnv(h, archive_rel, strlen(archive_rel) + 1);
+    if (mod_name) h = fnv(h, mod_name, strlen(mod_name) + 1);
+    if (prev_mod) h = fnv(h, prev_mod, strlen(prev_mod) + 1);
+    h = fnv(h, &revision, sizeof revision);
+    snprintf(out, outsz, "cache/arcmerge/%016llx.arc", (unsigned long long)h);
+    char side[1300]; snprintf(side, sizeof side, "%s.owners", out);
+    struct stat st, owner_st;
+    bool cached = !stat(out, &st) && st.st_size > 0 && !stat(side, &owner_st) && owner_st.st_size >= 12;
+    if (cached) return true;
+
+    Arc o = {0}, p = {0}, m = {0}, merged_arc = {0};
     bool ok = false;
     const char *failure = "could not read/open an ARC input or allocate its input data";
     Ent *res = NULL;
+    char **owners = NULL;
     uint8_t *img = NULL;
+    size_t capacity = 0;
     if (!arc_open(&o, orig, false) || !arc_open(&p, prev, false) || !arc_open(&m, mod, false)) goto done;
     if (o.version != p.version || o.version != m.version) {
         failure = "archive version mismatch";
         goto done;
     }
 
-    res = calloc((size_t)p.n + (size_t)m.n + 1, sizeof *res);
+    capacity = (size_t)p.n + (size_t)m.n + 1;
+    res = calloc(capacity, sizeof *res);
+    char **previous_owners = NULL;
+    bool have_owners = owners_read(prev, &p, &previous_owners);
+    owners = calloc(capacity, sizeof *owners);
     int n = p.n;
-    if (!res) {
-        failure = "out of memory allocating merged ARC entry table";
+    if (!res || !owners) {
+        failure = "out of memory allocating merged ARC entry table or owners";
+        if (previous_owners) {
+            for (int i = 0; i < p.n; i++) free(previous_owners[i]);
+            free(previous_owners); previous_owners = NULL;
+        }
         goto done;
     }
     memcpy(res, p.e, sizeof *res * (size_t)p.n);
+    if (have_owners) {
+        memcpy(owners, previous_owners, sizeof *owners * (size_t)p.n);
+        free(previous_owners); previous_owners = NULL;
+    } else if (prev_mod && *prev_mod) {
+        if (previous_owners) {
+            for (int i = 0; i < p.n; i++) free(previous_owners[i]);
+            free(previous_owners); previous_owners = NULL;
+        }
+        for (int i = 0; i < p.n; i++) {
+            Ent *base = arc_find(&o, p.e[i].name, p.e[i].type);
+            if (!base || !same(base, &p.e[i])) owners[i] = strdup(prev_mod);
+        }
+    }
+    int current_load_index = mods_load_order_index(mod_name);
     for (int i = 0; i < m.n; i++) {
         Ent *base = arc_find(&o, m.e[i].name, m.e[i].type);
-        if (base && same(base, &m.e[i])) continue;  // (as the game's: not this mod's change)
-        Ent *r = NULL;
-        for (int k = 0; k < n && !r; k++)
-            if (res[k].type == m.e[i].type && !strcmp(res[k].name, m.e[i].name)) r = &res[k];
-        if (r && base && !same(base, r) && !same(r, &m.e[i]))  // (an earlier mod changed it as well)
-            LOG("[mods] %s changes %s, which an earlier mod changed too: this one is used. The order the mods "
-                "load in (alphabetical) can be set in mods/load_order.txt\n", mod, m.e[i].name);
-        if (!r) r = &res[n++];
-        *r = m.e[i];
+        if (base && same(base, &m.e[i])) continue;
+        int ri = ent_index(res, n, &m.e[i]);
+        char selected[256];
+        bool has_resolution = archive_rel && arc_resolution_get(archive_rel, m.e[i].name, m.e[i].type,
+                                                                 selected, sizeof selected);
+        int selected_load_index = has_resolution ? mods_load_order_index(selected) : -1;
+        if (selected_load_index >= 0 && mod_name && strcmp(selected, mod_name)) {
+            bool selected_precedes = current_load_index >= 0 && selected_load_index < current_load_index;
+            bool previous_is_selected = ri >= 0 && owners[ri] && !strcmp(owners[ri], selected);
+            if (selected_precedes && previous_is_selected) {
+                diag_log_detail("[mods] ARC entry kept for selected source %s: %s / %s (current=%s)\n",
+                                selected, archive_rel, m.e[i].name, mod_name);
+                continue;
+            }
+        }
+        if (ri >= 0) {
+            Ent *r = &res[ri];
+            bool previous_changed = !base || !same(base, r);
+            const char *old_owner = owners[ri];
+            if (previous_changed && old_owner && *old_owner && mod_name && *mod_name &&
+                strcmp(old_owner, mod_name) && !same(r, &m.e[i]))
+                LOG("[mods] %s changes ARC entry %s; load order selects it unless a saved entry source is active\n",
+                    mod_name, m.e[i].name);
+            *r = m.e[i];
+            free(owners[ri]); owners[ri] = mod_name && *mod_name ? strdup(mod_name) : NULL;
+        } else {
+            ri = n++;
+            res[ri] = m.e[i];
+            owners[ri] = mod_name && *mod_name ? strdup(mod_name) : NULL;
+        }
     }
-    if (cached) { ok = true; goto done; }
+    if (n > 65535) {
+        failure = "merged ARC has too many entries";
+        goto done;
+    }
 
     uint64_t data = ((uint64_t)HEAD + (uint64_t)n * ENTRY + ALIGN - 1) / ALIGN * ALIGN, total = data;
     for (int i = 0; i < n; i++) total += res[i].csize;
@@ -633,32 +1005,67 @@ bool arc_merge(const char *orig, const char *prev, const char *mod, char *out, s
         remove(tmp);
         goto done;
     }
+    remove(out);  // also handles a stale cache file on Windows, where rename does not replace
     if (rename(tmp, out) != 0) {
         failure = "could not replace merged ARC cache file";
         remove(tmp);
         goto done;
     }
+    merged_arc.version = o.version; merged_arc.n = n; merged_arc.e = res;
+    if (!owners_write(out, &merged_arc, owners)) {
+        failure = "could not write merged ARC entry-owner metadata";
+        goto done;
+    }
     ok = true;
 done:
-    if (!ok)
-        diag_log_detail("[romfs] ARC merge failed: %s; orig=%s prev=%s mod=%s\n", failure, orig, prev, mod);
-    free(res), free(img);
-    arc_free(&o), arc_free(&p), arc_free(&m);
+    if (!ok) diag_log_detail("[romfs] ARC merge failed: %s; orig=%s prev=%s mod=%s\n", failure, orig, prev, mod);
+    if (owners) for (size_t i = 0; i < capacity; i++) free(owners[i]);
+    free(owners); free(res); free(img);
+    arc_free(&o); arc_free(&p); arc_free(&m);
     return ok;
 }
 
-int arc_overlap(const char *orig, const char *a, const char *b, char *name, size_t namesz) {
+int arc_conflicts(const char *orig, const char *a, const char *b, ArcConflictEntry **entries) {
+    if (entries) *entries = NULL;
     Arc o = {0}, x = {0}, y = {0};
-    int n = -1;
-    if (arc_open(&o, orig, false) && arc_open(&x, a, false) && arc_open(&y, b, false) && o.version == x.version && o.version == y.version) {
-        n = 0;
-        for (int i = 0; i < x.n; i++) {
-            Ent *base = arc_find(&o, x.e[i].name, x.e[i].type), *other = arc_find(&y, x.e[i].name, x.e[i].type);
-            if (!other || (base && same(base, &x.e[i])) || (base && same(base, other)) || same(&x.e[i], other)) continue;
-            if (!n && name) snprintf(name, namesz, "%s", x.e[i].name);
-            n++;
-        }
+    if (!arc_open(&o, orig, false) || !arc_open(&x, a, false) || !arc_open(&y, b, false) ||
+        o.version != x.version || o.version != y.version) {
+        arc_free(&o); arc_free(&x); arc_free(&y);
+        return -1;
     }
-    arc_free(&o), arc_free(&x), arc_free(&y);
-    return n;
+    ArcConflictEntry *list = NULL;
+    int count = 0, cap = 0;
+    for (int i = 0; i < x.n; i++) {
+        Ent *other = arc_find(&y, x.e[i].name, x.e[i].type);
+        if (!other) continue;
+        Ent *base = arc_find(&o, x.e[i].name, x.e[i].type);
+        bool x_changed = !base || !same(base, &x.e[i]);
+        bool y_changed = !base || !same(base, other);
+        if (!x_changed || !y_changed) continue;
+        if (count == cap) {
+            int next = cap ? cap * 2 : 8;
+            ArcConflictEntry *p = realloc(list, sizeof *list * (size_t)next);
+            if (!p) { free(list); arc_free(&o); arc_free(&x); arc_free(&y); return -1; }
+            list = p; cap = next;
+        }
+        snprintf(list[count].name, sizeof list[count].name, "%s", x.e[i].name);
+        list[count].type = x.e[i].type;
+        list[count].kind = same(&x.e[i], other) ? ARC_CONFLICT_IDENTICAL : ARC_CONFLICT_DATA_DIFFERENT;
+        count++;
+    }
+    arc_free(&o); arc_free(&x); arc_free(&y);
+    if (entries) *entries = list; else free(list);
+    return count;
+}
+int arc_overlap(const char *orig, const char *a, const char *b, char *name, size_t namesz) {
+    ArcConflictEntry *entries = NULL;
+    int n = arc_conflicts(orig, a, b, &entries), different = 0;
+    if (n >= 0)
+        for (int i = 0; i < n; i++)
+            if (entries[i].kind == ARC_CONFLICT_DATA_DIFFERENT) {
+                if (!different && name) snprintf(name, namesz, "%s", entries[i].name);
+                different++;
+            }
+    free(entries);
+    return n < 0 ? -1 : different;
 }
