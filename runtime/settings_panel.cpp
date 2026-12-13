@@ -261,26 +261,14 @@ struct Theme {
     ImU32 header;     // (game: the header band's colour)
 };
 const Theme &theme() {
-    // All menu variants use a strict black, white and grey palette. Their layout styles remain distinct.
-    static const Theme blue = {IM_COL32(6, 6, 6, 250), IM_COL32(220, 220, 220, 255), IM_COL32(26, 26, 26, 255),
-                               IM_COL32(44, 44, 44, 255), IM_COL32(65, 65, 65, 255), IM_COL32(12, 12, 12, 255),
-                               IM_COL32(58, 58, 58, 255), IM_COL32(235, 235, 235, 255), IM_COL32(255, 255, 255, 255),
-                               IM_COL32(245, 245, 245, 255), IM_COL32(185, 185, 185, 255), IM_COL32(125, 125, 125, 255),
-                               IM_COL32(220, 220, 220, 255), IM_COL32(68, 68, 68, 255), IM_COL32(12, 12, 12, 255),
-                               false, 3.f};
-    static const Theme gold = {IM_COL32(22, 22, 22, 248), IM_COL32(150, 150, 150, 255), IM_COL32(255, 255, 255, 10),
-                               IM_COL32(255, 255, 255, 28), IM_COL32(190, 190, 190, 64), IM_COL32(0, 0, 0, 0),
-                               IM_COL32(0, 0, 0, 0), IM_COL32(220, 220, 220, 255), IM_COL32(250, 250, 250, 255),
-                               IM_COL32(240, 240, 240, 255), IM_COL32(175, 175, 175, 255), IM_COL32(125, 125, 125, 255),
-                               IM_COL32(220, 220, 220, 255), IM_COL32(130, 130, 130, 90), IM_COL32(26, 26, 26, 252),
-                               true, 6.f};
+    // Hunter is the only supported settings-menu theme.
     static const Theme hunter = {IM_COL32(52, 54, 58, 190), IM_COL32(245, 245, 245, 255), IM_COL32(0, 0, 0, 0),
                                  IM_COL32(255, 255, 255, 22), IM_COL32(145, 145, 145, 235), IM_COL32(0, 0, 0, 0),
                                  IM_COL32(0, 0, 0, 0), IM_COL32(230, 230, 230, 255), IM_COL32(255, 255, 255, 255),
                                  IM_COL32(245, 245, 245, 255), IM_COL32(195, 195, 195, 255), IM_COL32(135, 135, 135, 255),
                                  IM_COL32(225, 225, 225, 255), IM_COL32(100, 100, 100, 255), IM_COL32(50, 52, 56, 225),
                                  false, 0.f, true, IM_COL32(255, 255, 255, 16)};
-    return s.draft.menu_theme == THEME_BLUE ? blue : s.draft.menu_theme == THEME_HUNTER ? hunter : gold;
+    return hunter;
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 bool pressed(ImGuiKey key, bool repeat);
@@ -4325,11 +4313,10 @@ void rows_graphics_37(std::vector<Row> &r) {
 void reset_graphics_37() { s.draft.ps1_filter = config_defaults().ps1_filter; }
 MENU_ENTRY("graphics", 37, rows_graphics_37, reset_graphics_37);
 void rows_graphics_38(std::vector<Row> &r) {
-    add_bool(r, "reshade.hudprotect", "ReShade does not affect the HUD",
-             &s.draft.reshade_hud_protect, ini("ReShadeHUDProtect"));
+    add_bool(r, "hud.protect", "HUD Protect", &s.draft.reshade_hud_protect, ini("ReShadeHUDProtect"));
     r.back().help = en_es(
-        "Runs ReShade techniques, including scene-depth effects, on the scene before the game draws its HUD. FSR and the PS1 colour filter must be off. If execution starts but its output copy fails, that frame is not replayed at present to avoid advancing temporal effects twice.",
-        "Ejecuta efectos ReShade, incluidos los que usan la profundidad de la escena, antes de que el juego dibuje su HUD. FSR y el filtro de color PS1 deben estar desactivados. Si la ejecución comienza pero falla la copia del resultado, ese fotograma no se vuelve a ejecutar en la presentación para evitar avanzar dos veces los efectos temporales.");
+        "Currently protects ReShade techniques, including scene-depth effects, by running them before the game draws its HUD. GLSL support is not implemented yet. FSR and the PS1 colour filter must be off. If ReShade execution starts but its output copy fails, that frame is not replayed at present to avoid advancing temporal effects twice.",
+        "Actualmente protege los efectos ReShade, incluidos los que usan la profundidad de la escena, ejecutándolos antes de que el juego dibuje su HUD. La compatibilidad con GLSL aún no está implementada. FSR y el filtro de color PS1 deben estar desactivados. Si la ejecución de ReShade comienza pero falla la copia del resultado, ese fotograma no se vuelve a ejecutar en la presentación para evitar avanzar dos veces los efectos temporales.");
 }
 void reset_graphics_38() { s.draft.reshade_hud_protect = config_defaults().reshade_hud_protect; }
 MENU_ENTRY("graphics", 38, rows_graphics_38, reset_graphics_38);
@@ -5047,15 +5034,6 @@ MENU_ENTRY("system", 90, rows_system_90);
 // System > This menu
 void rows_system_menu_10(std::vector<Row> &r) {
     Config &c = s.draft;
-    {  // (on a phone too, listed as in the MH4U port: Hunter, Gold, Blue; the file keeps its own order, THEME_*)
-        static const int themes[] = {THEME_HUNTER, THEME_GOLD, THEME_BLUE};
-        int pick = 0;
-        for (int i = 0; i < 3; i++)
-            if (themes[i] == c.menu_theme)
-                pick = i;
-        add_choice(r, "theme", "Menu colours", pick, {tr("Hunter"), tr("Gold"), tr("Blue")},
-                   [](int v) { s.draft.menu_theme = themes[v]; }, ini("Theme"));
-    }
     number(r, "scale", "Menu size", &c.menu_scale, (int)lo("MenuScale"), (int)hi("MenuScale"), 10, ini("MenuScale"));
     r.back().value = std::to_string(c.menu_scale) + "%";
     if (!touch_ui()) {  // (the phone's menu fills the screen: nothing to move)
@@ -5077,7 +5055,6 @@ void rows_system_menu_10(std::vector<Row> &r) {
 }
 void reset_system_menu_10() {
     Config f = config_defaults();
-    s.draft.menu_theme = f.menu_theme;
     s.draft.menu_scale = f.menu_scale;
 }
 MENU_ENTRY("system/menu", 10, rows_system_menu_10, reset_system_menu_10);
@@ -8083,7 +8060,7 @@ void settings_panel_request_close() { request_exit.store(true); }
 extern "C" void settings_panel_request_view(int view) { request_view.store(view); }
 void settings_panel_request_back() { request_back.store(true); }
 bool settings_panel_dirty() { return is_dirty.load(); }
-int settings_panel_theme() { return s.editing ? s.draft.menu_theme : config_editable().menu_theme; }
+int settings_panel_theme() { return THEME_HUNTER; }
 bool settings_panel_confirming() { return is_confirming.load() || request_exit.load(); }
 // (the thank-you over the menu choosing a key: the press is the thank-you's, not a key chosen)
 bool settings_panel_key(int scancode) {
@@ -8376,10 +8353,11 @@ void settings_panel(bool *open) {
         ImGui::SetCursorScreenPos(tabs_start);
         float gutter = fw * 2.1f;
         float tabs_width = avail - gutter * 2;
-        int columns = tabs_width / fw < 50 ? 4 : PAGES;
+        const int page_count = look.game ? PAGES - 1 : PAGES;
+        int columns = tabs_width / fw < 50 ? 4 : page_count;
         float tabw = (tabs_width - ImGui::GetStyle().ItemSpacing.x * (columns - 1)) / columns;
-        float tabh = fw * (columns == PAGES ? 2.7f : 2.1f);
-        int lines = (PAGES + columns - 1) / columns;
+        float tabh = fw * (columns == page_count ? 2.7f : 2.1f);
+        int lines = (page_count + columns - 1) / columns;
         float header_height = tabh * lines + ImGui::GetStyle().ItemSpacing.y * (lines - 1);
         auto *header = ImGui::GetWindowDrawList();
         {  // (over the rows scrolled under the tabs; inside the border, with the window's rounded top corners - the
@@ -8393,7 +8371,7 @@ void settings_panel(bool *open) {
                 look.game ? look.header : ImGui::GetColorU32(ImGuiCol_WindowBg) | IM_COL32_A_MASK, std::max(0.f, window->WindowRounding - border),
                 scrollbar ? ImDrawFlags_RoundCornersTopLeft : ImDrawFlags_RoundCornersTop);
         }
-        for (int i = 0; i < PAGES; i++) {
+        for (int i = 0; i < page_count; i++) {
             if (i % columns)
                 ImGui::SameLine();
             else
@@ -8444,7 +8422,7 @@ void settings_panel(bool *open) {
             ImGui::SetCursorScreenPos(gp);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
             if (ImGui::InvisibleButton(side ? "###next_tab" : "###tab_before", ImVec2(gw, fw)) && !s.dragged && !s.swallow)
-                first_page((s.page + (side ? 1 : PAGES - 1)) % PAGES);
+                first_page((s.page + (side ? 1 : page_count - 1)) % page_count);
             bool lit = ImGui::IsItemActive() || (ImGui::IsItemHovered() && s.input == USED_MOUSE);
             ImGui::PopItemFlag();
             if (pad)
