@@ -3398,14 +3398,7 @@ void user_shader_rows(std::vector<Row> &r) {
     r.push_back(std::move(builtin_top));
 
     if (!reshade) {
-        note(r, "shader.active",
-             renderer == "glsl" && !selected_glsl.empty()
-                 ? en_es("Active GLSL shader: ", "Shader GLSL activo: ") + selected_glsl
-                 : selected_glsl.empty()
-                       ? en_es("Last GLSL selection: none. Renderer: Built-in.", "Última selección GLSL: ninguna. Motor: integrado.")
-                       : en_es("GLSL saved: ", "GLSL guardado: ") + selected_glsl +
-                             en_es(" (inactive; select the row to activate it).", " (inactivo; selecciona la fila para activarlo)."));
-        header(r, "shader.installed", en_es("Installed GLSL shaders", "Shaders GLSL instalados"));
+        header(r, "shader.installed", en_es("GLSL shaders", "Shaders GLSL"));
         const auto &shaders = user_shader_files();
         size_t shown = 0;
         for (const auto &name : shaders) {
@@ -3452,43 +3445,13 @@ void user_shader_rows(std::vector<Row> &r) {
             r.back().help = en_es("Open a separate page to adjust the active shader's exposed values.",
                                   "Abre una página aparte para ajustar los valores expuestos por el shader activo.");
         }
-        note(r, "shader.depth", en_es("Custom GLSL can read scene depth as depthTex (binding 1).",
-                                      "GLSL personalizado puede leer profundidad de escena en depthTex (binding 1)."));
-        note(r, "shader.parameters.help",
-             en_es("Parameter syntax: // @param name float default min max step Display name. Types: float, int, bool; up to 16.",
-                   "Sintaxis: // @param name float default min max step Nombre visible. Tipos: float, int, bool; máximo 16."));
         action(r, "shader.import.glsl", en_es("Import GLSL shader (.glsl)", "Importar shader GLSL (.glsl)"),
                []() { request_shader_file_picker(); });
         r.back().help = en_es("Copies a .glsl file into the shaders folder. Importing does not automatically activate it.",
                               "Copia un archivo .glsl a la carpeta shaders. Importar no lo activa automáticamente.");
     } else {
-        note(r, "shader.active",
-             renderer == "reshade" ? (active_reshade_kind() == "preset"
-                                            ? en_es("Active renderer: ReShade preset.", "Motor activo: preset ReShade.")
-                                            : active_reshade_kind() == "effect"
-                                                  ? en_es("Active renderer: ReShade FX effect.", "Motor activo: efecto ReShade FX.")
-                                                  : en_es("ReShade selected, but no preset or FX effect is selected.",
-                                                          "ReShade seleccionado, pero no hay preset ni efecto FX seleccionado."))
-                                   : en_es("ReShade is inactive. Selecting a preset or effect switches away from GLSL.",
-                                            "ReShade está inactivo. Seleccionar un preset o efecto cambiará desde GLSL."));
         const int library_state = g_reshade_library_scan_state.load(std::memory_order_acquire);
-        if (library_state == 2) {
-            note(r, "shader.library.summary",
-                 fmt("Indexed library: %zu effects, %zu include/texture assets, duplicate FX/asset/technique groups %zu/%zu/%zu, missing/optional dependencies %zu/%zu, depth %zu, source features compute/stencil/blend/sRGB/MRT %zu/%zu/%zu/%zu/%zu. Manifest: shaders/library_manifest.json",
-                     g_reshade_library_effect_count.load(std::memory_order_acquire),
-                     g_reshade_library_asset_count.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_fx.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_assets.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_techniques.load(std::memory_order_acquire),
-                     g_reshade_library_missing.load(std::memory_order_acquire),
-                     g_reshade_library_optional_missing.load(std::memory_order_acquire),
-                     g_reshade_library_depth.load(std::memory_order_acquire),
-                     g_reshade_library_compute.load(std::memory_order_acquire),
-                     g_reshade_library_stencil.load(std::memory_order_acquire),
-                     g_reshade_library_blend.load(std::memory_order_acquire),
-                     g_reshade_library_srgb.load(std::memory_order_acquire),
-                     g_reshade_library_mrt.load(std::memory_order_acquire)));
-        } else if (library_state == 1) {
+        if (library_state == 1) {
             note(r, "shader.library.scanning", en_es("Indexing ReShade effects, include chains and external textures in the background…",
                                                     "Indexando efectos ReShade, cadenas include y texturas externas en segundo plano…"));
         } else if (library_state == 3) {
@@ -3538,8 +3501,6 @@ void user_shader_rows(std::vector<Row> &r) {
         if (!selected_preset.empty()) {
             preset_path = user_shader_directory() / "presets" / selected_preset;
             preset = loaded_reshade_preset();
-            note(r, "shader.preset.current",
-                 en_es("Selected preset: ", "Preset seleccionado: ") + selected_preset);
             action(r, "shader.export.preset",
                    en_es("Export selected ReShade preset (.ini)", "Exportar preset ReShade seleccionado (.ini)"),
                    [selected_preset]() {
@@ -3559,11 +3520,6 @@ void user_shader_rows(std::vector<Row> &r) {
                                             "Analizando biblioteca de efectos y validando dependencias…")
                                    : en_es("Preset unavailable: ", "Preset no disponible: ") + error);
             } else {
-                char summary[180];
-                snprintf(summary, sizeof summary, "%zu technique(s), %zu effect source(s), %zu missing technique(s), %zu unsupported",
-                         preset->techniques.size(), preset->source_effect_count,
-                         preset->missing_technique_count, preset->unsupported_technique_count);
-                note(r, "shader.preset.summary", summary);
                 if (renderer != "reshade" || active_reshade_kind() != "preset") {
                     action(r, "shader.preset.activate", en_es("Activate ReShade preset", "Activar preset ReShade"),
                            [selected_preset]() {
@@ -4302,7 +4258,7 @@ void rows_graphics_35(std::vector<Row> &r) {
         "of that smaller picture, so they get the same filter; with Low-end mode they are drawn over it as before. Not "
         "used with FSR, which rebuilds the picture itself, except on a GPU where FSR can't run (Vulkan 1.1): there it scales "
         "up the FSR quality's size. It changes nothing at 100%, costs next to nothing, and works with "
-        "MSAA, FXAA, the Colour page, HDR and frame generation.",
+        "MSAA, FXAA, HDR and frame generation.",
         "Cómo se agranda la imagen 3D hasta la pantalla cuando la resolución 3D está por debajo de 100%. "
         "Suave mezcla sus píxeles: más suave, como antes. Nítido (vecino más cercano) hace de cada "
         "uno de sus píxeles un bloque nítido de la pantalla: definido, pero en bloques; se ve más parejo a "
@@ -4310,7 +4266,7 @@ void rows_graphics_35(std::vector<Row> &r) {
         "imagen más chica y llevan el mismo filtro; con el modo gama baja se dibujan encima como siempre. No se usa "
         "con FSR, que reconstruye la imagen él mismo, salvo en una GPU donde FSR no puede andar (Vulkan 1.1): ahí agranda el "
         "tamaño de la calidad de FSR. A 100% no cambia nada, casi no cuesta nada y funciona con MSAA, "
-        "FXAA, la página Color, HDR y la generación de cuadros.");
+        "FXAA, HDR y la generación de cuadros.");
 #else
     row.help = en_es(
         "How the 3D picture is scaled up to the screen when it is smaller (3D resolution below 100%, or a Custom render "
@@ -4573,7 +4529,6 @@ MENU_ENTRY("graphics/picture", 80, rows_graphics_picture_80, reset_graphics_pict
 // the game's whole picture as it reaches the screen (the 3D, its HUD, its menus), not the touch controls or this menu.
 // Every control at 0 is the picture as the game draws it, byte for byte. The picture follows the rows while the menu is
 // open (config_colour_preview, report); Save keeps them, closing without saving puts the saved ones back.
-MENU_PAGE("internal/colour", "Colour", "internal", 85);
 std::string colour_value(int v, const char *unit = "") {
     char b[32];
     snprintf(b, sizeof b, v > 0 ? "+%d%s" : "%d%s", v, unit);
@@ -4616,7 +4571,6 @@ void rows_graphics_colour_10(std::vector<Row> &r) {
     r.back().help = tr("Puts every colour control back to 0: the picture exactly as the game draws it.");
 }
 void reset_graphics_colour_10() { colour_draft_reset(); }
-MENU_ENTRY("internal/colour", 10, rows_graphics_colour_10, reset_graphics_colour_10);
 // The HDR output: on a phone, shown only where the window's surface offers HDR10 (vk_surface_hdr10: what Android says of
 // the screen is not enough; an Anbernic RG406V says HDR10 and its surface has none), On or not: an On saved where it can't
 // be stays SDR, harmless, and says so once in the log. A desktop's monitor may have it whatever can be told before the
@@ -4651,7 +4605,6 @@ void reset_graphics_colour_50() {
     Config f = config_defaults(), &c = s.draft;
     c.hdr = f.hdr, c.hdr_brightness = f.hdr_brightness, c.hdr_highlights = f.hdr_highlights;
 }
-MENU_ENTRY("internal/colour", 50, rows_graphics_colour_50, reset_graphics_colour_50, shown_graphics_colour_50);
 // Graphics & Audio > Screen and HUD (the Display tab of 0.1.9: a phone's window is the screen, at its own resolution)
 #ifndef __ANDROID__
 void rows_graphics_screen_10(std::vector<Row> &r) {
@@ -4756,14 +4709,6 @@ void rows_graphics_screen_92(std::vector<Row> &r) {
 }
 void reset_graphics_screen_92() { s.draft.text_outline = config_defaults().text_outline; }
 MENU_ENTRY("graphics/screen", 92, rows_graphics_screen_92, reset_graphics_screen_92);
-void hud_trace_row(std::vector<Row> &r) {
-    action(r, "hud.trace", tr("Capture HUD trace"), []() {
-        host_input_request_hudtrace();
-        request_back.store(true);  // close the settings page before the traced game frame
-    });
-    r.back().help = tr("Closes this menu and records the next game frame's HUD draw calls, layers, positions, textures, viewports and scissors in log.txt. Use it during a quest. The capture is one frame only.");
-}
-MENU_ENTRY("graphics/advanced", 170, hud_trace_row);
 // Graphics & Audio > Advanced
 #ifdef __ANDROID__
 void rows_graphics_advanced_20(std::vector<Row> &r) {  // (an Adreno on a Vulkan 1.1 driver: device.c msaa_floor)
@@ -6456,7 +6401,7 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
             ImFont *tf = title_font();
             w->DrawList->AddText(tf, font, ImVec2(p.x + font * .25f, p.y + h - font * 1.35f), theme().accent, r.title.c_str());
             float end = p.x + font * .75f + tf->CalcTextSizeA(font, FLT_MAX, 0, r.title.c_str()).x, y = p.y + h - font * .85f;
-            if (touch && end < p.x + width)  // (the phone: a rule after it, as the game's section titles)
+            if (touch && !theme().game && end < p.x + width)  // (Blue/Gold only)
                 w->DrawList->AddLine(ImVec2(end, y), ImVec2(p.x + width, y), fade(theme().accent, .45f),
                                      std::max(1.f, s.m.line * .5f));
             continue;
