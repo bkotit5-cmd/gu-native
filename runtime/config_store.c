@@ -293,7 +293,7 @@ int config_live_shadows(void) { return SDL_GetAtomicInt(&live_shadows); }
 int config_live_bloom(void) { return SDL_GetAtomicInt(&live_bloom); }
 int config_live_frame_gen(void) { return SDL_GetAtomicInt(&live_frame_gen); }
 int config_live_upscale_sharp(void) { return SDL_GetAtomicInt(&live_upscale_sharp); }
-void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_FSR1 ? sharp : UPSCALE_SMOOTH); }
+void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_SGSR1 ? sharp : UPSCALE_SMOOTH); }
 int config_live_grass(void) { return SDL_GetAtomicInt(&live_grass); }
 int config_live_near_leaves(void) { return SDL_GetAtomicInt(&live_near_leaves); }
 int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }

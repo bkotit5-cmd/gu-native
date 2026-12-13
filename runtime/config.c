@@ -113,11 +113,11 @@ static const char DEFAULT_INI[] =
     "RenderScale = 100\n"
     "\n"
     "; How a 3D picture smaller than the screen (RenderScale below 100, a smaller RenderResolution) is scaled up to it:\n"
-    "; Smooth (blended, softer), Sharp (nearest: each of its pixels a sharp block) or FSR1 (AMD FidelityFX Super\n"
-    "; Resolution 1: reconstructs edges and sharpens the 3D picture; the HUD stays crisp above it. Not used with FSR\n"
+    "; Smooth (blended, softer), Sharp (nearest: each of its pixels a sharp block), FSR1 (EASU + RCAS), or SGSR1\n"
+    "; (Snapdragon Game Super Resolution 1: a single spatial upscaling pass). Not used with FSR\n"
     "; Default: Smooth\n"
     "UpscaleFilter = Smooth\n"
-    "; With UpscaleFilter FSR1: sharpening strength, from 0.0 to 1.0\n"
+    "; With UpscaleFilter FSR1 or SGSR1: sharpening strength, from 0.0 to 1.0\n"
     "; Default: 0.8\n"
     "FSR1Sharpness = 0.8\n"
     "\n"
@@ -1004,7 +1004,7 @@ const ConfigSetting g_settings[] = {
     {"Display", "RenderResolution", SET_SIZE, F(render_w), F(render_h), 0, 0, "Auto", NULL, true, ERR_SIZE},
     {"Display", "RenderScale", SET_INT, F(render_scale), 0, RENDER_SCALE_MIN, 100, NULL, NULL, true, ERR_SIZE},
     {"Display", "UpscaleFilter", SET_CHOICE, F(upscale_sharp), 0, 0, 0,
-     "Smooth|linear|bilinear,Sharp|nearest|point,FSR1|easu", NULL, false, ERR_MISC},
+     "Smooth|linear|bilinear,Sharp|nearest|point,FSR1|easu,SGSR1|sgsr", NULL, false, ERR_MISC},
     {"Display", "FSR1Sharpness", SET_FLOAT, F(fsr1_sharpness), 0, 0.0f, 1.0f, NULL, NULL, false, ERR_MISC},
     {"Display", "AspectRatio", SET_ASPECT, F(aspect_ratio), 0, 0.5f, 10.0f, NULL, NULL, true, ERR_ASPECT},
     {"Display", "FOV", SET_FLOAT, F(fov), 0, 0.5f, 2.0f, NULL, NULL, false, ERR_VIEW},
@@ -1637,7 +1637,8 @@ static void fsr1_hud(int w, int h, int tw, int th, float aspect) {
     fit_aspect(tw, th, aspect, &ow, &oh);
     if (ow <= w && oh <= h) return;
     g_fsr_output[0] = (uint32_t)ow, g_fsr_output[1] = (uint32_t)oh;
-    LOG("[config] UpscaleFilter FSR1: the HUD at %dx%d over the %dx%d 3D picture\n", ow, oh, w, h);
+    LOG("[config] UpscaleFilter %s: the HUD at %dx%d over the %dx%d 3D picture\n",
+        g_config.upscale_sharp == UPSCALE_SGSR1 ? "SGSR1" : "FSR1", ow, oh, w, h);
 }
 #endif
 
@@ -1881,7 +1882,7 @@ void config_load(void) {
         if (s < 100) LOG("[config] RenderScale %d%%: the 3D picture at %dx%d (screen %dx%d)\n", s, w, h, tw, th);
 #ifdef __ANDROID__
         if (g_config.low_end && !g_config.fsr && s < 100) lowend_hud(h, tw, th, aspect);
-        else if (g_config.upscale_sharp == UPSCALE_FSR1 && !g_config.fsr && s < 100) fsr1_hud(w, h, tw, th, aspect);
+        else if (UPSCALE_REBUILDS(g_config.upscale_sharp) && !g_config.fsr && s < 100) fsr1_hud(w, h, tw, th, aspect);
 #else
         // (a desktop, any RenderScale below 100 with or without Low-end mode: the HUD and the text stay sharp over the
         // smaller 3D picture, drawn at the screen's whole size (fsr.c's plain scaling, vk_fsr_init). A PC's GPU affords
@@ -1913,7 +1914,7 @@ void config_load(void) {
 #ifdef __ANDROID__
         LOG("[config] RenderResolution: the 3D picture at %dx%d (screen %dx%d)\n", w, h, tw, th);
         if (g_config.low_end && !g_config.fsr && h < th) lowend_hud(h, tw, th, aspect);  // (as a percent's)
-        else if (g_config.upscale_sharp == UPSCALE_FSR1 && !g_config.fsr && h < th) fsr1_hud(w, h, tw, th, aspect);
+        else if (UPSCALE_REBUILDS(g_config.upscale_sharp) && !g_config.fsr && h < th) fsr1_hud(w, h, tw, th, aspect);
 #endif
     }
     {   // ([Display] UpscaleFilter's: FSR off and a 3D picture smaller than at 100%, what the filter scales up; the HUD at
@@ -1926,6 +1927,9 @@ void config_load(void) {
             LOG("[config] UpscaleFilter Sharp: the %dx%d 3D picture scaled up by its nearest pixels\n", w, h);
         if (g_scaled_3d && g_config.upscale_sharp == UPSCALE_FSR1)
             LOG("[config] UpscaleFilter FSR1: the %dx%d 3D picture scaled up by EASU + RCAS at %.2f\n", w, h,
+                g_config.fsr1_sharpness);
+        else if (g_scaled_3d && g_config.upscale_sharp == UPSCALE_SGSR1)
+            LOG("[config] UpscaleFilter SGSR 1: the %dx%d 3D picture scaled up in one pass (sharpness %.2f)\n", w, h,
                 g_config.fsr1_sharpness);
     }
     if (render_auto && g_config.fsr && g_config.render_scale < 100)
