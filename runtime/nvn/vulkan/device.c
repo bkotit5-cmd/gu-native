@@ -122,7 +122,9 @@ PFN_vkGetInstanceProcAddr gpu_driver_loader(void);  // (platform/android_gpu.c)
 bool gpu_driver_surface(SDL_Window *win, VkInstance inst, VkSurfaceKHR *out);
 void gpu_driver_good(void);
 void gpu_driver_check(void);  // (the device made: the player's driver is the one running, or it is given up)
-#define make_surface() gpu_driver_surface(ui_window(), g_vk.inst, &g_vk.surface)
+void gpu_frame_rate_vote(SDL_Window *win, float fps);  // Android surface's preferred content rate
+#define make_surface() (gpu_driver_surface(ui_window(), g_vk.inst, &g_vk.surface) && \
+                        (gpu_frame_rate_vote(ui_window(), config_live_fps()), true))
 #else
 #define make_surface() SDL_Vulkan_CreateSurface(ui_window(), g_vk.inst, NULL, &g_vk.surface)
 #endif

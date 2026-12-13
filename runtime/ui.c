@@ -71,6 +71,7 @@ void ui_request_activity(const char *method) { SDL_SetAtomicPointer(&requested_a
 void ui_request_builder(void) { request(13); }  // (Android: the on-phone builder, BuilderActivity; a desktop: its own, after a restart)
 #ifdef __ANDROID__
 void ui_request_gpu_driver(void) { request(8); }
+void gpu_frame_rate_vote(SDL_Window *win, float fps);  // (platform/android_gpu.c)
 static void activity_call(const char *method) {  // (a static void method of GameActivity: as restart_application)
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
@@ -436,6 +437,7 @@ int ui_run(void) {
             screen_for = fps_now;
             diag_log_detail("[display] Android frame cap changed to %.2f FPS; requesting a matching display refresh rate\n", fps_now);
             frame_cap_to_activity(fps_now);
+            gpu_frame_rate_vote(ui_window(), fps_now);
         }
         static int screen_fg = -1;  // (and frame generation's: twice the limit, GameActivity.setFrameGen)
         int fg_now = config_live_frame_gen() ? 1 : 0;
