@@ -126,7 +126,7 @@ Depth availability is scene- and driver-dependent. Menus, loading screens, cutsc
 
 ### Build 2: pre-HUD protection for colour and depth-dependent effects
 
-The **Graphics & Audio → ReShade does not affect the HUD** setting (**Graphics.ReShadeHUDProtect**) enables the Build 2 pre-HUD path. It is **off by default**. Select **ReShade** as the active renderer; the Built-in renderer is only an unshaded comparison and does not run ReShade techniques.
+The **Graphics & Audio → HUD Protect** setting (**Graphics.ReShadeHUDProtect**, retained as the INI key for backwards compatibility) enables the Build 2 pre-HUD ReShade path. It is **off by default**. This setting currently applies to ReShade only; custom GLSL shaders still run at presentation time and include the HUD. GLSL pre-HUD support is a separate planned task. Select **ReShade** as the active renderer; the Built-in renderer is only an unshaded comparison and does not run ReShade techniques.
 
 For the protected route, keep **FSR off** and the **PS1 colour filter off**. Also keep frame generation and HDR10 presentation disabled while validating ReShade because those presentation paths bypass the native ReShade executor. The selected preset must have at least one successfully compiled, enabled technique. Depth effects additionally need a valid scene-depth attachment for the current frame and scene.
 
@@ -158,7 +158,7 @@ The pre-HUD pass happens before the game's final brightness/gamma presentation d
 1. Import the shader pack and all required includes/textures into **Shader → ReShade → Library**. Preserve the ZIP's internal folders.
 2. Import the preset INI into **Shader → ReShade → Presets** and enable the intended techniques.
 3. Select the **ReShade** renderer in the renderer selector.
-4. Open **Graphics & Audio** and enable **ReShade does not affect the HUD**.
+4. Open **Graphics & Audio** and enable **HUD Protect**.
 5. Turn **FSR off** and turn the **PS1 colour filter off**. Disable frame generation and HDR10 while testing.
 6. Enable **Detailed Log**, enter the same gameplay scene for each comparison, and confirm the log records the successful pre-HUD route.
 7. For a depth preset, verify all three: a depth pair, a depth technique executed, and `pre-HUD applied`.
