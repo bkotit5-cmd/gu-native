@@ -317,6 +317,39 @@ static uint32_t tramp_next = FORGE_TRAMP, stub_next = FORGE_STUBS;
 static pthread_mutex_t forge_lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread uint32_t t_hook_context;
 
+// Hook detours outside the legacy plugin address window must be reached through a legacy-range thunk. Some Forge
+// plugins (e.g. chained hook/DPS plugins) inspect the patched entry and reject a detour outside that window.
+// hook_note is called with forge_lock held; hooks_settle runs after a plugin callback, before the next plugin executes.
+static uint32_t thunk_next = FORGE_THUNKS;
+static struct { uint32_t target, detour; } unsettled[1024];
+static int nunsettled;  // forge_lock
+
+static void hook_note(uint32_t target, uint32_t detour) {
+    if (detour >= PLUGIN_BASE && detour < PLUGIN_LEGACY_END) return;
+    if (nunsettled < (int)(sizeof unsettled / sizeof *unsettled))
+        unsettled[nunsettled].target = target, unsettled[nunsettled].detour = detour, nunsettled++;
+}
+
+static void hooks_settle(void) {
+    pthread_mutex_lock(&forge_lock);
+    for (int i = 0; i < nunsettled; i++) {
+        const uint32_t target = unsettled[i].target, detour = unsettled[i].detour;
+        // Another plugin may have replaced or removed this hook since it was noted.
+        if (LD32(target) != 0xE51FF004u || LD32(target + 4) != detour) continue;
+        if (thunk_next + 8 > FORGE_THUNKS_END) {
+            flog(3, "No room left for hook thunks: main+%x keeps its jump to %08x", target - main_text, detour);
+            break;
+        }
+        const uint32_t thunk = thunk_next;
+        thunk_next += 8;
+        ST32(thunk, 0xE51FF004u);  // ldr pc, [pc, #-4]
+        ST32(thunk + 4, detour);
+        ST32(target + 4, thunk);
+    }
+    nunsettled = 0;
+    pthread_mutex_unlock(&forge_lock);
+}
+
 static bool in_code(uint32_t a) {
     for (int i = 0; i < 2 && i < g_nmodules; i++) {
         Module *m = &g_modules[i];
@@ -615,6 +648,7 @@ static bool hook_install(uint32_t target, uint32_t detour, bool want_orig, uint3
     fnhook_keep_entry(target, LD32(target), LD32(target + 4));  // (interpreted, the function runs its own words)
     ST32(target, 0xE51FF004u);
     ST32(target + 4, detour);
+    hook_note(target, detour);
     pthread_mutex_unlock(&forge_lock);
     if (!fnhook_set(target, detour)) {  // (the room was checked: only a race can get here)
         flog(3, "Failed to hook %08x", target);
@@ -1326,13 +1360,24 @@ void forge_nvn_present(Cpu *c, uint32_t queue, uint32_t window, int index) {
         Plugin *p = &plugins[i];
         if (!p->active || p->nvn_started) continue;
         p->nvn_started = fresh[i] = true;
-        if (p->on_nvn_init) gcall(c, p->on_nvn_init, gpa, nvn_device, queue, 0);
+        if (p->on_nvn_init) {
+            hooks_settle();
+            gcall(c, p->on_nvn_init, gpa, nvn_device, queue, 0);
+            hooks_settle();
+        }
     }
-    for (int i = 0; i < nplugins; i++)
-        if (fresh[i] && plugins[i].on_nvn_ready) gcall(c, plugins[i].on_nvn_ready, 0, 0, 0, 0);
-    for (int i = 0; i < nplugins; i++)
-        if (plugins[i].active && plugins[i].on_nvn_render)
-            gcall(c, plugins[i].on_nvn_render, window, (uint32_t)index, 0, 0);
+    for (int i = 0; i < nplugins; i++) {
+        if (!fresh[i] || !plugins[i].on_nvn_ready) continue;
+        hooks_settle();
+        gcall(c, plugins[i].on_nvn_ready, 0, 0, 0, 0);
+        hooks_settle();
+    }
+    for (int i = 0; i < nplugins; i++) {
+        if (!plugins[i].active || !plugins[i].on_nvn_render) continue;
+        hooks_settle();
+        gcall(c, plugins[i].on_nvn_render, window, (uint32_t)index, 0, 0);
+        hooks_settle();
+    }
 }
 
 HLE_FUNC("forge_graphics_isMenuOpen", f_gfx_menu_open) { RET(overlay_menu_open()); }
@@ -1444,8 +1489,12 @@ HLE_FUNC("__aeabi_read_tp", f_read_tp) {
 
 // ------------------------------------------------------------------ plugins
 void forge_plugins_imgui(Cpu *c, int which, uint32_t a0, uint32_t a1, uint32_t a2) {
-    for (int i = 0; i < nplugins; i++)
-        if (plugins[i].active && plugins[i].on_imgui[which]) gcall(c, plugins[i].on_imgui[which], a0, a1, a2, 0);
+    for (int i = 0; i < nplugins; i++) {
+        if (!plugins[i].active || !plugins[i].on_imgui[which]) continue;
+        hooks_settle();
+        gcall(c, plugins[i].on_imgui[which], a0, a1, a2, 0);
+        hooks_settle();
+    }
 }
 
 bool forge_plugins_have(int which) {
@@ -1510,7 +1559,9 @@ static void app_run(Cpu *c) {
     flog(0, "Preparing to load %d plugins", nplugins);
     for (int i = 0; i < nplugins; i++) {
         flog(1, "Loading plugin app:/nativeNX/plugins/%s", plugins[i].name);
+        hooks_settle();
         plugin_initializers(c, plugins[i].m);
+        hooks_settle();
     }
     for (int i = 0; i < nplugins; i++) {
         Plugin *p = &plugins[i];
@@ -1521,7 +1572,9 @@ static void app_run(Cpu *c) {
             flog(2, "Plugin app:/nativeNX/plugins/%s does not have a forge_onLoad function, skipping", p->name);
             continue;
         }
+        hooks_settle();
         gcall(c, p->on_load, p->param, 0, 0, 0);
+        hooks_settle();
         ST8(p->param + 69, 0);  // (the name is a C string)
         uint32_t major = LD16(p->param), minor = LD16(p->param + 2), patch = LD16(p->param + 4);
         if (major > FORGE_MAJOR || (major == FORGE_MAJOR && minor > FORGE_MINOR)) {
@@ -1542,7 +1595,9 @@ static void app_run(Cpu *c) {
         }
         if (p->on_init) {
             flog(0, "Initializing plugin app:/nativeNX/plugins/%s", p->name);
+            hooks_settle();
             gcall(c, p->on_init, 0, 0, 0, 0);
+            hooks_settle();
         }
     }
     int active_plugins = 0;
@@ -1564,7 +1619,9 @@ static void frame_update(Cpu *c) {
         if (!plugins[i].active || !plugins[i].on_update) continue;
         c->v.f[0] = dt;  // (plugins are softfp, as Forge: the float in r0; s0 too, for any built hard-float)
         memcpy(&c->r[0], &dt, 4);
+        hooks_settle();
         guest_call(c, plugins[i].on_update);
+        hooks_settle();
     }
     input_frame();  // (Forge reads the input when it draws, after the updates: the plugins' view is the last frame's)
     overlay_frame(c);
@@ -1747,6 +1804,8 @@ static void forge_map_regions(void) {
     static bool done;
     if (done) return;
     done = true;
+    kernel_map_region(FORGE_THUNKS, FORGE_THUNKS_END - FORGE_THUNKS, 3, 5);
+    interp_add_range(FORGE_THUNKS, FORGE_THUNKS_END);
     kernel_map_region(FORGE_TRAMP, FORGE_STUBS - FORGE_TRAMP, 3, 5);
     kernel_map_region(FORGE_STUBS, FORGE_END - FORGE_STUBS, 3, 5);
     interp_add_range(FORGE_STUBS, FORGE_END);
@@ -1791,7 +1850,7 @@ void forge_init(void) {
         if (d) closedir(d);
     }
     str_savedata = gstring("savedata");
-    uint32_t at = PLUGIN_BASE, at2 = PLUGIN2_BASE;
+    uint32_t at = FORGE_THUNKS_END, at2 = PLUGIN2_BASE;
     for (int i = 0; i < nf; i++) {
         size_t len;
         uint8_t *data = read_all(found[i], &len);

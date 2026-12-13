@@ -29,6 +29,9 @@
 #define PLUGIN_BASE   0x03200000u   // Forge's primary plugin region (runtime/forge.c)
 #define PLUGIN_SIZE   0x00C00000u   // 12 MiB for plugin images and BSS
 #define PLUGIN_END    (PLUGIN_BASE + PLUGIN_SIZE)
+#define FORGE_THUNKS  PLUGIN_BASE       // 64 KiB: legacy-compatible indirect jump targets for chained Forge hooks
+#define FORGE_THUNKS_END (FORGE_THUNKS + 0x00010000u)
+#define PLUGIN_LEGACY_END PLUGIN_END    // end of the plugin address range understood by Forge plugins <= 1.0.2.7
 #define FORGE_TRAMP   PLUGIN_END    // 1 MiB for original-function trampolines
 #define FORGE_STUBS   (FORGE_TRAMP + 0x00100000u) // 1 MiB for Forge's interpreted ARM stubs
 #define FORGE_END     (FORGE_STUBS + 0x00100000u)
