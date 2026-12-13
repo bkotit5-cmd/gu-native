@@ -2080,16 +2080,23 @@ void conflict_rows(std::vector<Row> &r) {
         const std::string a = mods.draft[ia].name, b = mods.draft[ib].name;
         for (int eidx = 0; eidx < c.nentries; ++eidx) {
             const ModConflictEntry &e = c.entries[eidx];
+            // Identical ARC data has no meaningful source choice, so keep it out of the review list.
+            if (e.kind == MOD_CONFLICT_IDENTICAL) continue;
             if (e.kind == MOD_CONFLICT_FILE) {
                 int first_index = ia, second_index = ib;
                 if (first_index > second_index) std::swap(first_index, second_index);
                 std::string first = mods.draft[first_index].name, second = mods.draft[second_index].name;
                 std::string path = e.archive;
-                std::string text = fmt("%s and %s both change %s (whole-file conflict); %s is used by load order",
-                                       first.c_str(), second.c_str(), path.c_str(), second.c_str());
+                std::string short_path = path;
+                size_t slash = short_path.find_last_of("/\\");
+                if (slash != std::string::npos) short_path.erase(0, slash + 1);
+                std::string text = fmt("File: %s", short_path.c_str());
                 std::string id = "mods.conflict.file." + std::to_string(k) + "." + std::to_string(eidx);
                 action(r, id, text, []() {});
                 Row &row = r.back();
+                row.value = fmt("%s wins", second.c_str());
+                row.help = fmt("%s and %s both change this file:\n%s\nCurrent winner: %s (load order).",
+                               first.c_str(), second.c_str(), path.c_str(), second.c_str());
                 Row copy = row;
                 copy.title = tr("Which mod is used?");
                 row.menu = true;
@@ -2135,18 +2142,21 @@ void conflict_rows(std::vector<Row> &r) {
         bool saved_active = has_saved && saved_index >= 0;
         const std::string &load_order_winner = item.mods.back();
         const std::string &current_winner = saved_active ? item.mods[saved_index] : load_order_winner;
-        const char *kind = item.kind == MOD_CONFLICT_IDENTICAL ? "IDENTICAL / DUPLICATE" : "DATA DIFFERENT";
-        std::string status = saved_active ? "saved selection" : "load_order.txt";
+        std::string status = saved_active ? "saved choice" : "load order";
         std::string involved;
         for (const auto &name : item.mods) {
             if (!involved.empty()) involved += ", ";
             involved += name;
         }
-        std::string label = fmt("%s / %s (type %u) — %s; mods: %s; source: %s (%s)",
-                                item.archive.c_str(), item.entry.c_str(), (unsigned)item.type,
-                                kind, involved.c_str(), current_winner.c_str(), status.c_str());
+        std::string short_archive = item.archive;
+        size_t slash = short_archive.find_last_of("/\\");
+        if (slash != std::string::npos) short_archive.erase(0, slash + 1);
+        std::string label = fmt("%s / %s", short_archive.c_str(), item.entry.c_str());
         action(r, "mods.conflict.arc." + std::to_string(index), label, []() {});
         Row &row = r.back();
+        row.value = current_winner;
+        row.help = fmt("Archive: %s\nChanged by: %s\nCurrent source: %s (%s).",
+                       item.archive.c_str(), involved.c_str(), current_winner.c_str(), status.c_str());
         Row copy = row;
         copy.title = tr("Choose the source for this ARC entry");
         row.menu = true;
@@ -2485,9 +2495,10 @@ void mods_rows(std::vector<Row> &r) {
         if (found.empty())
             action(r, "mods.clear", tr("No conflicts found"), []() {});
         else {
-            action(r, "mods.conflicts", fmt("Mods change the same files (%d): select to review", (int)found.size()),
+            action(r, "mods.conflicts", fmt("Conflicts: %d — review", (int)found.size()),
                    []() { push(View::Conflicts, ""); });
             r.back().value = "!";
+            r.back().help = tr("Only files with different contents and ARC entries with different data are listed. Identical ARC duplicates are hidden.");
         }
     }
     auto order = suggested_mods();
