@@ -277,6 +277,7 @@ void vk_lost_upload(bool image, uint64_t bytes, uint32_t w, uint32_t h, int fmt)
 }
 void vk_lost_window_pass(uint32_t w, uint32_t h, int fmt) { lost_pass(w, h, (VkFormat)fmt, 1, (VkFormat)-1, 1); }
 static void lost_report(const char *where);
+static void lost_report_slow(uint64_t seq);
 volatile int g_fake_lost;  // (test) MHGU_CONTROL "devicelost": the next submission with a pass says the device was lost
 
 // Depth (and stencil) copies: whether the GPU can copy that format at all (textures.c depth_format: a driver may lack it,
@@ -317,8 +318,10 @@ static void *fence_thread(void *arg) {
         pthread_mutex_unlock(&fence_lock);
         VkFence f = seq_fence[seq % SUBS];
         VkResult r;
-        while ((r = vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, 10ull * 1000000000ull)) == VK_TIMEOUT)
+        while ((r = vkWaitForFences(g_vk.dev, 1, &f, VK_TRUE, 10ull * 1000000000ull)) == VK_TIMEOUT) {
             LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
+            lost_report_slow(seq);
+        }
         if (r != VK_SUCCESS) {
             if (vk_exiting()) return NULL;
             if (r == VK_ERROR_DEVICE_LOST) lost_report("vkWaitForFences");
@@ -381,8 +384,10 @@ void vk_wait_seq(uint64_t seq) {
         if (seq >= submit_seq) atomic_fetch_add(&stat_w_drain[site], 1);
         if (HITCH_ON) hitch_add(HC_GPU_OTHER + site, d_, 0);  // ((debug) MHGU_HITCHLOG: the sites in the same order)
     }
-    if (r == VK_TIMEOUT) LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
-    else if (r != VK_SUCCESS) {
+    if (r == VK_TIMEOUT) {
+        LOG("[vk] GPU did not finish submission %llu within 10 s (device lost?)\n", (unsigned long long)seq);
+        lost_report_slow(seq);
+    } else if (r != VK_SUCCESS) {
         if (r == VK_ERROR_DEVICE_LOST) lost_report("vkWaitSemaphores");
         FATAL("vkWaitSemaphores: %d (device lost)\n", r);
     }
@@ -575,13 +580,25 @@ static void lost_logcat(void) {
 // of Android 10 (1.1.87, #160, #191) retires a batch that faulted, its fence signalled, and refuses the next submission
 // (KGSL's EPROTO: "the context faulted before"), so 0.1.9.1's report named only that next one, an empty submission.
 #define LOST_FINISHED 4
+static void lost_dump(const char *what, const char *where);
 static void lost_report(const char *where) {
     static _Atomic int once;
     if (atomic_exchange(&once, 1)) return;
+    lost_dump("device lost", where);
+}
+// Include the queued work when a GPU wait exceeds ten seconds, once per session.
+static void lost_report_slow(uint64_t seq) {
+    static _Atomic int once;
+    if (atomic_exchange(&once, 1)) return;
+    char what[96];
+    snprintf(what, sizeof what, "submission %llu not finished in 10 s", (unsigned long long)seq);
+    lost_dump(what, "a wait");
+}
+static void lost_dump(const char *what, const char *where) {
     uint64_t done = g_vk.has_timeline ? 0 : atomic_load(&fence_done), last = submit_seq + 1;
     if (g_vk.has_timeline && vkGetSemaphoreCounterValue(g_vk.dev, g_vk.timeline, &done) != VK_SUCCESS) done = 0;
-    LOG("[vk] device lost (%s): submission %llu was being submitted, %llu known finished; the last finished and the work since:\n",
-        where, (unsigned long long)last, (unsigned long long)done);
+    LOG("[vk] %s (%s): submission %llu was being submitted, %llu known finished; the last finished and the work since:\n",
+        what, where, (unsigned long long)last, (unsigned long long)done);
     uint64_t first = last >= SUBS ? last - SUBS + 1 : 1;
     if (done >= LOST_FINISHED && done + 1 - LOST_FINISHED > first) first = done + 1 - LOST_FINISHED;
     for (uint64_t q = first; q <= last; q++) {
