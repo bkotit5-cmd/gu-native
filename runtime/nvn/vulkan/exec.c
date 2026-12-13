@@ -7261,10 +7261,10 @@ void vk_ps1_dither(TexBackend *b) {
 static VkDescriptorSetLayout fsr1_set_layout;
 static VkPipelineLayout fsr1_layout;
 static TexBackend fsr1_mid;
-static VkPipeline fsr1_pipeline(VkRenderPass rp, int which) {
-    static struct { VkRenderPass rp; int which; VkPipeline p; } tab[12];
+static VkPipeline fsr1_pipeline(VkRenderPass rp, bool rcas) {
+    static struct { VkRenderPass rp; bool rcas; VkPipeline p; } tab[8];
     static int n;
-    for (int i = 0; i < n; i++) if (tab[i].rp == rp && tab[i].which == which) return tab[i].p;
+    for (int i = 0; i < n; i++) if (tab[i].rp == rp && tab[i].rcas == rcas) return tab[i].p;
     if (!fsr1_layout) {
         VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
         VkDescriptorSetLayoutCreateInfo li = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
@@ -7278,7 +7278,7 @@ static VkPipeline fsr1_pipeline(VkRenderPass rp, int which) {
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
          .module = vk_builtin_shader("resolve.vert"), .pName = "main"},
         {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-         .module = vk_builtin_shader(which == 2 ? "sgsr1.frag" : which ? "fsr1_rcas.frag" : "fsr1_easu.frag"), .pName = "main"}};
+         .module = vk_builtin_shader(rcas ? "fsr1_rcas.frag" : "fsr1_easu.frag"), .pName = "main"}};
     VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
                                                  .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
@@ -7299,9 +7299,8 @@ static VkPipeline fsr1_pipeline(VkRenderPass rp, int which) {
                                        .pViewportState = &vs, .pRasterizationState = &rs, .pMultisampleState = &ms,
                                        .pColorBlendState = &cb, .pDynamicState = &dy, .layout = fsr1_layout, .renderPass = rp};
     VkPipeline p = VK_NULL_HANDLE;
-    if (sync_pipeline(&pi, &p) != VK_SUCCESS)
-        LOG("[fsr1] the %s pipeline failed\n", which == 2 ? "SGSR 1" : which ? "RCAS" : "EASU");
-    if (n < 12) tab[n].rp = rp, tab[n].which = which, tab[n++].p = p;
+    if (sync_pipeline(&pi, &p) != VK_SUCCESS) LOG("[fsr1] the %s pipeline failed\n", rcas ? "RCAS" : "EASU");
+    if (n < 8) tab[n].rp = rp, tab[n].rcas = rcas, tab[n++].p = p;
     return p;
 }
 static VkFormat fsr1_unorm(VkFormat f) {
@@ -7331,7 +7330,7 @@ static void fsr1_draw(VkCommandBuffer cb, VkPipeline p, VkRenderPass rp, VkImage
     vkCmdEndRenderPass(cb);
     vk_full_barrier(cb);
 }
-bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness, bool sgsr) {
+bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness) {
     if (!s || !d || !s->image || !d->image || s->samples != 1 || d->samples != 1 || s->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
         d->aspect != VK_IMAGE_ASPECT_COLOR_BIT || (s->width >= d->width && s->height >= d->height))
         return false;
@@ -7339,7 +7338,7 @@ bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness, bool sgsr) {
     if (in_pass) vk_end_pass(), st.rt_dirty = true;
     vk_ms_resolve(s);
     const VkFormat fs = fsr1_unorm(s->format), fd = fsr1_unorm(d->format);
-    const bool rcas = !sgsr && sharpness > 0.0f;
+    const bool rcas = sharpness > 0.0f;
     TexBackend *m = &fsr1_mid;
     if (rcas && (!m->image || m->format != fd || m->width != d->width || m->height != d->height)) {
         if (m->image) {
@@ -7364,7 +7363,7 @@ bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness, bool sgsr) {
         vk_image_init_layout(vk_upload_cmd(), m->image, VK_IMAGE_ASPECT_COLOR_BIT);
     }
     VkRenderPass rp = render_pass(&fd, 1, VK_FORMAT_UNDEFINED, 1, 1);  // (cleared as it begins: every pixel is drawn)
-    VkPipeline pe = fsr1_pipeline(rp, sgsr ? 2 : 0), pr = rcas ? fsr1_pipeline(rp, 1) : VK_NULL_HANDLE;
+    VkPipeline pe = fsr1_pipeline(rp, false), pr = rcas ? fsr1_pipeline(rp, true) : VK_NULL_HANDLE;
     static const VkComponentMapping id = {0};
     VkImageView src = vk_image_view(s, VK_IMAGE_VIEW_TYPE_2D, fs, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
     VkImageView dst = vk_image_view(d, VK_IMAGE_VIEW_TYPE_2D, fd, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -7378,19 +7377,6 @@ bool vk_fsr1_scale(TexBackend *s, TexBackend *d, float sharpness, bool sgsr) {
                             0.0f, 4.0f / ih, 0.0f, 0.0f};
     VkCommandBuffer cb = vk_cmd();
     vk_full_barrier(cb);
-    if (sgsr) {
-        const float sh = sharpness < 0.0f ? 0.0f : sharpness > 1.0f ? 1.0f : sharpness;
-        const float pc[8] = {1.0f / iw, 1.0f / ih, iw, ih, 1.0f / ow, 1.0f / oh, 1.0f + sh, 0.0f};
-        fsr1_draw(cb, pe, rp, dst, d->width, d->height, src, true, pc, sizeof pc);
-        ss_forget();
-        d->ms_valid = false;
-        gp_mark("  sgsr1");
-        static int nlog_sgsr;
-        if (nlog_sgsr++ < 1)
-            diag_log_detail("[sgsr1] the %ux%u 3D picture scaled up to %ux%u in one pass (sharpness %.2f)\n",
-                            s->width, s->height, d->width, d->height, sharpness);
-        return true;
-    }
     fsr1_draw(cb, pe, rp, rcas ? mid : dst, d->width, d->height, src, true, easu, sizeof easu);
     if (rcas) {  // FsrRcasCon: stops 2 - 2 x sharpness (FSR's Sharpness's), as a linear amount
         float sh = sharpness > 1.0f ? 1.0f : sharpness;
