@@ -534,6 +534,11 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "ArtsWithController = On\n"
     "\n"
+    "; Separate touch buttons for Hunter Arts 1, 2 and 3 in a hunt. They follow Control Type and can be moved/resized\n"
+    "; in Customize controls and HUD. Off: use the Hunter Arts panel as usual\n"
+    "; Default: Off\n"
+    "ShowArtButtons = Off\n"
+    "\n"
     "; With a bow or a bowgun in hand, a layout of their own in a hunt, and which of its buttons show\n"
     "ShowRanged = On\n"
     "ShowFire = On\n"
@@ -1116,6 +1121,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Touch", "ShowMenuLR", touch_show[TB_MENU_LR], false),
     ON_OFF("Touch", "DpadInMenus", touch_show[TB_DPAD_MENUS], false),
     ON_OFF("Touch", "ArtsWithController", touch_show[TB_ARTS_PAD], false),
+    ON_OFF("Touch", "ShowArtButtons", touch_show[TB_ART_BUTTONS], false),
     ON_OFF("Touch", "HoldToHide", touch_show[TB_HOLD_HIDE], false),
     ON_OFF("Touch", "SlideBoth", touch_show[TB_SLIDE_BOTH], false),
 #define COMBO(n) {"Touch", "Combo" #n, SET_TEXT, F(touch_combo[n - 1]), sizeof g_config.touch_combo[0], 0, 0, NULL, NULL, false, ERR_MISC}, \

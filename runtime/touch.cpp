@@ -146,10 +146,12 @@ enum Ctl {
     C_ML, C_MR,          // (the menu pad's: its page tabs above it, as a controller's shoulders, placed from it;
     C_MZL, C_MZR,        // the other pair above them, when [Touch] ShowMenuZL / ZR say so; Minus below it, with the
     C_MMINUS,            // hunt's own Minus hidden)
+    C_ART1, C_ART2, C_ART3,  // separate Hunter Art buttons, appended to preserve existing control ids
     C_COUNT
 };
 const int C_LAID = C_MRIGHT + 1;
-bool laid(int i) { return i >= 0 && i < C_LAID; }
+bool is_art(int i) { return i >= C_ART1 && i <= C_ART3; }
+bool laid(int i) { return (i >= 0 && i < C_LAID) || is_art(i); }
 enum Icon { I_ATTACK, I_DODGE, I_SHIELD, I_BURST, I_TARGET_SELECT, I_CAMERA, I_MENU, I_MAP, I_GEAR, I_SHEATHE, I_RUN, I_STICK, I_DPAD,
             I_LETTER, I_MINUS, I_COMBO, I_SHOT, I_BOW, I_RELOAD, I_SCOPE, I_CROUCH, I_COATING, I_MELEE, I_GATHER, I_UP, I_DOWN,
             I_LEFT, I_RIGHT, I_LOCKON, I_MAPTOG };
@@ -274,6 +276,9 @@ const Def DEFS[C_COUNT] = {
     {"mzl", "ZL", I_LETTER, "ZL", B(BTN_ZL), true, 0, 0, .040f},  // (sections and more information: the item box, the smithy)
     {"mzr", "ZR", I_LETTER, "ZR", B(BTN_ZR), true, 0, 0, .040f},
     {"mminus", "Minus  -", I_MINUS, "-", B(BTN_MINUS), true, 0, 0, .030f},  // (the item box: its other sections)
+    {"art1", "Hunter Art 1", I_LETTER, "1", 0, true, .72f, .74f, .045f},
+    {"art2", "Hunter Art 2", I_LETTER, "2", 0, true, .61f, .74f, .045f},
+    {"art3", "Hunter Art 3", I_LETTER, "3", 0, true, .50f, .74f, .045f},
 };
 // which layout a control belongs to: the hunt's (the pill, B, the map, the stick), the menus' (the d-pad, the diamond,
 // Minus), or both
@@ -325,6 +330,7 @@ int show_setting(int i) {  // the [Touch] Show* a control follows (the settings 
     case C_RUNLOCK: return TB_STICK_RUN;
     case C_LOCKON: return TB_LOCKON;
     case C_MAPTOG: return TB_MAP_BUTTON;
+    case C_ART1: case C_ART2: case C_ART3: return TB_ART_BUTTONS;
     default: return -1;
     }
 }
@@ -353,10 +359,18 @@ bool map_here(bool menu) {
     return config_live_touch_show(TB_MAP_BUTTON) && g_in_quest.load() &&
            plat_now_ns() - g_town_ns >= 500 * 1000000ull && !(menu && g_menu_town.load());
 }
+std::atomic<int> g_art_rows{0};
+std::atomic<bool> g_prowler_now{false};
+bool arts_here(int i, bool menu) {
+    if (menu || !config_live_touch_show(TB_ART_BUTTONS) || !g_in_quest.load() || g_prowler_now.load()) return false;
+    int n = g_art_rows.load();
+    return n <= 0 || i - C_ART1 < n;
+}
 // A control the emulator-style layout's editor can hide (Layout.off): any of its own but the settings button, the way back
 // to the settings ([Touch] Show* hide the port's own layout's, in the settings: its editor has no Hide for those)
 bool hideable(int i) {
-    return g_kind.load() == KIND_EMU && i != C_SETTINGS && (emu_ctl(i) || i == C_STICK || i == C_LOCKON || i == C_MAPTOG || is_combo(i));
+    return g_kind.load() == KIND_EMU && i != C_SETTINGS &&
+           (emu_ctl(i) || i == C_STICK || i == C_LOCKON || i == C_MAPTOG || is_combo(i) || is_art(i));
 }
 // The emulator-style layout: its own buttons, the stick, the settings and Lock-on buttons, the combined buttons, each but
 // the settings button unless its editor hid it; in a menu of the game's nothing changes (its d-pad is always there: no
@@ -370,6 +384,8 @@ bool emu_mode(int i, bool menu) {
     return false;
 }
 bool in_mode(int i, bool menu) {
+    if (is_art(i))
+        return arts_here(i, menu) && !(g_kind.load() == KIND_EMU && (g_off[i >> 6].load() >> (i & 63) & 1));
     if (g_kind.load() == KIND_EMU) return emu_mode(i, menu);
     if (emu_ctl(i)) return false;  // (the emulator-style layout's alone)
     // Dash is explicit on the R control; the movement stick never synthesizes R.
@@ -402,6 +418,7 @@ bool in_mode(int i, bool menu) {
 // in the layout editor: what shows in a hunt or in a menu (Plus with ShowPlus off too, and the menu pad: placed there,
 // whether a menu is open or not; its tabs and Minus go with it)
 bool in_editor(int i) {
+    if (is_art(i)) return config_live_touch_show(TB_ART_BUTTONS) != 0;
     if (g_kind.load() == KIND_EMU) {  // (the emulator-style layout's: the hidden ones too, faded, for its Show)
         if (emu_ctl(i) || i == C_STICK || i == C_SETTINGS) return true;
         if (i == C_ITEML || i == C_ITEMR) return config_live_touch_show(TB_ITEM_ARROWS) != 0;
@@ -3115,6 +3132,7 @@ extern "C" bool touch_event(const SDL_Event *e) {
     if (f->kind == F_ITEM && s.bar_open && f->id == s.bar_finger) s.bar_open = false;
     // The item bar is not an input surface: touching, dragging or holding it never uses an item, changes selection or opens a strip.
     if (f->kind == F_ARTS && tap && f->part >= 0) art_tap(s, f->part, now);  // a tap on a Hunter Art's panel: that art
+    if (f->kind == F_BUTTON && tap && is_art(f->ctl)) art_tap(s, f->ctl - C_ART1, now);
     // the settings button: a tap opens the port's menu (a long press opened the editor: touch_input)
     if (f->kind == F_BUTTON && f->ctl == C_SETTINGS && !f->done && e->type == SDL_EVENT_FINGER_UP) overlay_toggle_settings();
     f->kind = F_NONE;
@@ -3181,6 +3199,12 @@ extern "C" void touch_input(bool pad_connected, bool typing, uint64_t *buttons, 
     int ranged = config_live_touch_show(TB_RANGED) ? s.weapon : 0;
     s.drawn = hunter_lately ? s.drawn_known : -1;
     s.prowler = weapon_prowler(hunter);
+    g_prowler_now = s.prowler;
+    if (!hunter) g_art_rows = 0;
+    else if (config_live_touch_show(TB_ART_BUTTONS) && s.w > 0 && s.h > 0) {
+        float rows[3][2];
+        g_art_rows = arts_rows(zones(), s.w, s.h, rows);
+    }
     g_bow_type = weapon_bow_type();
     if (ranged != g_ranged.load()) {  // (a weapon in hand or gone: the other layout, under the same fingers)
         g_ranged = ranged;
