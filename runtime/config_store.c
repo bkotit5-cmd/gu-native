@@ -348,7 +348,10 @@ bool config_confirm_exit(void) { return SDL_GetAtomicInt(&confirm_exit) != 0; }
 bool config_restart_required(const Config *c) {
     if (!runtime_ready) return false;
 #ifdef __ANDROID__
-    if (!c->low_end && !c->fsr && (c->upscale_sharp == UPSCALE_FSR1) != (startup.upscale_sharp == UPSCALE_FSR1)) return true;
+    if (!c->low_end && !c->fsr &&
+        (UPSCALE_REBUILDS(c->upscale_sharp) || UPSCALE_REBUILDS(startup.upscale_sharp)) &&
+        c->upscale_sharp != startup.upscale_sharp)
+        return true;
 #endif
     if (c->hp.quests < 0 || c->hp.quests > HP_QUESTS_MAX) return true;
     for (int i = 0; i < g_nsettings; i++) {
