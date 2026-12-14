@@ -5730,7 +5730,7 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
                         : ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1) ? "This control is hidden; Show brings it back"
                         : ctl >= 0           ? "Drag to move or resize; Button − / + changes this button's opacity; All − / + changes every button"
                         : s.sel >= 0        ? "Drag the selected item to move it; pinch or use - / + to resize it"
-                                            : "Tap a control or HUD part to select it, then drag it to move it");
+                                            : "Select a button for Button − / +; All − / + changes every button");
     ImFont *title_font = ImGui::GetFont();
     text_center(dl, title_font, .032f * u, ImVec2((panel.x0 + panel.x1) * .5f, panel.y0 + .035f * u),
                 IM_COL32(245, 247, 250, 255), T("Customize controls and HUD"));
