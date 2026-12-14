@@ -3955,6 +3955,7 @@ void rows_controls_touch_10(std::vector<Row> &r) {
     Config &c = s.draft;
     number(r, "touch.opacity", tr("Opacity"), &c.touch_opacity, lo("Opacity"), hi("Opacity"), .05f, ini("Opacity"));
     r.back().value = std::to_string((int)std::lround(c.touch_opacity * 100)) + "%";
+    r.back().help = tr("Overall opacity for all touch controls. It multiplies the current layout's all-button and individual opacity.");
 }
 void reset_controls_touch_10() { s.draft.touch_opacity = config_defaults().touch_opacity; }
 MENU_ENTRY("controls/touch", 10, rows_controls_touch_10, reset_controls_touch_10);
