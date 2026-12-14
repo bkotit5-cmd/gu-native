@@ -1991,30 +1991,51 @@ const int SEL_PANEL = -2;  // (s.sel / a finger's ctl: the editor's panel, picke
 const int SEL_FPS = -3;    // (...the FPS counter's plate)
 bool grabbed(int ctl) { return ctl >= 0 || ctl == SEL_PANEL; }  // (a finger's ctl: something it moves)
 const uint64_t PANEL_REPEAT = 700 * MS;  // (taps on its - or + this close together: one button's, State::rep_btn)
-void panel_dims(float w, float h, float k, float *pw, float *ph) { *pw = std::min(w * .94f, 1.9f * h) * k, *ph = .28f * h * k; }
-// The panel, its buttons and its title strip (grab: where a finger picks and drags it), on the screen whole; its measure
-// (the screen's height at 100 %, smaller with it). The emulator-style layout has no melee or ranged layout and no
-// attacks' style: their buttons are left out
+void panel_dims(float w, float h, float k, float *pw, float *ph) {
+    *pw = std::min(w * .94f, 1.9f * h) * k;
+    *ph = .47f * h * k;
+}
+// The panel follows the settings pages: a title strip, clearly separated groups and a dedicated save row.
+// The emulator-style layout has no melee/ranged layout or attack-style choices, so those buttons are omitted.
 float editor_panel(const EditPanel &ep, float w, float h, Rect *panel, Rect btn[E_COUNT], Rect *grab = nullptr) {
-    float k = std::clamp(ep.k, EPANEL_MIN, 1.0f), u = k * h, pw, ph;
+    const float k = std::clamp(ep.k, EPANEL_MIN, 1.0f), u = k * h;
+    float pw, ph;
     panel_dims(w, h, k, &pw, &ph);
-    float x0 = ep.x < 0 ? (w - pw) * .5f : ep.x * w - pw * .5f, y0 = ep.y < 0 ? (h - ph) * .4f : ep.y * h - ph * .5f;
-    x0 = std::clamp(x0, 0.0f, std::max(0.0f, w - pw)), y0 = std::clamp(y0, 0.0f, std::max(0.0f, h - ph));
+    float x0 = ep.x < 0 ? (w - pw) * .5f : ep.x * w - pw * .5f;
+    float y0 = ep.y < 0 ? (h - ph) * .4f : ep.y * h - ph * .5f;
+    x0 = std::clamp(x0, 0.0f, std::max(0.0f, w - pw));
+    y0 = std::clamp(y0, 0.0f, std::max(0.0f, h - ph));
     *panel = {x0, y0, x0 + pw, y0 + ph, true};
-    float gap = .012f * u, bh = .082f * u, r1 = y0 + .1f * u, r2 = r1 + bh + gap, bw = (pw - gap * (E_ROW2 + 1)) / E_ROW2;
-    if (grab) *grab = {x0, y0, x0 + pw, r1 - gap * .5f, true};
-    for (int i = 0; i < E_ROW2; i++) btn[i] = {x0 + gap + i * (bw + gap), r1, x0 + gap + i * (bw + gap) + bw, r1 + bh, true};
-    bool two = config_live_touch_hud() != 0;  // (MoveHUD Off: one HUD for all, no switch)
-    bool emu = g_kind.load() == KIND_EMU;
-    auto shown = [&](int i) { return !(i == E_PROF && !two) && !((i == E_SET || i == E_STYLE) && emu); };
+
+    const float gap = .012f * u, bh = .064f * u;
+    const float row1 = y0 + .151f * u, row2 = y0 + .273f * u, row3 = y0 + .385f * u;
+    if (grab) *grab = {x0, y0, x0 + pw, y0 + .132f * u, true};
+
+    const float first_w = (pw - gap * (E_ROW2 + 1)) / E_ROW2;
+    for (int i = 0; i < E_ROW2; i++)
+        btn[i] = {x0 + gap + i * (first_w + gap), row1,
+                  x0 + gap + i * (first_w + gap) + first_w, row1 + bh, true};
+
+    const bool two_huds = config_live_touch_hud() != 0;
+    const bool emulator = g_kind.load() == KIND_EMU;
+    auto shown = [&](int i) { return !(i == E_PROF && !two_huds) && !((i == E_SET || i == E_STYLE) && emulator); };
     int n = 0, j = 0;
-    for (int i = E_ROW2; i < E_COUNT; i++) n += shown(i);
-    bw = (pw - gap * (n + 1)) / n;
-    for (int i = E_ROW2; i < E_COUNT; i++) {
+    for (int i = E_ROW2; i < E_DEFAULTS; i++) n += shown(i);
+    const float second_w = n ? (pw - gap * (n + 1)) / n : 0.0f;
+    for (int i = E_ROW2; i < E_DEFAULTS; i++) {
         btn[i] = {0, 0, 0, 0, false};
         if (!shown(i)) continue;
-        btn[i] = {x0 + gap + j * (bw + gap), r2, x0 + gap + j * (bw + gap) + bw, r2 + bh, true};
+        btn[i] = {x0 + gap + j * (second_w + gap), row2,
+                  x0 + gap + j * (second_w + gap) + second_w, row2 + bh, true};
         j++;
+    }
+
+    const int footer_count = E_COUNT - E_DEFAULTS;
+    const float footer_w = (pw - gap * (footer_count + 1)) / footer_count;
+    for (int i = E_DEFAULTS; i < E_COUNT; i++) {
+        const int slot = i - E_DEFAULTS;
+        btn[i] = {x0 + gap + slot * (footer_w + gap), row3,
+                  x0 + gap + slot * (footer_w + gap) + footer_w, row3 + bh, true};
     }
     return u;
 }
@@ -2591,14 +2612,21 @@ void edit_event(State &s, const SDL_Event *e, float x, float y) {
 enum { H_SMALLER, H_BIGGER, H_HIDE, H_RESET, H_PROFILES, H_DEFAULTS, H_CANCEL, H_SAVE, H_COUNT };
 const int HUD_DRAG_FPS = 1000;  // (s.hud_drag: the FPS counter's plate)
 void hud_panel(float w, float h, Rect *panel, Rect btn[H_COUNT]) {
-    float pw = std::min(w * .94f, 1.75f * h), ph = .2f * h, x0 = (w - pw) * .5f, y0 = (h - ph) * .4f;
+    const float pw = std::min(w * .94f, 1.75f * h), ph = .36f * h;
+    const float x0 = (w - pw) * .5f, y0 = (h - ph) * .4f;
     *panel = {x0, y0, x0 + pw, y0 + ph, true};
-    // (the picked part's four, then the rest a little apart)
-    float gap = .015f * h, split = 2.0f * gap, bw = (pw - gap * (H_COUNT + 1) - split) / H_COUNT;
-    float by0 = y0 + ph * .5f, by1 = y0 + ph - gap;
-    for (int i = 0; i < H_COUNT; i++) {
-        float bx = x0 + gap + i * (bw + gap) + (i >= H_PROFILES ? split : 0.0f);
-        btn[i] = {bx, by0, bx + bw, by1, true};
+    const float gap = .014f * h, bh = .066f * h;
+    const float row1 = y0 + .151f * h, row2 = y0 + .267f * h;
+    const float first_w = (pw - gap * (H_PROFILES + 1)) / H_PROFILES;
+    for (int i = 0; i < H_PROFILES; i++)
+        btn[i] = {x0 + gap + i * (first_w + gap), row1,
+                  x0 + gap + i * (first_w + gap) + first_w, row1 + bh, true};
+    const int footer_count = H_COUNT - H_DEFAULTS;
+    const float footer_w = (pw - gap * (footer_count + 1)) / footer_count;
+    for (int i = H_DEFAULTS; i < H_COUNT; i++) {
+        const int slot = i - H_DEFAULTS;
+        btn[i] = {x0 + gap + slot * (footer_w + gap), row2,
+                  x0 + gap + slot * (footer_w + gap) + footer_w, row2 + bh, true};
     }
 }
 // The part under the pointer (window pixels, on a w x h window): of the frames within a little of it, the smallest (the
@@ -5194,12 +5222,17 @@ void control(ImDrawList *dl, ImFont *font, const Layout &l, int i, float w, floa
 
 // a plate in the game's window style: wine-dark, a black edge, red and green rules top and bottom
 void plate(ImDrawList *dl, Rect r, float line, float a, bool lit) {
-    dl->AddRectFilled(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), fade(lit ? IM_COL32(96, 52, 30, 255) : WINE, a * .94f));
-    dl->AddRect(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), fade(IM_COL32(0, 0, 0, 255), a), 0, 0, line);
-    dl->AddRectFilled(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y0 + line), fade(RED, a));
-    dl->AddRectFilled(ImVec2(r.x0, r.y0 + line), ImVec2(r.x1, r.y0 + line * 1.7f), fade(MOSS, a));
-    dl->AddRectFilled(ImVec2(r.x0, r.y1 - line * 1.7f), ImVec2(r.x1, r.y1 - line), fade(MOSS, a));
-    dl->AddRectFilled(ImVec2(r.x0, r.y1 - line), ImVec2(r.x1, r.y1), fade(RED, a));
+    const float radius = std::max(2.0f, line * 2.2f);
+    ImU32 fill = lit ? IM_COL32(47, 53, 61, 238) : IM_COL32(15, 19, 25, 224);
+    ImU32 edge = lit ? IM_COL32(215, 220, 226, 230) : IM_COL32(102, 110, 120, 180);
+    dl->AddRectFilled(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), fade(fill, a), radius);
+    dl->AddRect(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), fade(edge, a), radius, 0,
+                std::max(1.0f, line * .65f));
+    if (lit) {
+        float mark = std::max(2.0f, line * 1.2f);
+        dl->AddRectFilled(ImVec2(r.x0 + mark, r.y0 + mark * 2.0f),
+                          ImVec2(r.x0 + mark * 2.2f, r.y1 - mark * 2.0f), fade(GOLD, a), mark);
+    }
 }
 
 void text_center(ImDrawList *dl, ImFont *font, float size, ImVec2 c, ImU32 col, const char *t, float w = 0) {
@@ -5471,6 +5504,53 @@ void draw_pictures(ImDrawList *dl, ImFont *font, const State &s, float w, float 
     }
 }
 
+// Flat glass panels and row-like controls, matching the Hunter settings menu.
+void editor_panel_frame(ImDrawList *dl, const Rect &panel, float u, bool picked) {
+    const float radius = std::max(5.0f, .012f * u);
+    dl->AddRectFilled(ImVec2(panel.x0, panel.y0), ImVec2(panel.x1, panel.y1),
+                      IM_COL32(8, 10, 13, 226), radius);
+    dl->AddRect(ImVec2(panel.x0, panel.y0), ImVec2(panel.x1, panel.y1),
+                picked ? fade(GOLD, .9f) : IM_COL32(118, 124, 132, 190), radius, 0,
+                std::max(1.0f, .0015f * u));
+    dl->AddRectFilled(ImVec2(panel.x0 + radius, panel.y0 + .105f * u),
+                      ImVec2(panel.x1 - radius, panel.y0 + .107f * u),
+                      IM_COL32(108, 114, 122, 150));
+    dl->AddRectFilled(ImVec2(panel.x0 + radius, panel.y0 + .345f * u),
+                      ImVec2(panel.x1 - radius, panel.y0 + .347f * u),
+                      IM_COL32(108, 114, 122, 130));
+}
+
+void editor_section_label(ImDrawList *dl, ImFont *font, const Rect &panel, float y, float u, const char *label) {
+    const float fs = .014f * u;
+    ImVec2 p(panel.x0 + .018f * u, y);
+    dl->AddText(font, fs, p, IM_COL32(190, 196, 204, 235), label);
+}
+
+void editor_button(ImDrawList *dl, ImFont *font, const Rect &b, float u, const char *label,
+                   bool enabled, bool active, bool primary, bool toggled = false) {
+    const float radius = std::max(3.0f, .006f * u);
+    const ImU32 fill = !enabled ? IM_COL32(17, 20, 25, 115)
+                      : active ? IM_COL32(55, 61, 70, 238)
+                      : primary ? IM_COL32(42, 39, 29, 238)
+                                : IM_COL32(23, 27, 33, 230);
+    const ImU32 edge = !enabled ? IM_COL32(80, 86, 94, 100)
+                      : active || primary || toggled ? GOLD
+                                                     : IM_COL32(102, 110, 120, 190);
+    dl->AddRectFilled(ImVec2(b.x0, b.y0), ImVec2(b.x1, b.y1), fill, radius);
+    dl->AddRect(ImVec2(b.x0, b.y0), ImVec2(b.x1, b.y1), edge, radius, 0,
+                std::max(1.0f, .0013f * u));
+    if (enabled && (active || toggled || primary)) {
+        const float mark = std::max(2.0f, .0025f * u);
+        dl->AddRectFilled(ImVec2(b.x0 + mark, b.y0 + mark * 2),
+                          ImVec2(b.x0 + mark * 2, b.y1 - mark * 2), edge, mark);
+    }
+    const float fs = .027f * u;
+    button_text(dl, font, b, fs,
+                enabled ? (primary ? IM_COL32(255, 235, 190, 255) : IM_COL32(238, 241, 245, 255))
+                        : IM_COL32(130, 136, 144, 190),
+                label);
+}
+
 // The editor: the game's HUD parts framed where they are (where they would be when they aren't drawn: outside a hunt,
 // hidden), named below them on a dark plate, the picked one pulsing with its size; the touch controls over them, with
 // their names (with the touch controls' HUD); a part and a control over each other both red; the panel, and a line under
@@ -5604,57 +5684,55 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     }
     int part = s.sel >= ZONE_SEL ? s.sel - ZONE_SEL : -1;
     int ctl = s.sel >= 0 && s.sel < C_COUNT ? s.sel : -1;
-    float line = .004f * u;
-    plate(dl, panel, line, 1.0f, false);
-    // (the panel picked: pulsing round it, its grips lit, its size by the right one)
-    bool picked = s.sel == SEL_PANEL;
-    if (picked) {
-        float pulse_a = .65f + .35f * sinf(SDL_GetTicksNS() / 1e9f * 6), m = .004f * h;
-        dl->AddRect(ImVec2(panel.x0 - m, panel.y0 - m), ImVec2(panel.x1 + m, panel.y1 + m), fade(GLOW, pulse_a), 0, 0, .006f * h);
-    }
+    const float line = std::max(1.0f, .0015f * u);
+    const bool picked = s.sel == SEL_PANEL;
+    editor_panel_frame(dl, panel, u, picked);
     Rect grips[2];
     panel_grips(grab, u, grips);
-    for (const Rect &g : grips) grip(dl, g, picked ? GLOW : GOLD);
-    ImFont *title = ImGui::GetIO().Fonts->Fonts.Size > 1 ? ImGui::GetIO().Fonts->Fonts[1] : font;  // (the serif: overlay.cpp)
-    text_center(dl, title, .034f * u, ImVec2((panel.x0 + panel.x1) * .5f, panel.y0 + .045f * u), GLOW, T("Controls and HUD"));
-    if (picked) {
-        char pct[16];
-        snprintf(pct, sizeof pct, "%d%%", (int)lroundf(std::clamp(s.epanel.k, EPANEL_MIN, 1.0f) * 100));
-        float pf = .03f * u, pw = font->CalcTextSizeA(pf, FLT_MAX, 0, pct).x;
-        text_center(dl, font, pf, ImVec2(grips[1].x0 - .012f * u - pw * .5f, panel.y0 + .045f * u), GLOW, pct);
-    }
-    const char *say = T(picked              ? "The panel: drag its title to move it  -  pinch or use - / + for its size"
-                        : s.sel == SEL_FPS  ? "The FPS counter: drag it to move it  -  Reset puts it back at the top"
-                        : s.sel == C_MPAD   ? "Shows while a menu of the game's is open - drag to move, pinch or use - / + for its size"
-                        : part >= 0 && hud[part].hidden ? "Hidden: Show brings it back"
-                        : ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1) ? "Hidden: Show brings it back"
-                        : s.sel >= 0        ? "Drag to move  -  pinch or use - / + for its size"
-                                            : "Tap a control or a part of the game's screen to pick it, drag it to move it");
-    float ss = .022f * u, room = grips[1].x0 - grips[0].x1 - .024f * u, wide = font->CalcTextSizeA(ss, FLT_MAX, 0, say).x;
-    if (wide > room) ss *= room / wide;  // (a narrow screen, a long sentence: on one line, smaller)
-    text_center(dl, font, ss, ImVec2((panel.x0 + panel.x1) * .5f, panel.y0 + .078f * u), INK, say);
+    for (const Rect &g : grips) grip(dl, g, picked ? GLOW : IM_COL32(190, 196, 204, 230));
+
+    const char *say = T(picked              ? "Drag the title to move this panel; pinch or use - / + to resize it"
+                        : s.sel == SEL_FPS  ? "Drag the FPS counter to move it; Reset returns it to the top"
+                        : s.sel == C_MPAD   ? "The menu pad appears with the game's menus; drag to move it"
+                        : part >= 0 && hud[part].hidden ? "This HUD part is hidden; Show brings it back"
+                        : ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1) ? "This control is hidden; Show brings it back"
+                        : s.sel >= 0        ? "Drag the selected item to move it; pinch or use - / + to resize it"
+                                            : "Tap a control or HUD part to select it, then drag it to move it");
+    ImFont *title_font = ImGui::GetFont();
+    text_center(dl, title_font, .032f * u, ImVec2((panel.x0 + panel.x1) * .5f, panel.y0 + .035f * u),
+                IM_COL32(245, 247, 250, 255), T("Customize controls and HUD"));
+    float say_size = .016f * u, say_width = font->CalcTextSizeA(say_size, FLT_MAX, 0, say).x;
+    const float say_room = (panel.x1 - panel.x0) * .88f;
+    if (say_width > say_room) say_size *= say_room / say_width;
+    text_center(dl, font, say_size, ImVec2((panel.x0 + panel.x1) * .5f, panel.y0 + .081f * u),
+                IM_COL32(184, 190, 198, 245), say);
+
+    editor_section_label(dl, font, panel, panel.y0 + .128f * u, u, T("Selected item"));
+    editor_section_label(dl, font, panel, panel.y0 + .249f * u, u, T("Layout and profile"));
+    editor_section_label(dl, font, panel, panel.y0 + .361f * u, u, T("Finish"));
+
     static const char *const STYLE_LABEL[STYLE_COUNT] = {"Attacks: pill", "Attacks: buttons", "Attacks: corner"};
-    bool shown_hidden = (part >= 0 && hud[part].hidden) || (ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1));
+    const bool shown_hidden = (part >= 0 && hud[part].hidden) || (ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1));
     char prof_label[64];
     snprintf(prof_label, sizeof prof_label, T(s.layout.kind == KIND_EMU ? "Profile %d: emulator style" : "Profile %d: ours"), s.layout.profile);
-    const char *const LABEL[E_COUNT] = {"-", "+", shown_hidden ? "Show" : "Hide", "Reset",
-                                        ctl >= 0 && (s.layout.hold >> ctl & 1) ? "Hold: On" : "Hold: Off", "Picture", prof_label,
-                                        ranged_layout() ? "Layout: ranged" : "Layout: melee", STYLE_LABEL[s.layout.style],
-                                        touch ? "HUD: touch" : "HUD: controller", "Defaults", "Cancel", "Save"};
+    const char *const LABEL[E_COUNT] = {"−", "+", shown_hidden ? "Show" : "Hide", "Reset",
+                                        ctl >= 0 && (s.layout.hold >> ctl & 1) ? "Hold: On" : "Hold: Off", "Picture",
+                                        prof_label, ranged_layout() ? "Layout: ranged" : "Layout: melee",
+                                        STYLE_LABEL[s.layout.style], touch ? "HUD: touch" : "HUD: controller",
+                                        "Defaults", "Cancel", "Save"};
     for (int i = 0; i < E_COUNT; i++) {
         if (!btn[i].ok) continue;
-        bool off = ((i == E_SMALLER || i == E_BIGGER) && ((s.sel < 0 && !picked) || s.sel == SEL_FPS)) ||
-                   (i == E_RESET && s.sel < 0 && !picked && s.sel != SEL_FPS) ||
-                   (i == E_HIDE && !(part >= 0 && hud_hide_ok(s.edit_prof, part)) && !(ctl >= 0 && hideable(ctl))) ||
-                   (i == E_HOLD && !holdable(ctl)) || (i == E_IMAGE && !image_ok(ctl)) || ((i == E_SET || i == E_STYLE) && !touch) ||
-                   (i == E_STYLE && ranged_layout());
-        bool lit = false;
+        const bool off = ((i == E_SMALLER || i == E_BIGGER) && ((s.sel < 0 && !picked) || s.sel == SEL_FPS)) ||
+                         (i == E_RESET && s.sel < 0 && !picked && s.sel != SEL_FPS) ||
+                         (i == E_HIDE && !(part >= 0 && hud_hide_ok(s.edit_prof, part)) && !(ctl >= 0 && hideable(ctl))) ||
+                         (i == E_HOLD && !holdable(ctl)) || (i == E_IMAGE && !image_ok(ctl)) ||
+                         ((i == E_SET || i == E_STYLE) && !touch) || (i == E_STYLE && ranged_layout());
+        bool active = false;
         for (const Finger &f : s.f)
-            if (f.kind == F_MENU && f.ctl == i) lit = true;
-        plate(dl, btn[i], line * .8f, off ? .45f : 1.0f, lit && !off);
-        bool on = i == E_HOLD && ctl >= 0 && (s.layout.hold >> ctl & 1) && !off;  // (the switch on: lit)
-        button_text(dl, font, btn[i], (i < E_HIDE ? .05f : .028f) * u, fade(i == E_SAVE || on ? GLOW : INK, off ? .45f : 1.0f),
-                    i == E_PROFILES ? prof_label : T(LABEL[i]));
+            if (f.kind == F_MENU && f.ctl == i) active = true;
+        const bool toggled = i == E_HOLD && ctl >= 0 && (s.layout.hold >> ctl & 1) && !off;
+        editor_button(dl, font, btn[i], u, i == E_PROFILES ? prof_label : T(LABEL[i]),
+                      !off, active && !off, i == E_SAVE, toggled);
     }
     // (what the player should know: about the part picked first, else a hidden part a tap no longer works, else why the
     // frames show outside a hunt)
@@ -5741,36 +5819,41 @@ void draw_hud_editor(ImDrawList *dl, ImFont *font, const State &s, float w, floa
         float fs = .022f * h;
         text_center(dl, font, fs, ImVec2((f.x0 + f.x1) * .5f, f.y1 + fs * .8f > h ? f.y0 - fs * .8f : f.y1 + fs * .8f), sel ? GLOW : INK, T("FPS counter"), w);
     }
-    float line = .004f * h, mid = (panel.x0 + panel.x1) * .5f;
-    plate(dl, panel, line, 1.0f, false);
-    text_center(dl, font, .034f * h, ImVec2(mid, panel.y0 + .045f * h), GLOW, T("Move the HUD"));
-    const char *say = T(part >= 0 && hud[part].hidden ? "Hidden: Show brings it back"
-                        : part >= 0                   ? "Drag to move  -  the wheel or - / + for its size"
-                                                      : "Click a part to pick it, drag it to move it");
-    float ss = .022f * h, room = (panel.x1 - panel.x0) * .94f, wide = font->CalcTextSizeA(ss, FLT_MAX, 0, say).x;
-    if (wide > room) ss *= room / wide;  // (a narrow window, a long sentence: on one line, smaller)
-    text_center(dl, font, ss, ImVec2(mid, panel.y0 + .078f * h), INK, say);
+    const float mid = (panel.x0 + panel.x1) * .5f;
+    editor_panel_frame(dl, panel, h, false);
+    const char *say = T(part >= 0 && hud[part].hidden ? "This HUD part is hidden; Show brings it back"
+                        : part >= 0                   ? "Drag the selected HUD part to move it; pinch or use - / + to resize it"
+                                                      : "Tap a HUD part to select it, then drag it to move it");
+    text_center(dl, font, .032f * h, ImVec2(mid, panel.y0 + .043f * h),
+                IM_COL32(245, 247, 250, 255), T("Customize HUD"));
+    float say_size = .016f * h, say_width = font->CalcTextSizeA(say_size, FLT_MAX, 0, say).x;
+    const float say_room = (panel.x1 - panel.x0) * .9f;
+    if (say_width > say_room) say_size *= say_room / say_width;
+    text_center(dl, font, say_size, ImVec2(mid, panel.y0 + .098f * h),
+                IM_COL32(184, 190, 198, 245), say);
+    editor_section_label(dl, font, panel, panel.y0 + .132f * h, h, T("Selected HUD part"));
+    editor_section_label(dl, font, panel, panel.y0 + .248f * h, h, T("Finish"));
+
     char prof_label[64];
     snprintf(prof_label, sizeof prof_label, T(s.layout.kind == KIND_EMU ? "Profile %d: emulator style" : "Profile %d: ours"), s.layout.profile);
-    const char *const LABEL[H_COUNT] = {"-", "+", part >= 0 && hud[part].hidden ? "Show" : "Hide", "Reset", prof_label, "Defaults", "Cancel", "Save"};
+    const char *const LABEL[H_COUNT] = {"−", "+", part >= 0 && hud[part].hidden ? "Show" : "Hide", "Reset",
+                                        prof_label, "Defaults", "Cancel", "Save"};
     // (on Cancel what cancels it too: a controller's B when a controller is read and was the last thing used
     // (host_input.c), else Esc)
-    bool pad_b = g_hud_pad && overlay_last_input() == USED_PAD;
+    const bool pad_b = g_hud_pad && overlay_last_input() == USED_PAD;
     for (int i = 0; i < H_COUNT; i++) {
         if (!btn[i].ok) continue;
-        bool off = i <= H_RESET && part < 0 && !(i == H_RESET && s.sel == SEL_FPS);
-        bool lit = !off && (s.hud_btn == i || (s.hud_btn < 0 && s.hud_drag < 0 && btn[i].in(s.hud_px, s.hud_py)));
-        plate(dl, btn[i], line * .8f, off ? .45f : 1.0f, lit);
-        float br = i == H_CANCEL ? std::min(.022f * h, (btn[i].y1 - btn[i].y0) * .3f) : 0.0f;
-        float bw = br > 0 ? pad_b ? br * 2 : key_badge_width(font, br, "Esc") : 0.0f;  // (the badge's width)
-        float bs = (i < 2 ? .05f : .028f) * h, broom = (btn[i].x1 - btn[i].x0) * .92f - bw * 1.1f,
-              bwide = font->CalcTextSizeA(bs, FLT_MAX, 0, i == H_PROFILES ? prof_label : T(LABEL[i])).x;
-        if (bwide > broom) bs *= broom / bwide;
-        text_center(dl, font, bs, ImVec2((btn[i].x0 + btn[i].x1) * .5f - bw * .55f, (btn[i].y0 + btn[i].y1) * .5f),
-                    fade(i == H_SAVE ? GLOW : INK, off ? .45f : 1.0f), i == H_PROFILES ? prof_label : T(LABEL[i]));
-        ImVec2 at(btn[i].x1 - br * .6f - bw * .5f, (btn[i].y0 + btn[i].y1) * .5f);
-        if (br > 0 && pad_b) pad_b_badge(dl, font, at, br, icons);
-        else if (br > 0) key_badge(dl, font, at, br, "Esc");
+        const bool off = i <= H_RESET && part < 0 && !(i == H_RESET && s.sel == SEL_FPS);
+        const bool active = !off && (s.hud_btn == i || (s.hud_btn < 0 && s.hud_drag < 0 && btn[i].in(s.hud_px, s.hud_py)));
+        editor_button(dl, font, btn[i], h, i == H_PROFILES ? prof_label : T(LABEL[i]),
+                      !off, active, i == H_SAVE, false);
+        if (i == H_CANCEL && pad_b) {
+            const float br = std::min(.018f * h, (btn[i].y1 - btn[i].y0) * .24f);
+            pad_b_badge(dl, font, ImVec2(btn[i].x1 - br * .8f, (btn[i].y0 + btn[i].y1) * .5f), br, icons);
+        } else if (i == H_CANCEL) {
+            const float br = std::min(.018f * h, (btn[i].y1 - btn[i].y0) * .24f);
+            key_badge(dl, font, ImVec2(btn[i].x1 - br * .8f, (btn[i].y0 + btn[i].y1) * .5f), br, "Esc");
+        }
     }
     // (what the player should know: no part on the screen - outside a hunt, a menu over it -, where the frames are)
     bool told = SDL_GetTicksNS() < s.note_until;  // (what a profile's action did, for a while)
