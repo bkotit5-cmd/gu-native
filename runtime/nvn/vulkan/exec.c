@@ -8173,7 +8173,7 @@ static void draw(CmdRec *r, bool indexed) {
                         doff + pr->ndyn[0]);
     tex_bind_trace_draw(pr, &k, mode, (uint32_t)r->x[2], indexed);
     ps1_level = 0;
-    if ((pr->fi->out_mask & 0xF) && pr->fkey.rt_kind[0] == 0)
+    if ((pr->fi->out_mask & 0x8) && pr->fkey.rt_kind[0] == 0)
         vkCmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_FRAGMENT_BIT, HUD_ALPHA_PUSH_OFFSET, sizeof draw_hud_alpha,
                            &draw_hud_alpha);
     if (ss_need(SS_SETS, ss.sets_layout == pr->layout && !memcmp(ss.sets, sets, sizeof sets) &&  // (the same ones: kept)
