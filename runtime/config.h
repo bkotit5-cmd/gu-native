@@ -233,7 +233,6 @@ typedef struct {
     int fix_walk_cycle;       // [Graphics] FixWalkCycle: the village walk's root motion evened out as it loads (hle/walkcycle.c)
     int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
     int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
-    int mods_warning;         // [Multiplayer] ModsWarning: one-time warning before joining a hub with mods/cheats enabled
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
