@@ -5728,6 +5728,7 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
                         : s.sel == C_MPAD   ? "The menu pad appears with the game's menus; drag to move it"
                         : part >= 0 && hud[part].hidden ? "This HUD part is hidden; Show brings it back"
                         : ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1) ? "This control is hidden; Show brings it back"
+                        : ctl >= 0           ? "Drag to move or resize; Button − / + changes this button's opacity; All − / + changes every button"
                         : s.sel >= 0        ? "Drag the selected item to move it; pinch or use - / + to resize it"
                                             : "Tap a control or HUD part to select it, then drag it to move it");
     ImFont *title_font = ImGui::GetFont();
@@ -5747,7 +5748,12 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     const bool shown_hidden = (part >= 0 && hud[part].hidden) || (ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1));
     char prof_label[64];
     snprintf(prof_label, sizeof prof_label, T(s.layout.kind == KIND_EMU ? "Profile %d: emulator style" : "Profile %d: ours"), s.layout.profile);
+    char button_alpha_down[32], all_alpha_down[32];
+    snprintf(button_alpha_down, sizeof button_alpha_down, T("Button − %d%%"),
+             ctl >= 0 ? (int)lroundf(s.layout.opacity[ctl] * 100) : 100);
+    snprintf(all_alpha_down, sizeof all_alpha_down, T("All − %d%%"), (int)lroundf(s.layout.button_opacity * 100));
     const char *const LABEL[E_COUNT] = {"−", "+", shown_hidden ? "Show" : "Hide", "Reset",
+                                        button_alpha_down, T("Button +"), all_alpha_down, T("All +"),
                                         ctl >= 0 && (s.layout.hold >> ctl & 1) ? "Hold: On" : "Hold: Off", "Picture",
                                         prof_label, ranged_layout() ? "Layout: ranged" : "Layout: melee",
                                         STYLE_LABEL[s.layout.style], touch ? "HUD: touch" : "HUD: controller",
@@ -5756,6 +5762,7 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
         if (!btn[i].ok) continue;
         const bool off = ((i == E_SMALLER || i == E_BIGGER) && ((s.sel < 0 && !picked) || s.sel == SEL_FPS)) ||
                          (i == E_RESET && s.sel < 0 && !picked && s.sel != SEL_FPS) ||
+                         ((i == E_ALPHA_DOWN || i == E_ALPHA_UP) && ctl < 0) ||
                          (i == E_HIDE && !(part >= 0 && hud_hide_ok(s.edit_prof, part)) && !(ctl >= 0 && hideable(ctl))) ||
                          (i == E_HOLD && !holdable(ctl)) || (i == E_IMAGE && !image_ok(ctl)) ||
                          ((i == E_SET || i == E_STYLE) && !touch) || (i == E_STYLE && ranged_layout());
