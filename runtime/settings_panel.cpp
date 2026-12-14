@@ -8028,7 +8028,7 @@ void thanks_frame() {
         return;
     bool live = g_thanks == Thanks::Open;
     const double t = now - g_thanks_at;
-    lse if (live && thanks_input(t)) {  // (closed: input is the game's, or the menu's, from the next frame on)
+    if (live && thanks_input(t)) {  // (closed: input is the game's, or the menu's, from the next frame on)
         g_thanks = Thanks::Done, g_thanks_shut = now, live = false;
         const bool online = g_card == Card::Online;
         fprintf(stderr, "[settings] the %s was closed after %.1f s\n", online ? "notice about playing online" : "thank-you", t);
