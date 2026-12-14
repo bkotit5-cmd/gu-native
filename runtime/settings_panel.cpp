@@ -979,6 +979,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(bloom);
     SAME(grass);
     SAME(near_leaves);
+    SAME(mods_warning);
     SAME(effects);
     SAME(reverb);
     SAME(adreno_fix);
@@ -1647,7 +1648,7 @@ void crossplay_saved(const Config &before, const Config &now) {
     if (!rooms_now || !now.xroom_host) xroomhost_stop();
     if (before.crossplay == XPLAY_RYUJINX && now.crossplay != XPLAY_RYUJINX) ryuldn_leave();
 }
-void crossplay_rows(std::vector<Row> &r) {
+void crossplay_choice_row(std::vector<Row> &r) {
     Config &c = s.draft;
     add_choice(r, "xplay", xl("Play online with", "Jugar en línea con"), c.crossplay,
                {xl("This app's hubs", "Las salas de esta app"),
@@ -1664,6 +1665,9 @@ void crossplay_rows(std::vector<Row> &r) {
                        "jugadores de esos emuladores y de esta app. Ryujinx: los servidores LDN de Ryujinx (y Ryubing). Todos "
                        "necesitan la versión " XPLAY_GAME_VERSION " del juego. Después, Crear sala y Buscar salas funcionan "
                        "como siempre.");
+}
+void crossplay_rows(std::vector<Row> &r) {
+    Config &c = s.draft;
     if (!c.crossplay) return;
     XStatus st;
     bool rooms = c.crossplay == XPLAY_ROOMS;
@@ -1705,8 +1709,8 @@ void crossplay_rows(std::vector<Row> &r) {
         {
             static std::vector<XLobbyRoom> listed;
             static bool asked;  // (the list opens by itself when the answer comes after a tap)
-            XLobbyRoom found[XLOBBY_MAX];
-            int lstate = XL_NONE, n = xlobby_rooms(found, XLOBBY_MAX, &lstate);
+            std::vector<XLobbyRoom> found(XLOBBY_MAX);
+            int lstate = XL_NONE, n = xlobby_rooms(found.data(), XLOBBY_MAX, &lstate);
             Row row;
             row.id = "xplay.lobby";
             row.title = xl("Public rooms", "Salas públicas");
@@ -1721,9 +1725,9 @@ void crossplay_rows(std::vector<Row> &r) {
                           "\"contraseña\" necesitan la suya.");
             Row copy = row;
             auto open_list = [copy]() {
-                XLobbyRoom all[XLOBBY_MAX];
-                int st = XL_NONE, k = xlobby_rooms(all, XLOBBY_MAX, &st);
-                listed.assign(all, all + k);
+                std::vector<XLobbyRoom> all(XLOBBY_MAX);
+                int st = XL_NONE, k = xlobby_rooms(all.data(), XLOBBY_MAX, &st);
+                listed.assign(all.begin(), all.begin() + std::max(k, 0));
                 if (!k) return;
                 std::vector<std::string> names;
                 for (const XLobbyRoom &x : listed)
@@ -1844,30 +1848,51 @@ void reset_crossplay() {
     SDL_strlcpy(c.ryu_server, f.ryu_server, sizeof c.ryu_server);
     SDL_strlcpy(c.ryu_passphrase, f.ryu_passphrase, sizeof c.ryu_passphrase);
 }
-MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay);
+MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay, []() { return s.draft.crossplay != 0; });
 // Crossplay with the MHXX Android port: direct LAN on the same Wi-Fi or a crossplay-capable community hub.
+// (1.0.2.6) Play with MHXX players: with Play online with on this app's hubs, the hubs are crossplay hubs with the MHXX
+// port's players (runtime/net/xpia.c, the hub server's link 0x3800); the port's additions their game lacks go off
+bool mhxx_on() { return s.draft.play_with_mhxx && s.draft.crossplay == XPLAY_OFF; }
+void mhxx_off_note(std::vector<Row> &r) {
+    if (mhxx_on())
+        note(r, "xplay.mhxx.off", xl("Off while Play with MHXX players is on (Multiplayer).",
+                                     "Apagado mientras Jugar con jugadores de MHXX está activado (Multijugador)."));
+}
 void play_with_mhxx_row(std::vector<Row> &r) {
-    add_bool(r, "xplay.mhxx", xl("Play with MHXX players", "Jugar con jugadores de MHXX"),
-             &s.draft.play_with_mhxx, ini("PlayWithMHXX"));
-    r.back().enabled = s.draft.crossplay == XPLAY_OFF;
-    r.back().help = xl("Creates and searches for hubs shared with the MHXX port. On the same Wi-Fi, discovery and data go "
-                       "directly between devices without a hub server. Across the internet, the Hub server setting below "
-                       "is used; when it is Off, only direct Wi-Fi works. Leave Play online with set to This app's hubs. "
-                       "Everyone needs compatible MHGU / MHXX game versions. Restart required.",
-                       "Crea y busca salas compartidas con el port MHXX. En la misma Wi-Fi, la búsqueda y los datos van "
-                       "directamente entre dispositivos, sin servidor de salas. Por internet se usa el Servidor de salas "
-                       "de abajo; si está en Off, solo funciona por Wi-Fi directa. Deja Jugar en línea con en Las salas "
-                       "de esta app. Todos necesitan versiones compatibles de MHGU / MHXX. Requiere reiniciar.");
-    if (s.draft.play_with_mhxx && xpia_server_refused())
+    Config &c = s.draft;
+    if (c.crossplay != XPLAY_OFF) return;  // (emulators' rooms or Ryujinx: not this app's hubs)
+    add_bool(r, "xplay.mhxx", "Play with MHXX players", &c.play_with_mhxx, ini("PlayWithMHXX"));
+    r.back().title = xl("Play with MHXX players", "Jugar con jugadores de MHXX");
+    r.back().help = xl("On: the hubs you create and search go through the crossplay link of the hub server below, with "
+                       "the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs) and of this app who have it "
+                       "on. With Hub server as it comes they go through " XPLAY_DEFAULT_SERVER ", another community "
+                       "server run by players, as the default lists MHGU's own hubs only (the MHXX app's default is the "
+                       "same). Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
+                       "isn't used for them (MHXX has none). While it is on the game plays as the original: Sync small "
+                       "monsters, the monster HP settings and Village quests in the Hub are off. On the same Wi-Fi the hubs "
+                       "also meet with no server; with the server Off, only there. From the next start.",
+                       "Activado: las salas que creas y buscas van por el enlace de juego cruzado del servidor de salas de "
+                       "abajo, con los jugadores del port de MHXX (Monster Hunter XX 1.4, teléfonos y PC) y de esta app "
+                       "que lo tengan activado. Con Servidor de salas como viene van por " XPLAY_DEFAULT_SERVER ", otro "
+                       "servidor de la comunidad que mantienen jugadores, porque el predeterminado solo lista las salas de "
+                       "MHGU (la app de MHXX trae el mismo). Quienes lo tienen apagado no ven estas salas, ni tú las "
+                       "suyas. La clave de emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el "
+                       "juego funciona como "
+                       "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
+                       "de la Aldea en la sala quedan apagados. En la misma Wi-Fi las salas también se encuentran sin "
+                       "servidor; con el servidor en Ninguno, solo ahí. Desde el próximo inicio.");
+    if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
         note(r, "xplay.mhxx.refused",
              xpia_server_refused_default()
-                 ? xl("This hub server only lists MHGU hubs and does not support MHGU-MHXX crossplay. Choose another Hub server.",
-                      "Este servidor solo publica salas de MHGU y no admite el juego cruzado MHGU-MHXX. Elige otro Servidor de salas.")
-                 : xl("This Hub server answered with an incompatible protocol and does not support MHGU-MHXX crossplay. Choose another server.",
-                      "Este Servidor de salas respondió con un protocolo incompatible y no admite el juego cruzado MHGU-MHXX. Elige otro servidor."));
+                 ? xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",
+                      "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige otro "
+                      "servidor en Servidor de salas.")
+                 : xl("This hub server doesn't host crossplay hubs (it answered: another version). Choose another server in Hub server.",
+                      "Este servidor de salas no aloja salas de juego cruzado (respondió: otra versión). Elige otro servidor "
+                      "en Servidor de salas."));
 }
-MENU_ENTRY("multiplayer", 4, play_with_mhxx_row,
-           []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
+MENU_ENTRY("multiplayer", 3, crossplay_choice_row, []() { s.draft.crossplay = config_defaults().crossplay; });
+MENU_ENTRY("multiplayer", 4, play_with_mhxx_row, []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was
 // closed: settings_panel_online_ok) and on request (runtime/net/ldn.c); the value: the server's last known state, from
 // the check or from the game's own searches and hubs
@@ -4888,11 +4913,15 @@ void rows_multiplayer_10(std::vector<Row> &r) {
     server_row(r);
     key_row(r);
     hub_check(r);
+    add_bool(r, "mods.warn", xl("Warn about mods", "Avisar de los mods"), &s.draft.mods_warning);
+    r.back().help = xl("Once a session, when the game first reaches a hub server, a notice names the mods and cheats that are on. It can turn cheats off immediately. It never blocks online play.",
+                       "Una vez por sesión, cuando el juego llega por primera vez a un servidor de sala, un aviso muestra los mods y trucos activos. Permite apagar los trucos inmediatamente. Nunca bloquea el juego en línea.");
 }
 void reset_multiplayer_10() {
     Config f = config_defaults(), &c = s.draft;
     SDL_strlcpy(c.ldn_server, f.ldn_server, sizeof c.ldn_server);
     SDL_strlcpy(c.ldn_key, f.ldn_key, sizeof c.ldn_key);
+    c.mods_warning = f.mods_warning;
 }
 MENU_ENTRY("multiplayer", 10, rows_multiplayer_10, reset_multiplayer_10, no_crossplay);
 // (crossplay on: a line where the hubs' rows were, saying where they went)
@@ -4916,9 +4945,12 @@ void reset_multiplayer_lan_10() {
 }
 MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan_10);
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
+    mhxx_off_note(r);
     add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
+    r.back().enabled = !mhxx_on();
     add_bool(r, "village", "Village quests in Hub", &s.draft.village_in_hub, ini("VillageQuestsInHub"));
+    r.back().enabled = !mhxx_on();
 }
 void reset_multiplayer_hub_10() {
     Config f = config_defaults();
@@ -7698,7 +7730,7 @@ bool g_thanks_armed[IM_COUNTOF(THANKS_KEYS)];
 // over the game or the menu, and takes the input the same way. Closed, [Multiplayer] OnlineNoticeShown goes into the file
 // and what waited for it goes on (the game's search, which waits under it, finds the internet's hubs; a created hub is
 // listed; a check asks). MHGU_ONLINE_NOTICE=0 shows it once more in a test run, =1 never.
-enum class Card { Thanks, Online };
+enum class Card { Thanks, Online, Mods };
 std::atomic<Card> g_card{Card::Thanks};  // what the card open (or fading out) is
 std::atomic<bool> g_online_asked{false}, g_online_seen{false};
 std::mutex g_online_mu;
@@ -7775,6 +7807,111 @@ void online_then(const char *server, std::function<void()> fn) {
     g_online_then = std::move(fn);
 }
 bool thanks_fading(double now) { return g_thanks == Thanks::Done && g_thanks_shut >= 0 && now - g_thanks_shut < THANKS_OUT_S; }
+// (1.1) The same card, once a session, as the game first reaches a hub server (settings_panel_mods_online, from
+// runtime/net/ldn.c, after the notice about playing online): the mods the game loaded and the cheats on, by name - the
+// other hunters in the hub see what they change. Never a block: the game's search goes on under it. Two answers: Turn off
+// the cheats (every cheat but the master codes, at once, as the Cheats tab does) and Keep them; the mods load as the game
+// starts, so the card says where they are turned off (the Mods tab, for the next start). Nothing on, or [Multiplayer]
+// ModsWarning = Off (Multiplayer's Warn about mods): no card. The same in the MH4U, MH3U and MHXX ports, before a room is
+// joined or hosted
+std::atomic<bool> g_mods_asked{false}, g_mods_done{false};
+std::string g_mods_text;  // (what it says: the game's thread)
+bool g_mods_cheats = false;  // (cheats on: Turn off the cheats is offered)
+int g_mods_pick = 0, g_mods_buttons = 0;  // (the answer lit for the keys or a controller; how many there are)
+ImRect g_mods_rect[2];  // (the answers as last drawn: the mouse's and a finger's)
+std::string names_of(const std::vector<std::string> &v) {
+    std::string out;
+    for (size_t i = 0; i < v.size() && i < 3; i++) out += (i ? ", " : "") + v[i];
+    if (v.size() > 3) out += fmt(xl(" and %d more", " y %d más"), (int)v.size() - 3);
+    return out;
+}
+// The card's text, false when nothing is on
+bool mods_on_text(std::string *text, bool *cheats) {
+    static ModEntry list[MODS_MAX];
+    std::vector<std::string> mods, on;
+    const int n = mods_installed(list, MODS_MAX);
+    for (int i = 0; i < n; i++)
+        if (mods_loaded(list[i].name)) mods.push_back(list[i].name);
+    for (int i = 0; i < cheats_count(); i++)
+        if (cheats_on(i) && !cheats_master(i) && !cheats_dropped(i)) on.push_back(cheats_name(i));
+    if (mods.empty() && on.empty())
+        return false;
+    *cheats = !on.empty();
+    std::string t;
+    if (!mods.empty()) t += fmt(xl("Mods on (%d): %s. ", "Mods activos (%d): %s. "), (int)mods.size(), names_of(mods).c_str());
+    if (!on.empty()) t += fmt(xl("Cheats on (%d): %s. ", "Trucos activos (%d): %s. "), (int)on.size(), names_of(on).c_str());
+    t += xl("The other hunters in the hub see what they change. ", "Los demás cazadores de la sala ven lo que cambian. ");
+    if (!on.empty()) t += xl("The cheats turn off here at once. ", "Los trucos se apagan acá mismo. ");
+    if (!mods.empty())
+        t += xl("Mods load as the game starts: turn them off in the menu's Mods tab, for the next start. ",
+                   "Los mods se cargan al arrancar el juego: apágalos en la pestaña Mods del menú, para el próximo arranque. ");
+    t += xl("(Multiplayer, Warn about mods: this notice off.)", "(Multijugador, Avisar de los mods: sin este aviso.)");
+    *text = t;
+    return true;
+}
+// Asked for: once nothing else is on the screen in its place (the credits, the thank-you, the notice about playing online)
+void mods_frame(double now) {
+    if (!g_mods_asked || g_mods_done || g_online_asked || g_thanks != Thanks::Done ||
+        (g_thanks_shut >= 0 && now - g_thanks_shut < THANKS_OUT_S) || g_credits_at < 0 || now - g_credits_at <= g_credits_shown)
+        return;
+    g_mods_asked = false;
+    g_mods_done = true;  // (once a session, whatever the answer)
+    std::string text;
+    bool cheats = false;
+    if (!config_editable().mods_warning || !mods_on_text(&text, &cheats)) {
+        fprintf(stderr, "[settings] going online: %s\n", config_editable().mods_warning ? "no mods or cheats on" : "ModsWarning = Off");
+        return;
+    }
+    g_mods_text = text, g_mods_cheats = cheats, g_mods_pick = 0, g_mods_buttons = 0;
+    g_card = Card::Mods;
+    g_thanks = Thanks::Open;
+    g_thanks_at = now, g_thanks_shut = -1, g_thanks_arm = 1.0;
+    memset(g_thanks_armed, 0, sizeof g_thanks_armed);
+    fprintf(stderr, "[settings] the notice about mods before going online is open: %s\n", text.c_str());
+}
+// Its answer this frame: the answer's index (0 Turn off the cheats, 1 Keep them; with no cheats on, 0 Continue), or -1.
+// A press of the mouse or a finger lets go on an answer; the arrows or the d-pad light one, Enter / A takes it, Escape /
+// B / Back keeps them. Then every input of the frame is its own, as the thank-you's
+int mods_input(double t) {
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool armed = t >= g_thanks_arm;
+    const int last = std::max(0, g_mods_buttons - 1);
+    int answer = -1;
+    if (armed && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+        for (int i = 0; i < g_mods_buttons; i++)
+            if (g_mods_rect[i].Contains(io.MousePos)) answer = i;
+    for (ImGuiKey k : {ImGuiKey_LeftArrow, ImGuiKey_UpArrow, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickLeft})
+        if (ImGui::IsKeyPressed(k, false)) g_mods_pick = 0;
+    for (ImGuiKey k : {ImGuiKey_RightArrow, ImGuiKey_DownArrow, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickRight})
+        if (ImGui::IsKeyPressed(k, false)) g_mods_pick = last;
+    if (armed) {
+        for (ImGuiKey k : {ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space, ImGuiKey_GamepadFaceDown})
+            if (ImGui::IsKeyPressed(k, false)) answer = std::min(g_mods_pick, last);
+        for (ImGuiKey k : {ImGuiKey_Escape, ImGuiKey_AppBack, ImGuiKey_GamepadFaceRight})
+            if (ImGui::IsKeyPressed(k, false)) answer = last;
+    }
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++)
+        ImGui::SetKeyOwner((ImGuiKey)k, THANKS_OWNER, ImGuiInputFlags_LockThisFrame);
+    ImGuiContext &g = *ImGui::GetCurrentContext();
+    g.HoveredWindow = g.HoveredWindowUnderMovingWindow = nullptr;
+    g.IO.InputQueueCharacters.resize(0);
+    return answer;
+}
+// Turn off the cheats: every one but the master codes, at once (the game's next frame), kept so in cheats/_off.txt
+void mods_cheats_off() {
+    const int n = cheats_count();
+    std::vector<char> keep(n > 0 ? n : 1, 0);
+    for (int i = 0; i < n; i++) keep[i] = cheats_master(i) && cheats_on(i);
+    std::unique_ptr<bool[]> on(new bool[n > 0 ? n : 1]);
+    for (int i = 0; i < n; i++) on[i] = keep[i] != 0;
+    char error[256] = "";
+    const bool ok = cheats_set(on.get(), n, error, sizeof error);
+    fprintf(stderr, "[settings] going online: the cheats turned off (%s)\n", ok ? "done" : error);
+    overlay_notice(xl("Cheats off", "Trucos apagados"),
+                   ok ? xl("Every cheat is off now. Mods & Cheats turns them on again.",
+                              "Todos los trucos están apagados. Se vuelven a activar en Mods y trucos.")
+                      : error);
+}
 // [Application] ThanksShown into the file as it closes, with the settings as saved (those being edited in the menu are
 // saved or not later, as the player chooses): no Save needed, the rest of the file as it was
 void thanks_seen() {
@@ -7834,13 +7971,22 @@ void draw_thanks(float a, bool live, bool armed) {
     ImFont *font = ImGui::GetFont();
     const ImGuiIO &io = ImGui::GetIO();
     const bool online = g_card == Card::Online;  // (the notice about playing online: no signature)
+    const bool mods = g_card == Card::Mods;      // (1.1: the notice about mods on, before going online: two answers)
     std::string said;
     if (online) {
         std::lock_guard<std::mutex> l(g_online_mu);
         said = fmt(ONLINE_TEXT, g_online_server.c_str());
     }
-    const char *title = tr(online ? "Playing online" : "Thank you"), *text = online ? said.c_str() : tr(THANKS_TEXT);
-    const char *go = tr("Continue"), *name = "khorne-hub";
+    if (mods)
+        said = g_mods_text;
+    const char *title = mods ? xl("Mods on", "Mods activos") : tr(online ? "Playing online" : "Thank you");
+    const char *text = online || mods ? said.c_str() : tr(THANKS_TEXT);
+    std::vector<const char *> answers;
+    if (mods && g_mods_cheats)
+        answers = {xl("Turn off the cheats", "Apagar los trucos"), xl("Keep them", "Seguir así")};
+    else
+        answers = {tr("Continue")};
+    const char *go = answers[0], *name = "khorne-hub";
     const bool glyph = has_em_dash();
     // (the text broken into lines at a width that reads well; all of it smaller where it still doesn't fit)
     float f = std::floor(std::clamp(vp->Size.y * .034f, 12.f, 44.f));
@@ -7874,13 +8020,15 @@ void draw_thanks(float a, bool live, bool armed) {
         for (const auto &r : rows)
             w = std::max(w, font->CalcTextSizeA(f, FLT_MAX, 0, r.first, r.second).x);
         bar = std::floor(f * .8f), space = font->CalcTextSizeA(f, FLT_MAX, 0, " ").x;
-        sw = online ? 0
+        sw = online || mods ? 0
              : glyph ? font->CalcTextSizeA(f, FLT_MAX, 0, thanks_signature()).x
                      : bar + space + font->CalcTextSizeA(f, FLT_MAX, 0, name).x;
         bh = std::floor(f * 2.3f);
         bw = std::floor(std::max(f * 8, font->CalcTextSizeA(f, FLT_MAX, 0, go).x + f * 3));
-        w = std::max({w, sw, bw});
-        h = tsz + gap * 3 + rows.size() * lead + (online ? 0 : gap * .25f + f) + gap * 2.5f + bh;
+        for (const char *a : answers)
+            bw = std::max(bw, std::floor(font->CalcTextSizeA(f, FLT_MAX, 0, a).x + f * 3));
+        w = std::max({w, sw, bw * answers.size() + gap * 2 * (answers.size() - 1)});
+        h = tsz + gap * 3 + rows.size() * lead + (online || mods ? 0 : gap * .25f + f) + gap * 2.5f + bh;
         const float room_w = vp->Size.x * .96f - pad * 2, room_h = vp->Size.y * .94f - pad * 2;
         if ((w <= room_w && h <= room_h) || f <= 10)
             break;
@@ -7924,7 +8072,7 @@ void draw_thanks(float a, bool live, bool armed) {
         text_at(f, ImVec2(std::floor(c.x - lw * .5f), y), fade(IM_COL32(242, 238, 232, 255), a), r.first, r.second);
         y += lead;
     }
-    if (!online) {  // (the signature at the text's right)
+    if (!online && !mods) {  // (the signature at the text's right)
         y += gap * .25f;
         const float x = std::floor(c.x + w * .5f - sw);
         if (glyph) {
@@ -7945,9 +8093,21 @@ void draw_thanks(float a, bool live, bool armed) {
     y += gap * 2.5f;
     // Continue: a plate as the menu's and the touch controls' buttons (dark, a bronze edge, a gold rule inside, gold
     // studs), dim until it takes answers, lit under the mouse pointer or a finger
-    const ImRect btn(ImVec2(std::floor(c.x - bw * .5f), std::floor(y)), ImVec2(std::floor(c.x + bw * .5f), std::floor(y + bh)));
+    // (1.1: the answers side by side, the first at the left; a key or a controller lights the one it picked)
+    const float row_w = bw * answers.size() + gap * 2 * (answers.size() - 1);
+    const bool keyed = overlay_last_input() == USED_KEYS || overlay_last_input() == USED_PAD;
+    if (mods)
+        g_mods_buttons = (int)answers.size();
+    for (size_t i = 0; i < answers.size(); i++) {
+    go = answers[i];
+    const float bx = std::floor(c.x - row_w * .5f + i * (bw + gap * 2));
+    const ImRect btn(ImVec2(bx, std::floor(y)), ImVec2(bx + bw, std::floor(y + bh)));
+    if (mods && i < IM_COUNTOF(g_mods_rect))
+        g_mods_rect[i] = btn;
+    const ImVec2 bc = btn.GetCenter();
     const bool over = live && armed && ImGui::IsMousePosValid(&io.MousePos) && btn.Contains(io.MousePos);
-    const bool lit = over && (io.MouseSource == ImGuiMouseSource_Mouse || io.MouseDown[0]);
+    const bool lit = (over && (io.MouseSource == ImGuiMouseSource_Mouse || io.MouseDown[0])) ||
+                     (live && armed && mods && keyed && (int)i == g_mods_pick);
     const float on = armed ? a : a * .45f;
     dl->AddRectFilled(ImVec2(btn.Min.x, btn.Min.y + line), ImVec2(btn.Max.x, btn.Max.y + line), fade(IM_COL32(0, 0, 0, 110), a));
     dl->AddRectFilled(btn.Min, btn.Max, fade(lit ? IM_COL32(92, 62, 22, 255) : IM_COL32(28, 20, 15, 235), a));
@@ -7961,8 +8121,9 @@ void draw_thanks(float a, bool live, bool armed) {
         dl->AddRect(ImVec2(btn.Min.x - line, btn.Min.y - line), ImVec2(btn.Max.x + line, btn.Max.y + line),
                     fade(IM_COL32(255, 214, 92, 255), a * .7f), 0, 0, line);
     const ImVec2 gs = font->CalcTextSizeA(f, FLT_MAX, 0, go);
-    text_at(f, ImVec2(std::floor(c.x - gs.x * .5f), std::floor(btn.GetCenter().y - gs.y * .5f)),
+    text_at(f, ImVec2(std::floor(bc.x - gs.x * .5f), std::floor(bc.y - gs.y * .5f)),
             fade(lit ? IM_COL32(255, 214, 92, 255) : IM_COL32(244, 232, 200, 255), on), go);
+    }
 }
 // On the screen: open, or fading out (draw_credits waits for it: never one on the other)
 bool thanks_on(double now) { return g_thanks == Thanks::Open || thanks_fading(now); }
@@ -7981,11 +8142,21 @@ void thanks_frame() {
     if (g_thanks == Thanks::Wait && g_credits_at >= 0 && now - g_credits_at > g_credits_shown + THANKS_AFTER_S)
         thanks_open(now, false);
     online_frame(now);
+    mods_frame(now);
     if (!thanks_on(now))
         return;
     bool live = g_thanks == Thanks::Open;
     const double t = now - g_thanks_at;
-    if (live && thanks_input(t)) {  // (closed: input is the game's, or the menu's, from the next frame on)
+    if (live && g_card == Card::Mods) {  // (1.1: the notice about mods, its two answers)
+        const int answer = mods_input(t);
+        if (answer >= 0) {
+            g_thanks = Thanks::Done, g_thanks_shut = now, live = false;
+            const bool off = g_mods_cheats && answer == 0;
+            fprintf(stderr, "[settings] the notice about mods was answered after %.1f s: %s\n", t, off ? "turn off the cheats" : "keep them");
+            if (off)
+                mods_cheats_off();
+        }
+    } else if (live && thanks_input(t)) {  // (closed: input is the game's, or the menu's, from the next frame on)
         g_thanks = Thanks::Done, g_thanks_shut = now, live = false;
         const bool online = g_card == Card::Online;
         fprintf(stderr, "[settings] the %s was closed after %.1f s\n", online ? "notice about playing online" : "thank-you", t);
@@ -8141,7 +8312,11 @@ bool settings_panel_credits_up(void) {
     // Licenses they need no more than their time: g_credits_asked stays set once asked, and kept frames coming for good)
     const double now = SDL_GetTicks() / 1000.0;
     credits_tapped(now);
-    return g_credits_at < 0 || now - g_credits_at <= g_credits_shown || thanks_up(now) || g_online_asked;
+    return g_credits_at < 0 || now - g_credits_at <= g_credits_shown || thanks_up(now) || g_online_asked || g_mods_asked;
+}
+void settings_panel_mods_online(void) {
+    if (!g_mods_done && !g_mods_asked.exchange(true))
+        fprintf(stderr, "[settings] a hub server reached: the mods on are looked at once this session\\n");
 }
 void settings_panel_credits_tap(void) { g_credits_tap = true; }
 bool settings_panel_online_ok(const char *server) {

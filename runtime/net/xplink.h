@@ -22,6 +22,9 @@
 //   FULL    (host -> player)  no place
 //   PING    (both ways)       nothing: sent after 5 s without another frame; a link quiet for 60 s is gone (a phone
 //                             whose Wi-Fi or battery went sends no FIN), and so is one that can't take a frame for 8 s
+//   AUX     (both ways)       (1.2) u8 from, u8 0, u16 0, a message of the ports' own (up to XPL_MAX_AUX bytes: the
+//                             chat's hub lines); the host takes it and passes it on to every other player. A game of an
+//                             older version passes over a frame type it doesn't know: its players just don't get them
 // Each link has its own queue and writer: the game's sends, the relays and the PINGs only go into it (never waiting,
 // nothing dropped); a link whose queue passes 1 MB (its peer stopped reading) ends. Leaving drops what is still queued
 // and sends a BYE alone.
@@ -32,6 +35,7 @@
 // The host is station 0, the players 1.. in the order they come (the lowest free one).
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -43,6 +47,7 @@ extern "C" {
 #define XPL_MAX_HUBS 18
 #define XPL_MAX_PEERS 8
 #define XPL_MAX_DATA 0x600
+#define XPL_MAX_AUX 1024
 
 enum { XPL_GAME_XX = 1, XPL_GAME_GU = 2 };
 enum { XPL_OFF, XPL_CONNECTING, XPL_UP, XPL_FAILED };       // xpl_state
@@ -80,6 +85,21 @@ bool xpl_listing_decode(const uint8_t info[XPL_INFO_SIZE], XplListing *l);
 // The hub block of one game as the other game's (the same fields; the hub's message is 0x24 bytes in MHGU, 0x1c in
 // MHXX, and what follows it 8 bytes earlier in MHXX).
 void xpl_app_convert(int from_game, int to_game, const uint8_t src[0x104], uint8_t dst[0x104]);
+// (1.2) A character as MHXX's font can show it: Latin-1's and Latin Extended-A's as the nearest ASCII one, 0 for any other
+// (kept). xpl_app_convert uses it for a hub's name going to MHXX.
+uint16_t xpl_xx_fold(uint32_t c);
+// (1.2) UTF-8 and UTF-16 whole (1 to 4 bytes, surrogate pairs): the next character of UTF-8 text (0 at its end, U+FFFD
+// for a broken byte); a character appended at out[o] if it fits with the final 0 (the new length, o when it doesn't);
+// UTF-16 units (little endian, as the games keep them) to UTF-8; UTF-8 into at most max_units units with the final 0
+// (the rest of them 0)
+uint32_t xpl_utf8_next(const char **s);
+size_t xpl_utf8_put(uint32_t c, char *out, size_t cap, size_t o);
+size_t xpl_utf16_to_utf8(const uint8_t *u, int max_units, char *out, size_t cap);
+int xpl_utf8_to_utf16(const char *s, uint8_t *u, int max_units);
+// (1.2) Text as MHXX's game font can show it (xpl_xx_fold for each character), and as MHGU's can (kana as romaji, the
+// fullwidth ASCII as ASCII, the rest kept)
+size_t xpl_xx_fold_utf8(const char *s, char *out, size_t cap);
+size_t xpl_gu_fold_utf8(const char *s, char *out, size_t cap);
 
 int xpl_list(XplHub *out, int max);  // blocking (up to ~3 s): the server's hubs and the LAN's, or -1 (neither answered)
 
@@ -101,6 +121,10 @@ bool xpl_peer(int station, XplPeer *out);
 bool xpl_event(int *kind, int *station);     // the next station event, in order
 bool xpl_send(int to, const void *data, uint32_t len);
 int xpl_recv(int *from, void *buf, uint32_t cap);  // the next batch's length, -1 none
+// (1.2) A message of the ports' own (the chat's hub lines) to everyone else in the hub: reliable and in order, through
+// the host; false when not in a hub. The next one that came (from: its station), its length, -1 none
+bool xpl_send_aux(const void *data, uint32_t len);
+int xpl_recv_aux(int *from, void *buf, uint32_t cap);
 
 #ifdef __cplusplus
 }

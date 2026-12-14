@@ -30,6 +30,7 @@ typedef int xsock;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "xplink.h"
 
@@ -43,18 +44,20 @@ typedef int xsock;
 
 // ---- the hub server's protocol (server/server.go)
 enum { S_LIST = 1, S_HOST, S_ATTACH, S_JOIN, S_UPDATE, S_PING, S_HUBS = 16, S_HOSTED, S_INCOMING, S_SPLICED, S_ERROR };
-enum { L_HELLO = 1, L_WELCOME, L_JOIN, L_LEAVE, L_DATA, L_BYE, L_FULL, L_PING };
+enum { L_HELLO = 1, L_WELCOME, L_JOIN, L_LEAVE, L_DATA, L_BYE, L_FULL, L_PING, L_AUX };
 #define HDR 24
 #define PEER_REC 140
 #define HELLO_SIZE (4 + PEER_REC + 16)
 #define MAX_FRAME (0x10000 + 64)
 #define RXQ 256
 #define EVQ 64
+#define AUXQ 32
 #define LINK_VERSION 2
 // A link's life: each end sends something (a PING when it has nothing else) at least every LINK_PING_MS, and a link
-// that brings nothing for LINK_DEAD_MS is gone (a phone whose Wi-Fi or battery went, with no FIN; a minute, as the hub
-// server allows, so a phone Android holds a while in the background stays); a frame that can't be sent in
-// SEND_TIMEOUT_MS ends the link too. A connection says HELLO within HELLO_MS.
+// that brings nothing for LINK_DEAD_MS is gone (a phone whose Wi-Fi or battery went, with no FIN; 30 s since 1.0.2.7,
+// a minute before: the other players' games waited that long for a player who was gone, the owner's 20-30 s; the
+// pings come from the link's own thread, so a phone Android holds in the background a while still sends them); a frame
+// that can't be sent in SEND_TIMEOUT_MS ends the link too. A connection says HELLO within HELLO_MS.
 #define LINK_PING_MS 5000
 #define LINK_DEAD_MS 60000
 #define SEND_TIMEOUT_MS 8000
@@ -265,6 +268,33 @@ static int frame_recv(xsock s, uint8_t *type, uint8_t *buf, uint32_t cap) {  // 
     if (!recv_all(s, &size, 4) || size < 1 || size > cap + 1 || !recv_all(s, type, 1)) return -1;
     return recv_all(s, buf, size - 1) ? (int)size - 1 : -1;
 }
+// (1.0.2.7) The server's name, looked up within RESOLVE_MS: getaddrinfo has no time limit of its own (a DNS server that
+// went quiet on mobile data held a lookup a minute and more), and a search asks from the game's own thread (xpl_list, from
+// the game's hook), so the lookup runs on a thread of its own and an answer that comes later is dropped. The last good
+// address of the name is used when a lookup fails or is late (a dynamic-DNS name, a DNS that hiccups).
+#define RESOLVE_MS 4000
+typedef struct { char host[128]; struct in_addr a; int ok, done, refs; } XLookup;
+static pthread_mutex_t rs_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t rs_cv = PTHREAD_COND_INITIALIZER;
+static char rs_last_host[128];
+static struct in_addr rs_last;
+static void *lookup_thread(void *arg) {
+    XLookup *q = arg;
+    struct addrinfo hints = {0}, *res = NULL;
+    hints.ai_family = AF_INET;
+    int ok = !getaddrinfo(q->host, NULL, &hints, &res) && res;
+    struct in_addr a;
+    memset(&a, 0, sizeof a);
+    if (ok) a = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+    if (res) freeaddrinfo(res);
+    pthread_mutex_lock(&rs_mu);
+    q->ok = ok, q->a = a, q->done = 1;
+    if (ok) snprintf(rs_last_host, sizeof rs_last_host, "%s", q->host), rs_last = a;
+    pthread_cond_broadcast(&rs_cv);
+    if (--q->refs == 0) free(q);
+    pthread_mutex_unlock(&rs_mu);
+    return NULL;
+}
 static bool resolve(const char *text, struct sockaddr_in *out) {
     char host[128];
     int port = 39510;
@@ -275,12 +305,28 @@ static bool resolve(const char *text, struct sockaddr_in *out) {
     out->sin_family = AF_INET;
     out->sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, host, &out->sin_addr) == 1) return true;
-    struct addrinfo hints = {0}, *res = NULL;
-    hints.ai_family = AF_INET;
-    if (getaddrinfo(host, NULL, &hints, &res) || !res) return false;
-    out->sin_addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
-    freeaddrinfo(res);
-    return true;
+    XLookup *q = calloc(1, sizeof *q);
+    if (!q) return false;
+    snprintf(q->host, sizeof q->host, "%s", host);
+    q->refs = 2;
+    pthread_t th;
+    if (pthread_create(&th, NULL, lookup_thread, q)) { free(q); return false; }
+    pthread_detach(th);
+    struct timespec dl;
+    clock_gettime(CLOCK_REALTIME, &dl);
+    dl.tv_sec += RESOLVE_MS / 1000;
+    dl.tv_nsec += (long)(RESOLVE_MS % 1000) * 1000000;
+    if (dl.tv_nsec >= 1000000000) dl.tv_sec++, dl.tv_nsec -= 1000000000;
+    pthread_mutex_lock(&rs_mu);
+    while (!q->done && pthread_cond_timedwait(&rs_cv, &rs_mu, &dl) != ETIMEDOUT) {}
+    bool ok = q->done && q->ok, late = !q->done, cached = false;
+    if (ok) out->sin_addr = q->a;
+    else if (!strcmp(rs_last_host, host)) out->sin_addr = rs_last, ok = cached = true;
+    if (--q->refs == 0) free(q);
+    pthread_mutex_unlock(&rs_mu);
+    if (cached) XLOG("[xplay] %s: the name lookup %s: its last known address is used\n", host, late ? "is late" : "failed");
+    else if (!ok) XLOG("[xplay] %s: the name lookup %s\n", host, late ? "took over 4 s" : "found no address");
+    return ok;
 }
 static xsock connect_addr(const struct sockaddr_in *a, int timeout_ms) {
     net_init();
@@ -371,6 +417,189 @@ bool xpl_listing_decode(const uint8_t *i, XplListing *l) {
     return true;
 }
 
+// (1.2) A character for the MHXX game, whose font has ASCII and Japanese but no Latin-1 at all (its English translation's
+// and its Spanish patch's font alike: the patch writes Spanish without accents): Latin-1's and Latin Extended-A's letters
+// and signs as the nearest ASCII one (U+00A1 as !, U+00BF as ?, an accented letter as its plain one, U+00F1 as n); 0 for
+// any other character, kept as it is (Japanese, which the font has). A hub's name from MHGU in Spanish showed in MHXX
+// as "?Ap?ntate!"
+uint16_t xpl_xx_fold(uint32_t c) {
+    if (c >= 0x10000) return '?';  // (past the font's plane: emoji and the like)
+    static const char a0[] = " !cLoY|S\"ca\"--r-o+23'uP.,1o\"????";  // (U+00A0 to U+00BF)
+    static const char c0[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";  // (U+00C0 to U+00FF)
+    static const char ext_a[] =  // (U+0100 to U+017F)
+        "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOo"
+        "RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+    typedef char sizes_ok[(sizeof a0 == 33 && sizeof c0 == 65 && sizeof ext_a == 129) ? 1 : -1];
+    (void)sizeof(sizes_ok);
+    if (c >= 0xa0 && c < 0xc0) return (uint8_t)a0[c - 0xa0];
+    if (c >= 0xc0 && c < 0x100) return (uint8_t)c0[c - 0xc0];
+    if (c >= 0x100 && c < 0x180) return (uint8_t)ext_a[c - 0x100];
+    return 0;
+}
+
+// ---- (1.2) UTF-8 and UTF-16 whole: 1 to 4 bytes, surrogate pairs (before, past U+07FF each character was a '?')
+uint32_t xpl_utf8_next(const char **s) {
+    const uint8_t *p = (const uint8_t *)*s;
+    uint32_t c = p[0];
+    if (!c) return 0;
+    const int n = c < 0x80 ? 0 : c >= 0xf0 && c < 0xf5 ? 3 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xc2 && c < 0xe0 ? 1 : -1;
+    if (n < 0) {
+        *s = (const char *)(p + 1);
+        return 0xfffd;
+    }
+    c = n == 0 ? c : n == 1 ? c & 0x1f : n == 2 ? c & 0x0f : c & 0x07;
+    for (int i = 1; i <= n; i++) {
+        if ((p[i] & 0xc0) != 0x80) {
+            *s = (const char *)(p + i);
+            return 0xfffd;
+        }
+        c = c << 6 | (p[i] & 0x3f);
+    }
+    *s = (const char *)(p + n + 1);
+    return c;
+}
+size_t xpl_utf8_put(uint32_t c, char *out, size_t cap, size_t o) {
+    uint8_t b[4];
+    int n;
+    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
+    if (c < 0x80) b[0] = (uint8_t)c, n = 1;
+    else if (c < 0x800) b[0] = (uint8_t)(0xc0 | c >> 6), b[1] = (uint8_t)(0x80 | (c & 0x3f)), n = 2;
+    else if (c < 0x10000)
+        b[0] = (uint8_t)(0xe0 | c >> 12), b[1] = (uint8_t)(0x80 | (c >> 6 & 0x3f)), b[2] = (uint8_t)(0x80 | (c & 0x3f)), n = 3;
+    else if (c < 0x110000)
+        b[0] = (uint8_t)(0xf0 | c >> 18), b[1] = (uint8_t)(0x80 | (c >> 12 & 0x3f)), b[2] = (uint8_t)(0x80 | (c >> 6 & 0x3f)),
+        b[3] = (uint8_t)(0x80 | (c & 0x3f)), n = 4;
+    else return o;
+    if (o + (size_t)n >= cap) return o;
+    for (int i = 0; i < n; i++) out[o + i] = (char)b[i];
+    out[o + n] = 0;
+    return o + (size_t)n;
+}
+size_t xpl_utf16_to_utf8(const uint8_t *u, int max_units, char *out, size_t cap) {
+    size_t o = 0;
+    if (cap) out[0] = 0;
+    for (int i = 0; i < max_units; i++) {
+        uint32_t c = (uint32_t)(u[2 * i] | u[2 * i + 1] << 8);
+        if (!c) break;
+        if (c >= 0xd800 && c < 0xdc00 && i + 1 < max_units) {
+            const uint32_t d = (uint32_t)(u[2 * i + 2] | u[2 * i + 3] << 8);
+            if (d >= 0xdc00 && d < 0xe000) c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00), i++;
+            else c = 0xfffd;
+        } else if (c >= 0xd800 && c < 0xe000) {
+            c = 0xfffd;
+        }
+        const size_t n = xpl_utf8_put(c, out, cap, o);
+        if (n == o) break;
+        o = n;
+    }
+    return o;
+}
+int xpl_utf8_to_utf16(const char *s, uint8_t *u, int max_units) {
+    int i = 0;
+    for (uint32_t c; i < max_units - 1 && (c = xpl_utf8_next(&s)) != 0;) {
+        if (c >= 0x10000) {
+            if (i + 2 > max_units - 1) break;  // (a pair never cut in two)
+            const uint32_t v = c - 0x10000, hi = 0xd800 + (v >> 10), lo = 0xdc00 + (v & 0x3ff);
+            u[2 * i] = (uint8_t)hi, u[2 * i + 1] = (uint8_t)(hi >> 8), u[2 * i + 2] = (uint8_t)lo, u[2 * i + 3] = (uint8_t)(lo >> 8);
+            i += 2;
+        } else {
+            u[2 * i] = (uint8_t)c, u[2 * i + 1] = (uint8_t)(c >> 8);
+            i++;
+        }
+    }
+    for (int k = i; k < max_units; k++) u[2 * k] = u[2 * k + 1] = 0;
+    return i;
+}
+size_t xpl_xx_fold_utf8(const char *s, char *out, size_t cap) {
+    size_t o = 0;
+    if (!cap) return 0;
+    out[0] = 0;
+    for (uint32_t c; (c = xpl_utf8_next(&s)) != 0;) {
+        const uint16_t f = xpl_xx_fold(c);
+        const size_t n = xpl_utf8_put(f ? f : c, out, cap, o);
+        if (n == o) break;
+        o = n;
+    }
+    return o;
+}
+
+// (1.2) Text for the MHGU game, whose font (the same in its five languages) has ASCII, Latin-1, Latin Extended-A, the CJK
+// ideographs, the CJK brackets and ・ ー, but no kana: hiragana and katakana (halfwidth too) as romaji, the fullwidth
+// Latin letters and digits as ASCII; the rest kept (kanji: the font has them)
+static const char *const KANA_ROMAJI[86] = {
+    "a", "a", "i", "i", "u", "u", "e", "e", "o", "o", "ka", "ga",
+    "ki", "gi", "ku", "gu", "ke", "ge", "ko", "go", "sa", "za", "shi", "ji",
+    "su", "zu", "se", "ze", "so", "zo", "ta", "da", "chi", "ji", "", "tsu",
+    "zu", "te", "de", "to", "do", "na", "ni", "nu", "ne", "no", "ha", "ba",
+    "pa", "hi", "bi", "pi", "fu", "bu", "pu", "he", "be", "pe", "ho", "bo",
+    "po", "ma", "mi", "mu", "me", "mo", "ya", "ya", "yu", "yu", "yo", "yo",
+    "ra", "ri", "ru", "re", "ro", "wa", "wa", "wi", "we", "wo", "n", "vu",
+    "ka", "ke",
+};
+static const uint16_t HALF_KANA[56] = {
+    0x30f2, 0x30a1, 0x30a3, 0x30a5, 0x30a7, 0x30a9, 0x30e3, 0x30e5, 0x30e7, 0x30c3,
+    0x30fc, 0x30a2, 0x30a4, 0x30a6, 0x30a8, 0x30aa, 0x30ab, 0x30ad, 0x30af, 0x30b1,
+    0x30b3, 0x30b5, 0x30b7, 0x30b9, 0x30bb, 0x30bd, 0x30bf, 0x30c1, 0x30c4, 0x30c6,
+    0x30c8, 0x30ca, 0x30cb, 0x30cc, 0x30cd, 0x30ce, 0x30cf, 0x30d2, 0x30d5, 0x30d8,
+    0x30db, 0x30de, 0x30df, 0x30e0, 0x30e1, 0x30e2, 0x30e4, 0x30e6, 0x30e8, 0x30e9,
+    0x30ea, 0x30eb, 0x30ec, 0x30ed, 0x30ef, 0x30f3,
+};
+#define NONE ((size_t)-1)
+#define NEXT xpl_utf8_next
+#define PUT(c) ((n = xpl_utf8_put((c), out, cap, o)) != o ? (o = n, 1) : 0)
+size_t xpl_gu_fold_utf8(const char *s, char *out, size_t cap) {
+    size_t o = 0, n;
+    if (!cap) return 0;
+    out[0] = 0;
+    size_t kana_at = NONE;  // (where the last kana's romaji starts in out: a small kana after it changes its vowel)
+    int sokuon = 0;         // (a small tsu: the next kana's first consonant doubled)
+    for (uint32_t c; (c = NEXT(&s)) != 0;) {
+        static const char *const vkana[4] = {"va", "vi", "ve", "vo"};
+        if (c >= 0xff66 && c <= 0xff9d) c = HALF_KANA[c - 0xff66];  // (halfwidth katakana)
+        const uint32_t h = c >= 0x30a1 && c <= 0x30f6 ? c - 0x60 : c;  // (katakana as hiragana)
+        const int k = h >= 0x3041 && h <= 0x3096 ? (int)(h - 0x3041) : -1;
+        const char *r = c >= 0x30f7 && c <= 0x30fa ? vkana[c - 0x30f7] : k >= 0 ? KANA_ROMAJI[k] : NULL;
+        if (!r) {
+            if (c == 0x30fc && kana_at != NONE) c = '-';  // (a long vowel after romaji)
+            else if (c >= 0xff01 && c <= 0xff5e) c -= 0xfee0;  // (fullwidth ASCII)
+            else if (c == 0xff62 || c == 0xff63) c += 0x300c - 0xff62;  // (halfwidth corner brackets: the font's 「」)
+            else if (c == 0xff9e || c == 0xff9f) continue;  // (halfwidth sound marks)
+            else if (c >= 0x10000) c = '?';  // (past the fonts' plane: emoji and the like)
+            sokuon = 0, kana_at = c == '-' ? kana_at : NONE;
+            if (!PUT(c)) break;
+            continue;
+        }
+        if (k == 0x22) {  // (small tsu)
+            sokuon = 1;
+            continue;
+        }
+        const int small_y = k == 0x42 || k == 0x44 || k == 0x46, small_v = k == 0 || k == 2 || k == 4 || k == 6 || k == 8;
+        if ((small_y || small_v) && kana_at != NONE && o > kana_at && strchr("aiueo", out[o - 1])) {
+            o--;  // (the kana before: its vowel replaced - kya, sha, ju, fa, ti, che)
+            const int sh = (o >= kana_at + 2 && out[o - 1] == 'h' && (out[o - 2] == 's' || out[o - 2] == 'c')) ||
+                           (o >= kana_at + 1 && out[o - 1] == 'j');
+            if (small_y && !sh && !PUT('y')) break;
+            if (!PUT((uint32_t)(small_y ? r[1] : r[0]))) break;
+            continue;
+        }
+        kana_at = o;
+        if (sokuon && r[0] && !strchr("aiueon", r[0]) && !PUT((uint32_t)(r[0] == 'c' ? 't' : r[0]))) break;
+        sokuon = 0;
+        int full = 0;
+        for (const char *t = r; *t; t++)
+            if (!PUT((uint32_t)*t)) {
+                full = 1;
+                break;
+            }
+        if (full) break;
+    }
+    out[o] = 0;
+    return o;
+}
+#undef PUT
+#undef NEXT
+#undef NONE
+
 void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
     if (from == to) {
         memcpy(dst, src, 0x104);
@@ -387,6 +616,16 @@ void xpl_app_convert(int from, int to, const uint8_t *src, uint8_t *dst) {
     const int n = 0x100 - (rest_from > rest_to ? rest_from : rest_to);
     memcpy(dst + rest_to, src + rest_from, (size_t)n);
     memcpy(dst + 0x100, src + 0x100, 4);  // (the data's size: 0xac in both)
+    // (1.2) the hub's message and the host's name (0x4c in MHXX's block, 0x54 in MHGU's) as the receiving game's font can
+    // show them: MHXX's has no Latin-1 (xpl_xx_fold), MHGU's no kana (xpl_gu_fold_utf8); written again only when changed
+    const int at[2] = {0x18, to == XPL_GAME_XX ? 0x4c : 0x54}, units[2] = {msg_to / 2, 10};
+    for (int k = 0; k < 2; k++) {
+        char t[200], g[200];
+        xpl_utf16_to_utf8(dst + at[k], units[k], t, sizeof t);
+        if (to == XPL_GAME_XX) xpl_xx_fold_utf8(t, g, sizeof g);
+        else xpl_gu_fold_utf8(t, g, sizeof g);
+        if (strcmp(t, g)) xpl_utf8_to_utf16(g, dst + at[k], units[k]);
+    }
 }
 
 // ---- the local network (LAN direct mode): on the same Wi-Fi the games meet with no hub server. A host listens on TCP
@@ -757,6 +996,9 @@ static int ev_r, ev_w;
 typedef struct { uint8_t from; uint16_t len; uint8_t data[XPL_MAX_DATA]; } Rx;
 static Rx rxq[RXQ];
 static int rx_r, rx_w;
+typedef struct { uint8_t from; uint16_t len; uint8_t data[XPL_MAX_AUX]; } Aux;  // (1.2: the ports' own messages)
+static Aux auxq[AUXQ];
+static int ax_r, ax_w;
 
 static void push_event(int kind, int station) {  // (mu held)
     if (ev_w - ev_r >= EVQ) ev_r++;
@@ -770,6 +1012,14 @@ static void push_rx(int from, const uint8_t *d, uint32_t n) {  // (mu held)
     r->from = (uint8_t)from, r->len = (uint16_t)n;
     memcpy(r->data, d, n);
     rx_w++;
+}
+static void push_aux(int from, const uint8_t *d, uint32_t n) {  // (mu held)
+    if (!n || n > XPL_MAX_AUX) return;
+    if (ax_w - ax_r >= AUXQ) ax_r++;  // (full: the oldest dropped)
+    Aux *a = &auxq[ax_w % AUXQ];
+    a->from = (uint8_t)from, a->len = (uint16_t)n;
+    memcpy(a->data, d, n);
+    ax_w++;
 }
 static void put_peer(uint8_t *b, const XplPeer *p) {
     memset(b, 0, PEER_REC);
@@ -981,7 +1231,20 @@ static void *guest_thread(void *arg) {
                 if (n >= 0) why = "it left";
                 break;
             }
-            if (type != L_DATA || n < 4) continue;  // (PING: only that the link lives)
+            if (type == L_AUX && n > 4 && n <= 4 + XPL_MAX_AUX) {  // (1.2) to the host's own port, on to every other station
+                pthread_mutex_lock(&mu);
+                bool live = slots[sta].link == l;
+                if (live) {
+                    buf[0] = (uint8_t)sta;
+                    push_aux(sta, buf + 4, (uint32_t)n - 4);
+                    for (int i = 1; i < XPL_MAX_PEERS; i++)
+                        if (slots[i].used && i != sta) slot_put_locked(i, L_AUX, buf, (uint32_t)n, NULL, 0);
+                }
+                pthread_mutex_unlock(&mu);
+                if (!live) break;
+                continue;
+            }
+            if (type != L_DATA || n < 4) continue;  // (PING: only that the link lives; a frame of a later version: passed over)
             if (n > 4 + XPL_MAX_DATA) {  // (no batch of the engine's is bigger: a link that sends one ends)
                 why = "it sent a batch too big";
                 break;
@@ -1449,6 +1712,9 @@ static void *join_thread(void *arg) {
         } else if (type == L_LEAVE && n >= 1 && buf[0] >= 1 && buf[0] < XPL_MAX_PEERS && buf[0] != me && slots[buf[0]].used) {
             slots[buf[0]].used = false;
             push_event(XPL_EV_LEAVE, buf[0]);
+        } else if (type == L_AUX && n > 4 && n <= 4 + XPL_MAX_AUX) {  // (1.2: a port's message, the host's or one it passes on)
+            int from = buf[0];
+            if (from < XPL_MAX_PEERS && from != me && slots[from].used) push_aux(from, buf + 4, (uint32_t)n - 4);
         }
         pthread_mutex_unlock(&mu);
     }
@@ -1470,7 +1736,7 @@ bool xpl_host(const XplListing *l, const XplPeer *mine) {
     self.station = 0;
     me = 0, role = 1;
     slots[0].used = true, slots[0].p = self;
-    ev_r = ev_w = rx_r = rx_w = 0;
+    ev_r = ev_w = rx_r = rx_w = ax_r = ax_w = 0;
     push_event(XPL_EV_JOIN, 0);
     st = XPL_CONNECTING;
     if (!lan_off() && lan_open_locked()) st = XPL_UP;  // (the hub is up on the LAN at once; the server's listing follows)
@@ -1500,7 +1766,7 @@ bool xpl_join(uint64_t hub, const XplPeer *mine) {
         }
     pthread_mutex_unlock(&lan_mu);
     role = 2;
-    ev_r = ev_w = rx_r = rx_w = 0;
+    ev_r = ev_w = rx_r = rx_w = ax_r = ax_w = 0;
     st = XPL_CONNECTING;
     pthread_t th;
     bool ok = !pthread_create(&th, NULL, join_thread, (void *)(uintptr_t)gen);
@@ -1526,7 +1792,7 @@ void xpl_leave(void) {
     bool was = role != 0;
     for (int i = 0; i < XPL_MAX_PEERS; i++)
     reset_locked();
-    ev_r = ev_w = rx_r = rx_w = 0;
+    ev_r = ev_w = rx_r = rx_w = ax_r = ax_w = 0;
     st = XPL_OFF;
     pthread_mutex_unlock(&mu);
     if (was) XLOG("[xplay] left the hub\n");
@@ -1574,6 +1840,45 @@ bool xpl_send(int to, const void *data, uint32_t len) {
     bool ok = r == Q_OK;
     pthread_mutex_unlock(&mu);
     return ok;
+}
+// (1.2) the ports' own messages: a player's to the host, which passes them on; the host's to every player
+bool xpl_send_aux(const void *data, uint32_t len) {
+    if (!len || len > XPL_MAX_AUX) return false;
+    uint8_t h[4] = {0, 0, 0, 0};
+    bool ok = false;
+    pthread_mutex_lock(&mu);
+    if (st == XPL_UP && me >= 0) {
+        h[0] = (uint8_t)me;
+        if (role == 2) {
+            Link *l = slots[0].link;
+            int r = l ? link_put(l, L_AUX, h, 4, data, len) : Q_GONE;
+            if (r == Q_FULL) {  // (the host stopped reading: as xpl_send)
+                link_ref(l);
+                link_gone_locked(l, "too far behind");
+                link_unref(l);
+            }
+            ok = r == Q_OK;
+        } else if (role == 1) {
+            for (int i = 1; i < XPL_MAX_PEERS; i++)
+                if (slots[i].used) slot_put_locked(i, L_AUX, h, 4, data, len);
+            ok = true;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+    return ok;
+}
+int xpl_recv_aux(int *from, void *buf, uint32_t cap) {
+    pthread_mutex_lock(&mu);
+    int n = -1;
+    if (ax_r < ax_w) {
+        Aux *a = &auxq[ax_r % AUXQ];
+        n = a->len <= cap ? a->len : (int)cap;
+        memcpy(buf, a->data, (size_t)n);
+        *from = a->from;
+        ax_r++;
+    }
+    pthread_mutex_unlock(&mu);
+    return n;
 }
 int xpl_recv(int *from, void *buf, uint32_t cap) {
     pthread_mutex_lock(&mu);

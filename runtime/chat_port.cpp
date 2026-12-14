@@ -32,6 +32,7 @@
 #include "logwriter.h"
 #include "net/discord.h"
 #include "net/net.h"
+#include "net/xplink.h"
 #include "overlay.h"
 #include "settings_panel.h"
 #include "touch.h"
@@ -42,6 +43,52 @@ constexpr size_t HEAD = 4 + 1 + 1 + 2 + 8 + 32 + 64;
 bool g_started;
 
 std::string hub_id() {
+    int n = 0, max = 0;
+    char id[64] = "";
+    return ldn_party(&n, &max, id, sizeof id) ? std::string(id) : std::string();
+}
+// (1.2) the crossplay hub this game is in (its link up, a station of its own): its id for the lines, by its host's user id
+std::string xplay_hub_id() {
+    XplPeer host;
+    if (xpl_state() != XPL_UP || xpl_station() < 0 || !xpl_peer(0, &host)) return std::string();
+    char id[40];
+    snprintf(id, sizeof id, "xplay-%016llx", (unsigned long long)host.uid);
+    return id;
+}
+#ifdef MHGU_DEV
+// (1.0.2, tests: a DEV build's env.txt with MHGU_CHAT_TEST=1) a hub that isn't there to talk in, and lines in each chat
+// as if they had come (chat::test_lines): the chat window's tabs and the lines beside the button with no one else
+bool chat_test() {
+    static int on = -1;
+    if (on < 0) on = getenv("MHGU_CHAT_TEST") && atoi(getenv("MHGU_CHAT_TEST")) > 0;
+    return on > 0;
+}
+#endif
+bool hub_up(std::string *label) {
+#ifdef MHGU_DEV
+    if (chat_test()) {
+        if (label) *label = "test";
+        return true;
+    }
+#endif
+    int n = 0, max = 0;
+    char id[64];
+    if (!ldn_party(&n, &max, id, sizeof id)) {
+        if (xplay_hub_id().empty()) return false;  // (1.2: a crossplay hub)
+        if (label) {
+            XplPeer all[XPL_MAX_PEERS];
+            *label = std::to_string(xpl_peers(all, XPL_MAX_PEERS));
+        }
+        return true;
+    }
+    if (label) {
+        char b[64];
+        snprintf(b, sizeof b, "%d / %d", n, max);
+        *label = b;
+    }
+    return true;
+}
+
     int n = 0, max = 0;
     char id[64] = "";
     return ldn_party(&n, &max, id, sizeof id) ? std::string(id) : std::string();
@@ -58,6 +105,38 @@ bool hub_up(std::string *label) {
     return true;
 }
 bool hub_send(const std::string &text) {
+#ifdef MHGU_DEV
+    if (chat_test()) {  // (the hub that isn't there: the line as said, nothing sent)
+        chat::hub_line(chat::my_key(), chat::name(), text, true);
+        return true;
+    }
+#endif
+    std::string id = hub_id();
+    const bool xplay = id.empty();  // (1.2: a crossplay hub's, over its link)
+    if (xplay) id = xplay_hub_id();
+    if (id.empty()) return false;
+    std::string name = chat::name();
+    if (name.size() > 64) name.resize(64);
+    int64_t at = (int64_t)time(nullptr);
+    uint8_t pub[32], sig[64];
+    if (!chat::hub_sign(id, at, name, text, pub, sig)) return false;
+    std::vector<uint8_t> m(HEAD + name.size() + text.size());
+    memcpy(&m[0], "MHPC", 4);
+    m[4] = VERSION, m[5] = (uint8_t)name.size();
+    m[6] = (uint8_t)(text.size() & 255), m[7] = (uint8_t)(text.size() >> 8);
+    for (int i = 0; i < 8; i++) m[8 + i] = (uint8_t)((uint64_t)at >> (8 * i));
+    memcpy(&m[16], pub, 32);
+    memcpy(&m[48], sig, 64);
+    memcpy(&m[HEAD], name.data(), name.size());
+    memcpy(&m[HEAD + name.size()], text.data(), text.size());
+    if (!xplay)
+        ldn_send_aux(m.data(), (uint32_t)m.size());
+    else if (!xpl_send_aux(m.data(), (uint32_t)m.size()))
+        return false;
+    chat::hub_line(chatc::hex(pub, 32), name, text, true);
+    return true;
+}
+const std::string &text) {
     std::string id = hub_id();
     if (id.empty()) return false;
     std::string name = chat::name();
@@ -85,7 +164,38 @@ std::string hunter_name() {
 void chat_log(const char *s) { rt_logf("%s\n", s); }
 }  // namespace
 
+static bool line_in(const uint8_t *m, uint32_t len, const std::string &id) {
+    if (len < HEAD || m[4] != VERSION) return false;
+    size_t nn = m[5], tn = m[6] | (size_t)m[7] << 8;
+    if (HEAD + nn + tn != len || !tn || tn > 600) return false;
+    int64_t at = 0;
+    for (int i = 0; i < 8; i++) at |= (int64_t)m[8 + i] << (8 * i);
+    std::string name((const char *)m + HEAD, nn), text((const char *)m + HEAD + nn, tn);
+    if (id.empty() || !chat::hub_verify(id, at, name, text, m + 16, m + 48)) {
+        rt_logf("[chat] a hub line whose signature fails: dropped\n");
+        return false;
+    }
+    chat::hub_line(chatc::hex(m + 16, 32), name, text, false);
+    return true;
+}
 extern "C" bool chat_aux_received(const void *data, uint32_t len) {
+    const uint8_t *m = (const uint8_t *)data;
+    if (len < 4 || memcmp(m, "MHPC", 4)) return true;  // (not the chat's)
+    // (the hub's chat off, as it comes: the line is not read, and a host passes it on unread as 0.1.9.3 passed every
+    // message - each game that reads it checks it)
+    if (!chat::hub_chat()) return true;
+    return line_in(m, len, hub_id());
+}
+// (1.2) the crossplay hub's lines (its link's AUX frames: the host has passed them on already), each frame; read only
+// with the hub's chat on, as above
+static void xplay_lines(void) {
+    uint8_t m[XPL_MAX_AUX];
+    int from = 0, n;
+    while ((n = xpl_recv_aux(&from, m, sizeof m)) >= 0)
+        if (n >= 4 && !memcmp(m, "MHPC", 4) && chat::hub_chat()) line_in(m, (uint32_t)n, xplay_hub_id());
+}
+
+const void *data, uint32_t len) {
     const uint8_t *m = (const uint8_t *)data;
     if (len < 4 || memcmp(m, "MHPC", 4)) return true;  // (not the chat's)
     // (the hub's chat off, as it comes: the line is not read, and a host passes it on unread as 0.1.9.3 passed every
@@ -122,6 +232,7 @@ extern "C" void chat_port_init(void) {
     p.hub_send = hub_send;
     p.default_name = hunter_name;
     p.log = chat_log;
+    p.shown = chat::fold_kana;
     chat::init(p);
     chat::OverlayPort o;
     o.controls_shown = []() { return touch_drawn(); };
@@ -193,6 +304,7 @@ static void play_together_notices() {
 // ---- over the game: the shared part (runtime/chat/chat_overlay.cpp), with this port's controls and menu
 extern "C" bool chat_port_frame(void) {
     if (!g_started) return false;
+    xplay_lines();
     // (both chats off, as they come: no hub watched, no notice, nothing over the game - so the overlay reuses its frames
     // with the touch controls alone, hubs included, as in 0.1.9.3)
     if (!chat::active()) return chat::overlay_frame();
