@@ -160,25 +160,6 @@ static void xplay_lines(void) {
         if (n >= 4 && !memcmp(m, "MHPC", 4) && chat::hub_chat()) line_in(m, (uint32_t)n, xplay_hub_id());
 }
 
-const void *data, uint32_t len) {
-    const uint8_t *m = (const uint8_t *)data;
-    if (len < 4 || memcmp(m, "MHPC", 4)) return true;  // (not the chat's)
-    // (the hub's chat off, as it comes: the line is not read, and a host passes it on unread as 0.1.9.3 passed every
-    // message - each game that reads it checks it)
-    if (!chat::hub_chat()) return true;
-    if (len < HEAD || m[4] != VERSION) return false;
-    size_t nn = m[5], tn = m[6] | (size_t)m[7] << 8;
-    if (HEAD + nn + tn != len || !tn || tn > 600) return false;
-    int64_t at = 0;
-    for (int i = 0; i < 8; i++) at |= (int64_t)m[8 + i] << (8 * i);
-    std::string name((const char *)m + HEAD, nn), text((const char *)m + HEAD + nn, tn), id = hub_id();
-    if (id.empty() || !chat::hub_verify(id, at, name, text, m + 16, m + 48)) {
-        rt_logf("[chat] a hub line whose signature fails: dropped\n");
-        return false;
-    }
-    chat::hub_line(chatc::hex(m + 16, 32), name, text, false);
-    return true;
-}
 
 // The chat started, once (the overlay's first frame: the language, the folder and the app's classes are there by then)
 extern "C" void chat_port_init(void) {
