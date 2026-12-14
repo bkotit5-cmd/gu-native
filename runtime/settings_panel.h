@@ -46,7 +46,6 @@ bool settings_panel_online_ok(const char *server);
 #ifdef __cplusplus
 extern "C"
 #endif
-void settings_panel_mods_online(void);  // one-time mods/cheats notice after connecting online
 
 void settings_panel_before_frame(bool open); // Own navigation keys before ImGui NewFrame.
 void settings_panel_request_back(void); // F1 / chord: same one-level back route.
