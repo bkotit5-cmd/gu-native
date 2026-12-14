@@ -89,21 +89,6 @@ bool hub_up(std::string *label) {
     return true;
 }
 
-    int n = 0, max = 0;
-    char id[64] = "";
-    return ldn_party(&n, &max, id, sizeof id) ? std::string(id) : std::string();
-}
-bool hub_up(std::string *label) {
-    int n = 0, max = 0;
-    char id[64];
-    if (!ldn_party(&n, &max, id, sizeof id)) return false;
-    if (label) {
-        char b[64];
-        snprintf(b, sizeof b, "%d / %d", n, max);
-        *label = b;
-    }
-    return true;
-}
 bool hub_send(const std::string &text) {
 #ifdef MHGU_DEV
     if (chat_test()) {  // (the hub that isn't there: the line as said, nothing sent)
@@ -136,27 +121,7 @@ bool hub_send(const std::string &text) {
     chat::hub_line(chatc::hex(pub, 32), name, text, true);
     return true;
 }
-const std::string &text) {
-    std::string id = hub_id();
-    if (id.empty()) return false;
-    std::string name = chat::name();
-    if (name.size() > 64) name.resize(64);
-    int64_t at = (int64_t)time(nullptr);
-    uint8_t pub[32], sig[64];
-    if (!chat::hub_sign(id, at, name, text, pub, sig)) return false;
-    std::vector<uint8_t> m(HEAD + name.size() + text.size());
-    memcpy(&m[0], "MHPC", 4);
-    m[4] = VERSION, m[5] = (uint8_t)name.size();
-    m[6] = (uint8_t)(text.size() & 255), m[7] = (uint8_t)(text.size() >> 8);
-    for (int i = 0; i < 8; i++) m[8 + i] = (uint8_t)((uint64_t)at >> (8 * i));
-    memcpy(&m[16], pub, 32);
-    memcpy(&m[48], sig, 64);
-    memcpy(&m[HEAD], name.data(), name.size());
-    memcpy(&m[HEAD + name.size()], text.data(), text.size());
-    ldn_send_aux(m.data(), (uint32_t)m.size());
-    chat::hub_line(chatc::hex(pub, 32), name, text, true);
-    return true;
-}
+
 std::string hunter_name() {
     char n[64];
     return presence_hunter_name(n, sizeof n) ? std::string(n) : std::string();
