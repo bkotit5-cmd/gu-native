@@ -1373,6 +1373,7 @@ struct Finger {
     uint64_t home_keep;    // ...and what it pressed there as it slid off it ([Touch] SlideBoth: kept with the next ones)
     bool hold_ok;          // it landed where no control is, the only finger: held still, it hides or shows the controls
                            // ([Touch] HoldToHide, touch_input); moved or joined by another finger, no longer
+    bool cam_off;          // [Touch] CameraRightHalf: a free-screen drag that began on the left half does not turn the camera
 };
 
 // The held R3 control expands into a right stick. The thumb may travel this far from its landing point.
@@ -1897,6 +1898,10 @@ const char *target_letter(void) {
 // attack), the stick, the d-pads, the arrows, nor a bow's or gun's fire and aim (a slide on them aims). Off: 1.0's slides
 // exactly - a thumb from Guard or Evade slid onto the attacks becomes that attack, Guard keeping R with GuardSlide
 bool slide_both(const State &s) { return config_live_touch_show(TB_SLIDE_BOTH) && !s.menu; }
+// A missed touch near the movement stick should not turn the camera when CameraRightHalf is on.
+bool cam_left(const State &s, float x) {
+    return config_live_touch_show(TB_CAM_RIGHT) && !s.menu && x < s.w * .5f;
+}
 bool slide_keeps(int c) {
     switch (c) {
     case C_ATTACK: case C_CORNER: case C_HEAVY: case C_LIGHT: case C_R: case C_DODGE: case C_SHEATHE: case C_ZR: case C_ZL:
@@ -2900,6 +2905,7 @@ extern "C" bool touch_event(const SDL_Event *e) {
             }
             f->kind = F_CAMERA;  // (hidden: a drag still turns the camera)
             f->hold_ok = alone;  // (held still, the controls the player hid show again: touch_input)
+            f->cam_off = cam_left(s, x);
             return true;
         }
         Zones z = zones();
@@ -2976,6 +2982,7 @@ extern "C" bool touch_event(const SDL_Event *e) {
         } else {
             f->kind = F_CAMERA;
             f->hold_ok = alone;  // (an empty spot: held still, a long press hides the controls, touch_input)
+            f->cam_off = cam_left(s, x);
         }
         recompute_held(s);
         static int dbg = -1;  // (MHGU_TOUCH_LOG=1: what each finger landed on)
@@ -3037,7 +3044,8 @@ extern "C" bool touch_event(const SDL_Event *e) {
             // Galaxy, "mantener R con distancia no apunta en vertical"; hle/mousecam.c touch_aim_pitch)
             s.cam_dx += dx, s.cam_ns = now;
             g_aim_pitch_deg = g_aim_pitch_deg.load() - dy / s.h * CAMERA_COUNTS * .08f * config_live_touch_camera();
-        } else if (f->kind == F_CAMERA || (f->kind == F_BUTTON && f->ctl == C_RFIRE && f->moved && !f->done && !s.menu)) {
+        } else if ((f->kind == F_CAMERA && !f->cam_off) ||
+                   (f->kind == F_BUTTON && f->ctl == C_RFIRE && f->moved && !f->done && !s.menu)) {
             s.cam_dx += dx, s.cam_dy += dy, s.cam_ns = now;  // (a drag on the shot aims while it is held)
         } else if (f->kind == F_STICK) stick_to(s, x, y);
         // F_ITEM is intentionally passive: dragging the item bar never cycles items or ammo.
