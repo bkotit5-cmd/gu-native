@@ -70,9 +70,9 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
-Config g_config = {CONFIG_DEFAULT_VALUES, .mods_warning = 1, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
                    .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
-Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .mods_warning = 1, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
                                             .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
@@ -1154,7 +1154,6 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Multiplayer", "SyncSmallMonsters", sync_small_monsters, true),
     ON_OFF("Multiplayer", "LagCompensation", lag_compensation, false),
     ON_OFF("Multiplayer", "OnlineNoticeShown", online_notice, false),
-    ON_OFF("Multiplayer", "ModsWarning", mods_warning, true),  // (written as the notice closes: settings_panel.cpp)
     // crossplay with emulators (runtime/net/net.h: XPLAY_*, xroom.c, ryuldn.c)
     ON_OFF("Multiplayer", "PlayWithMHXX", play_with_mhxx, true),  // MHGU <-> MHXX; restart required
     {"Multiplayer", "Crossplay", SET_CHOICE, F(crossplay), 0, 0, 0,
