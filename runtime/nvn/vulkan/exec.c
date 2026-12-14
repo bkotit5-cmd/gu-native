@@ -7677,7 +7677,7 @@ static bool text_outline(VkCommandBuffer cb, const PipeKey *k, Prog *pr, bool us
 }
 
 
-// ---- ReShade pre-HUD protection (Build 1: color-only; depth pairing is deferred)
+// ---- Pre-HUD protection: ReShade and custom GLSL share H discovery and the first-HUD-draw gate.
 static NvnTexture *reshade_h_known;
 static uint32_t reshade_h_known_width, reshade_h_known_height, reshade_h_known_nvn_format;
 static VkFormat reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
@@ -8041,8 +8041,8 @@ static void draw(CmdRec *r, bool indexed) {
     VkPrimitiveTopology topo;
     bool native = topology(mode, &topo);
     if (!native && mode != 6 && mode != 7 && mode != 9) { stat_skipped++; return; }
-    // FSR and PS1 retain their existing draw hooks. ReShade protection uses an independent
-    // tracker only when both are off and the new opt-in setting is enabled.
+    // FSR and PS1 retain their existing draw hooks. ReShade and custom GLSL share
+    // the scene/HUD tracker when both are off and HUD Protect is enabled.
     const bool ps1_colour = !g_fsr_on && vk_ps1_on(PS1_COLOUR);
     const bool reshade_hud_protect = !g_fsr_on && !ps1_colour && config_live_reshade_hud_protect();
     if (g_fsr_on || ps1_colour || reshade_hud_protect) {

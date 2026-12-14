@@ -1949,13 +1949,13 @@ void backend_present(NvnTexture *t) {
     extern bool vk_reshade_pre_hud_consume(void);
     extern bool vk_present_depth_pre_hud_available(void);
     const bool reshade_pre_hud_executed = vk_reshade_pre_hud_consume();
-    if (!reshade_pre_hud_executed)
-        vk_reshade_poll(b);  // pre-HUD was not executed: retain the original present fallback
+    const bool any_pre_hud_executed = reshade_pre_hud_executed || glsl_pre_hud_executed;
+    if (!any_pre_hud_executed)
+        vk_reshade_poll(b);  // neither renderer completed a pre-HUD pass; retain the present fallback
 
     // Reuse a depth pair already captured before HUD. If pre-HUD ran only colour effects
     // while another presentation shader needs depth, capture the still-preserved candidate now.
     const bool shader_needs_depth = vk_present_shader_needs_depth();
-    const bool any_pre_hud_executed = reshade_pre_hud_executed || glsl_pre_hud_executed;
     const bool pre_hud_depth_captured =
         any_pre_hud_executed && vk_present_depth_pre_hud_available();
     if (shader_needs_depth) {
