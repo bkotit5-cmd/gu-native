@@ -499,6 +499,8 @@ const int IMAGE_NAME = 48;  // (a picture's file name, Layout.image)
 const int PROFILES_N = 10;  // the layout profiles (below)
 struct Layout {
     float x[C_COUNT], y[C_COUNT], scale[C_COUNT];
+    float button_opacity;                  // master opacity for all buttons in this layout
+    float opacity[C_COUNT];                // individual button opacity, 0.05 to 1
     int style;                               // STYLE_*
     HudVals hud[HUD_PROFILES][HP_COUNT];     // (HUD_TOUCH: hud_<key> in the file; HUD_PLAIN: pc_hud_<key>)
     int kind;                                // KIND_*: layout_kind in the file (none: the port's own)
@@ -541,11 +543,17 @@ void def_place(int kind, int i, float *x, float *y) {
 }
 Layout defaults(int kind = KIND_OURS) {
     Layout l = {};
-    for (int i = 0; i < C_COUNT; i++) def_place(kind, i, &l.x[i], &l.y[i]), l.scale[i] = 1.0f;  // (the pad's group: unused)
+    l.button_opacity = 1.0f;
+    for (int i = 0; i < C_COUNT; i++)
+        def_place(kind, i, &l.x[i], &l.y[i]), l.scale[i] = 1.0f, l.opacity[i] = 1.0f;  // (the pad's group: unused)
     for (auto &prof : l.hud)
         for (HudVals &v : prof) v = hud_default();
     l.kind = kind, l.profile = 1, l.fps_x = l.fps_y = -1.0f;
     return l;
+}
+float button_alpha(const Layout &l, int i) {
+    const float global = std::clamp(l.button_opacity, .05f, 1.0f);
+    return i < 0 || i >= C_COUNT ? global : global * std::clamp(l.opacity[i], .05f, 1.0f);
 }
 std::atomic<float> g_fps_x{-1.0f}, g_fps_y{-1.0f};  // (Layout.fps_x / fps_y, for the game thread: touch_fps_place)
 void publish_hud(const Layout &l) {  // (to the render thread; the kind and what it hides, the FPS counter's place, to all)
@@ -616,6 +624,15 @@ void parse_layout(const std::string &text, Layout *l, EditPanel *ep) {
             if (x >= 1 && x <= PROFILES_N) l->profile = (int)x, l->profile_line = true;
             continue;
         }
+        if (sscanf(line, "%31s %f", key, &x) == 2 && !strcmp(key, "button_opacity")) {
+            if (std::isfinite(x) && x >= .05f && x <= 1.0f) l->button_opacity = x;
+            continue;
+        }
+        if (sscanf(line, "%31s %63s %f", key, name, &x) == 3 && !strcmp(key, "opacity")) {
+            const int c = ctl_by_key(name);
+            if (c >= 0 && std::isfinite(x) && x >= .05f && x <= 1.0f) l->opacity[c] = x;
+            continue;
+        }
         if (sscanf(line, "%31s %f %f", key, &x, &y) == 3 && !strcmp(key, "fps_counter")) {
             bool ok = x >= 0 && x <= 1 && y >= 0 && y <= 1;
             l->fps_x = ok ? x : -1.0f, l->fps_y = ok ? y : -1.0f;
@@ -660,6 +677,9 @@ bool save_layout_file(const char *path, const Layout &l, const EditPanel *ep) {
     if (!f) { rt_logf("[touch] could not save %s\n", path); return false; }
     fprintf(f, "# touch controls: name, centre (screen heights from its edge and the bottom), size\n");
     for (int i = 0; i < C_COUNT; i++) if (laid(i)) fprintf(f, "%s %.4f %.4f %.3f\n", DEFS[i].key, l.x[i], l.y[i], l.scale[i]);
+    fprintf(f, "# global button opacity multiplies each button's individual opacity\nbutton_opacity %.2f\n", l.button_opacity);
+    for (int i = 0; i < C_COUNT; i++)
+        if (laid(i) && l.opacity[i] < .999f) fprintf(f, "opacity %s %.2f\n", DEFS[i].key, l.opacity[i]);
     fprintf(f, "# the game's HUD parts with the touch controls: name, offset from their place (the game's 1280x720 units), size, "
                "opacity, hidden\n");
     for (int k = 0; k < HP_COUNT; k++) {
@@ -1985,7 +2005,8 @@ bool image_ok(int i) { return laid(i); }
 // it, pinch (a second finger anywhere) or the panel's - / + to size it; the FPS counter, while it shows, drags too. The
 // panel itself goes where its title strip is dragged (a grip at each end of it), and is as small as EPANEL_MIN: picked
 // there, a pinch or its - / + size it, so that it leaves free what is being placed
-enum { E_SMALLER, E_BIGGER, E_HIDE, E_RESET, E_HOLD, E_IMAGE, E_PROFILES, E_SET, E_STYLE, E_PROF, E_DEFAULTS, E_CANCEL, E_SAVE, E_COUNT };
+enum { E_SMALLER, E_BIGGER, E_HIDE, E_RESET, E_ALPHA_DOWN, E_ALPHA_UP, E_ALL_DOWN, E_ALL_UP,
+       E_HOLD, E_IMAGE, E_PROFILES, E_SET, E_STYLE, E_PROF, E_DEFAULTS, E_CANCEL, E_SAVE, E_COUNT };
 const int E_ROW2 = E_PROFILES;  // (the second row's first)
 const int SEL_PANEL = -2;  // (s.sel / a finger's ctl: the editor's panel, picked by its title strip)
 const int SEL_FPS = -3;    // (...the FPS counter's plate)
@@ -2453,9 +2474,20 @@ void edit_button(State &s, int i) {
         break;
     case E_RESET:
         if (part >= 0) s.layout.hud[s.edit_prof][part] = hud_default(), publish_hud(s.layout);
-        else if (c >= 0) def_place(s.layout.kind, c, &s.layout.x[c], &s.layout.y[c]), s.layout.scale[c] = 1.0f;
+        else if (c >= 0)
+            def_place(s.layout.kind, c, &s.layout.x[c], &s.layout.y[c]), s.layout.scale[c] = 1.0f,
+            s.layout.opacity[c] = 1.0f;
         else if (s.sel == SEL_PANEL) s.epanel = EditPanel{};  // (the panel: its usual place and size)
         else if (s.sel == SEL_FPS) s.layout.fps_x = s.layout.fps_y = -1.0f, publish_hud(s.layout);  // (its own place)
+        break;
+    case E_ALPHA_DOWN:
+    case E_ALPHA_UP:
+        if (c >= 0)
+            s.layout.opacity[c] = std::clamp(s.layout.opacity[c] + (i == E_ALPHA_UP ? .05f : -.05f), .05f, 1.0f);
+        break;
+    case E_ALL_DOWN:
+    case E_ALL_UP:
+        s.layout.button_opacity = std::clamp(s.layout.button_opacity + (i == E_ALL_UP ? .05f : -.05f), .05f, 1.0f);
         break;
     case E_HOLD:  // (a tap holds it down, the next lets it go: S13)
         if (holdable(c)) {
@@ -5215,6 +5247,7 @@ void control_face(ImDrawList *dl, ImFont *font, const Layout &l, int i, float w,
 // A control, and over it the mark of a button a tap holds: in the editor, and while it is held (in play not over a
 // picture of the player's, which shows it pressed itself)
 void control(ImDrawList *dl, ImFont *font, const Layout &l, int i, float w, float h, const State &s, float a) {
+    a *= button_alpha(l, i);
     control_face(dl, font, l, i, w, h, s, a);
     bool held = (s.latched >> i & 1) != 0;
     if ((l.hold >> i & 1) && holdable(i) && (s.edit || (held && !pic_of(l, i)))) hold_mark(dl, place(l, i, w, h), held && !s.edit, a);
@@ -6187,8 +6220,10 @@ extern "C" void touch_draw(float w, float h) {
             bool lit = now < s.item_flash && s.item_dir == d;
             int c = d < 0 ? C_ITEML : C_ITEMR;
             Geo g = place(s.layout, c, w, h);
+            const float arrow_alpha = a * button_alpha(s.layout, c);
             // (a picture of the player's on it, as the editor shows: until 1.0.1 only the editor drew it)
-            if (!pic_face(dl, s.layout, c, g, lit ? 1.0f : 0.0f, a)) item_arrow_disc(dl, g, d, lit, a);
+            if (!pic_face(dl, s.layout, c, g, lit ? 1.0f : 0.0f, arrow_alpha))
+                item_arrow_disc(dl, g, d, lit, arrow_alpha);
         }
     } else if (item.ok) {
         float cy = (item.y0 + item.y1) * .5f, ch = .03f * h;
