@@ -142,23 +142,87 @@ On Android, the audio output asks SDL for a 480-frame device buffer by default (
 
 ## Custom GLSL and ReShade shaders
 
-The **Shader** page has separate **GLSL** and **ReShade** tabs. Selecting ReShade disables GLSL as the active renderer but keeps the saved GLSL selection.
+The **Shader** page has separate **GLSL** and **ReShade** views, plus a renderer selector. The views manage their own files; changing the active renderer is separate. Selecting a GLSL shader activates GLSL and disables ReShade. Selecting a ReShade effect or preset activates ReShade and disables GLSL. **Use built-in renderer** turns both custom renderers off. Saved selections are retained, and switching renderers does not require a game restart.
 
 ### GLSL
 
-Import custom single-pass Vulkan GLSL 450 fragment shaders (`.glsl`) into the app's shader folder. Source files are limited to 2 MiB. Shaders support up to 16 annotated live parameters and reload when their source changes.
+GLSL shaders are single-pass Vulkan GLSL 450 fragment shaders. Import one `.glsl` file from **Shader → GLSL → Import GLSL shader**. The source-file limit is 2 MiB. Imported files are listed in the GLSL view; select a file to activate it. The renderer watches the source and reloads changed shaders. A compilation or pipeline failure falls back to the built-in presentation path.
 
-GLSL runs on the final presented game image, which includes the HUD. **HUD Protect does not apply to GLSL**. A compilation or pipeline failure falls back to the built-in presentation path. See the [GLSL shader guide](docs/USER_GLSL_SHADERS.md) for the shader interface and parameter format.
+Basic shader interface:
+
+```glsl
+#version 450
+layout(set = 0, binding = 0) uniform sampler2D t;
+layout(set = 0, binding = 1) uniform sampler2D depthTex; // optional scene depth
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 o;
+
+void main() {
+    o = texture(t, uv);
+}
+```
+
+- `t` is the final game image, including the HUD.
+- `depthTex` is optional raw device depth (0–1), not linear eye-space distance. Depth can be unavailable in some scenes; do not assume a particular near/far plane or forward/reversed-Z convention.
+- `uv` is the fullscreen texture coordinate, and `o` is the output colour.
+
+**GLSL processes the HUD as part of the final image. HUD Protect does not apply to GLSL**; that option is for ReShade only.
+
+#### Live GLSL parameters
+
+A shader can expose up to 16 settings in the app. Add comments in this format:
+
+```glsl
+// @param saturation float 1.18 0.0 2.0 0.01 Saturation
+// @param enabled bool 1 0 1 1 Enable effect
+// @param quality int 2 1 4 1 Quality
+```
+
+The fields are parameter name, type, default, minimum, maximum, step and display label. Supported types are `float`, `int` and `bool`. Use the value in the shader as `PARAM_<name>`, for example `PARAM_saturation`. The app supplies the parameter block at set 0, binding 2; do not declare another resource at that binding. Values can be adjusted without recompiling the shader and are saved per shader in a `.params` sidecar file. **Reset shader parameters** restores the defaults from the comments.
+
+See the [GLSL shader guide](docs/USER_GLSL_SHADERS.md) for the complete interface and the [MHGU World-style DoF example](examples/glsl/mhgu_world_style_v5_3_dof_controls.glsl) for a shader with editable controls.
 
 ### ReShade
 
-The ReShade tab manages preset INI files, FX effects and shader-pack ZIP imports. Presets and their shader library are stored separately under `shaders/presets/` and `shaders/library/`. The selected preset can also be exported as an INI file.
+ReShade has two separate kinds of files:
 
-This is a **partial Vulkan implementation**, not full desktop ReShade compatibility. Some effects use unsupported APIs or features and may be skipped. A technique marked `AVAILABLE` has passed source/dependency checks; it is not proof that the effect rendered successfully.
+- A **shader pack** contains effect source files (`.fx`), include files (`.fxh` and related files) and sometimes textures used by the effects.
+- A **preset** is an INI file. It selects techniques and stores their parameter values; it normally does not contain the shader source.
 
-**HUD Protect** is an opt-in ReShade-only path that runs effects before the game's HUD draw. It can protect colour and depth-dependent ReShade effects when the frame has the required render targets and depth data. FSR and the PS1 colour filter must be off. Some frames may fall back to the normal presentation path; use Detailed Log and the `[reshade] pre-HUD applied` record to confirm a protected frame.
+Import the shader-pack ZIP first through **Shader → ReShade → Library**. Keep its internal folders intact so relative include and texture paths continue to work. The pack is installed under `shaders/library/<pack-name>/`. Then import the preset INI through **Presets**; presets are stored separately under `shaders/presets/`. The library can be searched by effect filename, package folder or technique name. A selected preset can be exported with **Export selected ReShade preset (.ini)**. Export copies the INI and its current technique selection; it does not bundle the referenced shader files or textures.
 
-For preset import, library structure, technique resolution, supported features and troubleshooting, see the [ReShade user guide](docs/USER_RESHADE_GUIDE.md).
+The preset's `Techniques=` line controls which effects are enabled. `TechniqueSorting=` controls ordering and can contain optional effects that are not enabled. Start with one technique and add others after confirming that it loads. When multiple packs contain the same FX filename, qualify the effect with its package path after `@`:
+
+```ini
+Techniques=ADOF@qUINT-master/Shaders/qUINT_dof.fx
+TechniqueSorting=ADOF@qUINT-master/Shaders/qUINT_dof.fx
+
+[qUINT_dof.fx]
+bADOF_AutofocusEnable=1
+fADOF_AutofocusCenter=0.5,0.5
+fADOF_RenderResolutionMult=0.5
+fADOF_BokehIntensity=0.2
+```
+
+Use the exact FX filename and parameter names from the installed pack. A path after `@` must match the folder structure under `shaders/library/`. The resolver reports ambiguous duplicate matches rather than choosing an arbitrary file.
+
+The Android ReShade renderer is a **partial Vulkan implementation**, not full desktop ReShade compatibility. It supports multiple graphics passes, intermediate render targets, multiple render targets, blend state, sRGB output and stencil handling, with a limited compute path. Effects that require unsupported features may be skipped. `AVAILABLE` means the source and dependencies were accepted; it does not guarantee that Vulkan pipeline creation or frame execution succeeded. Check the loaded/skipped technique information in Detailed Log.
+
+#### HUD Protect
+
+**HUD Protect** is an optional ReShade-only setting. It runs ReShade before the game draws its HUD, so the HUD can be drawn over the processed scene. It supports colour effects and compatible depth-dependent effects when the current frame provides usable scene colour/depth targets.
+
+For a test, select the **ReShade** renderer, enable **HUD Protect**, turn **FSR** and the **PS1 colour filter** off, and keep frame generation and HDR10 disabled. Enable Detailed Log and look for `[reshade] pre-HUD applied`. For ADOF/DOF or MXAO, also confirm that depth was paired and at least one depth-dependent technique actually executed. `AVAILABLE` alone is not proof of execution.
+
+A frame that falls back to the normal presentation path is not guaranteed to protect the HUD. Depth may also be unavailable in menus, cutscenes, loading screens or particular gameplay scenes; the runtime skips depth-dependent techniques rather than inventing depth data.
+
+#### Example presets
+
+- [Build 2 Full Purple](examples/MHGU_Build2_HUD_Protection_Full_Purple.ini) is a colour-only diagnostic. The scene should turn purple while later HUD draws retain their original colour; it is not a gameplay preset.
+- [Build 2 qUINT ADOF](examples/MHGU_Build2_ADOF_HUD_Protection.ini) is a one-technique depth/HUD test. It requires the qUINT shader pack with its include files installed in the matching library path.
+- [MHGU ReWild SDR v2](examples/MHGU_ReWild_SDR_v2.ini) is a larger eight-technique colour/obscurance preset. It is multi-pass and may be demanding on mobile GPUs.
+
+For the full import walkthrough, supported shader features, depth behaviour and troubleshooting, see the [ReShade user guide](docs/USER_RESHADE_GUIDE.md).
 
 ## Mods, cheats and extra content
 
