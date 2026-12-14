@@ -27,4 +27,7 @@ bool rooms_port();
 // (a Global line names its game, a friend's is their presence's)
 bool share_usable(const Line &l);
 
+// Convert Japanese kana and fullwidth punctuation to text supported by the game's font.
+std::string fold_kana(const std::string &text);
+
 }  // namespace chat
