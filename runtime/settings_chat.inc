@@ -162,21 +162,6 @@ void chat_invite_row(std::vector<Row> &r) {
 
 // The hub's chat: a switch of its own, off as it comes (1.0). On, the hub's lines come here and over the game, and in a
 // hub the chat button shows; off, the port's chat takes no part in the hub (its lines are passed on unread)
-void chat_invite_row(std::vector<Row> &r) {
-    const std::string key = s.saved.ldn_key;
-    char server[sizeof s.saved.ldn_server];
-    const std::string at = ldn_server_name(s.saved.ldn_server, server, sizeof server) ? std::string(server) : std::string();
-    action(r, "chat.invite", cs("Invite to your hubs", "Invitar a tus salas"), [key, at]() { chat_share(chat::SHARE_KEY, at, key); },
-           !key.empty() && !at.empty());
-    r.back().help = !key.empty() && !at.empty()
-                        ? cs("Sends your hub server and matchmaking key to a friend online, or to General or Global, as a line they "
-                             "use with one tap: then your hubs show in their game's search.",
-                             "Manda tu servidor de salas y tu clave de emparejamiento a un amigo en línea, o a General o Global, "
-                             "como una línea que se usa con un toque: así tus salas salen en la búsqueda de su juego.")
-                        : cs("First generate a matchmaking key in Multiplayer (and Save): with it, only those you invite see your hubs.",
-                             "Primero genera una clave de emparejamiento en Multijugador (y Guarda): con ella, solo los que invitas ven tus salas.");
-}
-
 void chat_hub_row(std::vector<Row> &r) {
     Row row;
     row.id = "chat.hub", row.title = chat::hub_chat_name();

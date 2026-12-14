@@ -8316,7 +8316,7 @@ bool settings_panel_credits_up(void) {
 }
 void settings_panel_mods_online(void) {
     if (!g_mods_done && !g_mods_asked.exchange(true))
-        fprintf(stderr, "[settings] a hub server reached: the mods on are looked at once this session\\n");
+        fprintf(stderr, "[settings] a hub server reached: the mods on are looked at once this session\n");
 }
 void settings_panel_credits_tap(void) { g_credits_tap = true; }
 bool settings_panel_online_ok(const char *server) {
