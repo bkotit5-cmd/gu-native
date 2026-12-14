@@ -53,6 +53,7 @@ typedef struct {
                             // smooth cut-out edges. (In the padding: keys without it hash as before.)
 } ShaderKey;
 #define ALPHA_REF_BUFFER_INDEX 22
+#define HUD_ALPHA_PUSH_OFFSET 0
 
 typedef struct {
     uint32_t handle_offset;  // byte offset of the texture handle in the bound texture cbuf
