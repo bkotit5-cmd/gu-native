@@ -7199,8 +7199,13 @@ void touch_panel(bool *open, const Config &before) {
     const float screen_h = vp->WorkSize.y;
     float H = screen_h * ui_scale, base = ImGui::GetFontSize();
     float scale = .034f * H / base;
-    ImVec2 panel(std::min(vp->WorkSize.x * .92f, H * 2.6f),
-                 std::min(vp->WorkSize.y * .92f, H * .92f));
+    // Scale the panel's base width and height together. Previously the width was capped
+    // against the full screen width before applying ui_scale, so shrinking Menu size
+    // reduced the height much more than the left and right edges.
+    const float panel_base_w = std::min(vp->WorkSize.x * .92f, screen_h * 2.6f);
+    const float panel_base_h = vp->WorkSize.y * .92f;
+    ImVec2 panel(std::min(panel_base_w * ui_scale, vp->WorkSize.x * .92f),
+                 std::min(panel_base_h * ui_scale, vp->WorkSize.y * .92f));
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - panel.x) * .5f,
                                    vp->WorkPos.y + (vp->WorkSize.y - panel.y) * .5f),
                             ImGuiCond_Always);
