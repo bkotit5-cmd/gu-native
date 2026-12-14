@@ -1942,6 +1942,8 @@ void backend_present(NvnTexture *t) {
     vk_end_pass();
     vk_ms_resolve(b);
     vk_present_shader_poll();    // compile/switch GLSL before frame_begin opens the swapchain pass
+    extern bool vk_user_glsl_hud_pre_present_consume(void);
+    const bool glsl_pre_hud_executed = vk_user_glsl_hud_pre_present_consume();
     extern void vk_reshade_poll(TexBackend *input);
     extern TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input);
     extern bool vk_reshade_pre_hud_consume(void);
@@ -1953,8 +1955,9 @@ void backend_present(NvnTexture *t) {
     // Reuse a depth pair already captured before HUD. If pre-HUD ran only colour effects
     // while another presentation shader needs depth, capture the still-preserved candidate now.
     const bool shader_needs_depth = vk_present_shader_needs_depth();
+    const bool any_pre_hud_executed = reshade_pre_hud_executed || glsl_pre_hud_executed;
     const bool pre_hud_depth_captured =
-        reshade_pre_hud_executed && vk_present_depth_pre_hud_available();
+        any_pre_hud_executed && vk_present_depth_pre_hud_available();
     if (shader_needs_depth) {
         if (pre_hud_depth_captured) {
             extern void vk_present_depth_frame_boundary(void);
@@ -1966,8 +1969,8 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_present_depth_reset();
     }
-    if (!reshade_pre_hud_executed)
-        b = vk_reshade_execute(vk_cmd(), b);  // original present fallback, only if pre-HUD did not execute
+    if (!any_pre_hud_executed)
+        b = vk_reshade_execute(vk_cmd(), b);  // original present fallback, only if no pre-HUD renderer executed
     overlay_user_textures_prepare(user_tex_view);
 #ifdef __ANDROID__
     if (vk_framegen_enabled()) present_made(b, (double)t->width / t->height);  // FRAMEGEN: (framegen.c)
@@ -2008,7 +2011,7 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_submit_extra(VK_NULL_HANDLE, VK_NULL_HANDLE);
     }
-    if (reshade_pre_hud_executed)
+    if (any_pre_hud_executed)
         vk_present_depth_reset();  // no stale pre-HUD depth pair may leak into the next game frame
     g_frames++;
     g_present_count = g_frames;

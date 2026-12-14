@@ -7683,6 +7683,9 @@ static uint32_t reshade_h_known_width, reshade_h_known_height, reshade_h_known_n
 static VkFormat reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
 static NvnTexture *reshade_h_last_target, *reshade_h_last_source;
 static bool reshade_hud_attempted;
+/* GLSL has its own execution state, but shares ReShade's scene-image/HUD-boundary tracker. */
+static bool user_glsl_hud_attempted;
+static void vk_user_glsl_hud_protect_draw(const FsrDraw *draw);
 
 static bool reshade_hud_is_rt(const NvnTexture *texture) {
     return texture && texture->backend && ((const TexBackend *)texture->backend)->gpu_owned;
@@ -7904,6 +7907,7 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
         reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
         reshade_h_last_target = reshade_h_last_source = NULL;
         reshade_hud_attempted = false;
+        user_glsl_hud_attempted = false;
         return;
     }
 
@@ -7962,6 +7966,7 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
 
     reshade_h_last_target = reshade_h_last_source = NULL;
     reshade_hud_attempted = false;
+    user_glsl_hud_attempted = false;
 }
 
 static void draw(CmdRec *r, bool indexed) {
@@ -8048,7 +8053,10 @@ static void draw(CmdRec *r, bool indexed) {
         for (int i = 0; i < pr->fi->ntex && fd.ntex < 16; i++) fd.tex[fd.ntex++] = draw_texture(1, pr->fi, i);
         if (g_fsr_on) vk_fsr_draw(&fd);
         else if (ps1_colour) vk_ps1_draw(&fd);
-        else vk_reshade_hud_protect_draw(&fd);
+        else {
+            vk_reshade_hud_protect_draw(&fd);
+            vk_user_glsl_hud_protect_draw(&fd);
+        }
     }
 
     ms_want_depth = st.ds[0] && st.rt.depth;  // (MSAA, a picture 3D models are drawn into: pass_models)
@@ -8666,6 +8674,17 @@ static const char *user_depth_reason = "not_captured";
 static bool user_depth_msaa_pending;
 static bool user_depth_pre_hud_capture;
 static bool user_shader_uses_depth;
+static VkPipeline user_glsl_hud_pipe;
+static VkRenderPass user_glsl_hud_pipe_rp;
+static VkFormat user_glsl_hud_pipe_format = VK_FORMAT_UNDEFINED;
+static VkShaderModule user_glsl_hud_pipe_shader;
+static TexBackend user_glsl_hud_scratch;
+static VkFramebuffer user_glsl_hud_fb;
+static VkRenderPass user_glsl_hud_fb_rp;
+static VkImageView user_glsl_hud_fb_view;
+static uint32_t user_glsl_hud_fb_width, user_glsl_hud_fb_height;
+static bool user_glsl_hud_applied_this_present;
+static bool user_glsl_hud_skip_post;
 
 // Report only changes, so an active shader does not flood the log every frame. The active attachment set
 // matters more than the largest depth image elsewhere in memory.
@@ -9123,7 +9142,7 @@ static VkShaderModule user_shader_module(void) {
     if (user_shader_key_valid && key == user_shader_file_key) return user_shader;
 
     // Submitted frames may still reference the old pipeline/module. Drain GPU work only for a real shader change.
-    if (user_shader || present_pipes[3]) {
+    if (user_shader || present_pipes[3] || user_glsl_hud_pipe) {
         VkResult idle = vkDeviceWaitIdle(g_vk.dev);
         if (idle != VK_SUCCESS) {
             LOG("[shader] hot reload postponed: vkDeviceWaitIdle returned %d\n", idle);
@@ -9132,6 +9151,11 @@ static VkShaderModule user_shader_module(void) {
         if (present_pipes[3]) vkDestroyPipeline(g_vk.dev, present_pipes[3], NULL);
         present_pipes[3] = VK_NULL_HANDLE;
         present_render_passes[3] = VK_NULL_HANDLE;
+        if (user_glsl_hud_pipe) vkDestroyPipeline(g_vk.dev, user_glsl_hud_pipe, NULL);
+        user_glsl_hud_pipe = VK_NULL_HANDLE;
+        user_glsl_hud_pipe_rp = VK_NULL_HANDLE;
+        user_glsl_hud_pipe_format = VK_FORMAT_UNDEFINED;
+        user_glsl_hud_pipe_shader = VK_NULL_HANDLE;
         if (user_shader) vkDestroyShaderModule(g_vk.dev, user_shader, NULL);
         user_shader = VK_NULL_HANDLE;
         user_shader_uses_depth = false;
@@ -9571,7 +9595,7 @@ void vk_present_depth_resolve(void) {
 }
 
 // kind 0: original SDR picture; 1: colour/PS1 filters; 2: colour/PS1 filters and HDR10 encoding;
-// kind 3: user GLSL on the final game image, including the HUD.
+// kind 3: user GLSL on the final game image (or pre-HUD on H when HUD Protect succeeds).
 static VkPipeline present_pipeline(int kind) {
     VkRenderPass rp = vk_window_pass();
     if (present_render_passes[kind] == rp) return present_pipes[kind];
@@ -9650,6 +9674,424 @@ static VkImageView raw_view(TexBackend *b) {
     return vk_image_view(b, VK_IMAGE_VIEW_TYPE_2D, f, 0, 1, 0, 1, id, VK_IMAGE_ASPECT_COLOR_BIT);
 }
 
+bool vk_window_hdr(void); // HDR output is not a GLSL presentation path.
+
+// The GLSL HUD pass is deliberately separate from ReShade's FX executor. It uses the
+// same learned scene image H and first-HUD-draw gate, but binds the selected user's GLSL
+// module, depth texture and parameter block directly.
+static VkFormat user_glsl_raw_format(VkFormat format) {
+    if (format == VK_FORMAT_R8G8B8A8_SRGB) return VK_FORMAT_R8G8B8A8_UNORM;
+    if (format == VK_FORMAT_B8G8R8A8_SRGB) return VK_FORMAT_B8G8R8A8_UNORM;
+    return format;
+}
+
+static void user_glsl_hud_fallback(const char *reason, uint64_t draw_number) {
+    diag_log_detail("[shader][glsl] HUD Protect fallback to normal presentation: %s (draw %llu)\n",
+                    reason ? reason : "unspecified failure",
+                    (unsigned long long)draw_number);
+}
+
+static void user_glsl_hud_scratch_release(void) {
+    if (user_glsl_hud_fb) vk_defer_framebuffer(user_glsl_hud_fb);
+    user_glsl_hud_fb = VK_NULL_HANDLE;
+    user_glsl_hud_fb_rp = VK_NULL_HANDLE;
+    user_glsl_hud_fb_view = VK_NULL_HANDLE;
+    user_glsl_hud_fb_width = user_glsl_hud_fb_height = 0;
+    if (user_glsl_hud_scratch.image) {
+        vk_views_forget(&user_glsl_hud_scratch);
+        vk_defer_image(user_glsl_hud_scratch.image, user_glsl_hud_scratch.mem);
+    }
+    memset(&user_glsl_hud_scratch, 0, sizeof user_glsl_hud_scratch);
+}
+
+static bool user_glsl_hud_scratch_ensure(VkCommandBuffer cb, const TexBackend *source) {
+    if (!cb || !source || !source->image || !source->width || !source->height) return false;
+    TexBackend *scratch = &user_glsl_hud_scratch;
+    if (scratch->image && (scratch->format != source->format ||
+                           scratch->width != source->width || scratch->height != source->height))
+        user_glsl_hud_scratch_release();
+    if (scratch->image) return true;
+
+    const VkImageUsageFlags required = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (vk_usage_supported(source->format, required) != required ||
+        vk_usage_supported(user_glsl_raw_format(source->format), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) !=
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) {
+        user_glsl_hud_fallback("scene format cannot be rendered to and copied from a GLSL intermediate", 0);
+        return false;
+    }
+    VkImageCreateInfo ci = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = source->format,
+        .extent = {source->width, source->height, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = required,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    };
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkImage image = VK_NULL_HANDLE;
+    VkResult result = vk_create_image(&ci, &image, &allocation);
+    if (result != VK_SUCCESS || !image) {
+        user_glsl_hud_fallback("could not allocate the GLSL intermediate image", 0);
+        return false;
+    }
+    scratch->image = image;
+    scratch->mem = allocation;
+    scratch->format = source->format;
+    scratch->base_type = VK_IMAGE_VIEW_TYPE_2D;
+    scratch->width = source->width;
+    scratch->height = source->height;
+    scratch->depth = scratch->layers = scratch->levels = scratch->samples = 1;
+    scratch->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    scratch->gpu_owned = true;
+    vk_image_init_layout(cb, scratch->image, scratch->aspect);
+    return true;
+}
+
+static VkPipeline user_glsl_hud_pipeline(VkRenderPass rp, VkFormat format) {
+    if (user_glsl_hud_pipe && user_glsl_hud_pipe_rp == rp &&
+        user_glsl_hud_pipe_format == format && user_glsl_hud_pipe_shader == user_shader)
+        return user_glsl_hud_pipe;
+    if (user_glsl_hud_pipe) {
+        VkResult idle = vkDeviceWaitIdle(g_vk.dev);
+        if (idle != VK_SUCCESS) {
+            diag_log_detail("[shader][glsl] pre-HUD pipeline replacement postponed: vkDeviceWaitIdle returned %d\n", idle);
+            return VK_NULL_HANDLE;
+        }
+        vkDestroyPipeline(g_vk.dev, user_glsl_hud_pipe, NULL);
+    }
+    user_glsl_hud_pipe = VK_NULL_HANDLE;
+    user_glsl_hud_pipe_rp = VK_NULL_HANDLE;
+    user_glsl_hud_pipe_format = VK_FORMAT_UNDEFINED;
+    user_glsl_hud_pipe_shader = VK_NULL_HANDLE;
+    if (!present_layout || !user_shader) return VK_NULL_HANDLE;
+
+    VkPipelineShaderStageCreateInfo stages[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT,
+         .module = vk_builtin_shader("present.vert"), .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+         .module = user_shader, .pName = "main"}
+    };
+    VkPipelineVertexInputStateCreateInfo vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+    };
+    VkPipelineInputAssemblyStateCreateInfo ia = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    };
+    VkPipelineViewportStateCreateInfo vs = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount = 1
+    };
+    VkPipelineRasterizationStateCreateInfo rs = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+        .lineWidth = 1.0f
+    };
+    VkPipelineMultisampleStateCreateInfo ms = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT
+    };
+    VkPipelineColorBlendAttachmentState attachment = {
+        .blendEnable = VK_FALSE,
+        .colorWriteMask = 0xF
+    };
+    VkPipelineColorBlendStateCreateInfo blend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &attachment
+    };
+    VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dynamic = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2,
+        .pDynamicStates = dynamic_states
+    };
+    VkPipelineDepthStencilStateCreateInfo depth = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO
+    };
+    VkGraphicsPipelineCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .stageCount = 2,
+        .pStages = stages,
+        .pVertexInputState = &vi,
+        .pInputAssemblyState = &ia,
+        .pViewportState = &vs,
+        .pRasterizationState = &rs,
+        .pMultisampleState = &ms,
+        .pDepthStencilState = &depth,
+        .pColorBlendState = &blend,
+        .pDynamicState = &dynamic,
+        .layout = present_layout,
+        .renderPass = rp
+    };
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkResult result = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &info, NULL, &pipeline);
+    if (result != VK_SUCCESS) {
+        diag_log_detail("[shader][glsl] pre-HUD pipeline creation failed: %d\n", result);
+        return VK_NULL_HANDLE;
+    }
+    user_glsl_hud_pipe = pipeline;
+    user_glsl_hud_pipe_rp = rp;
+    user_glsl_hud_pipe_format = format;
+    user_glsl_hud_pipe_shader = user_shader;
+    return pipeline;
+}
+
+static bool user_glsl_hud_apply_before_draw(NvnTexture *h, uint64_t draw_number) {
+    // End the game's scene pass before sampling H. The first HUD draw will LOAD H again.
+    vk_end_pass();
+    if (h) reshade_force_load_target = h;
+    TexBackend *target = vk_tex(h, true);
+    if (!target || !target->image || target->stand_in ||
+        target->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        !target->width || !target->height) {
+        user_glsl_hud_fallback("tracked scene image H is unavailable", draw_number);
+        return false;
+    }
+    const VkImageUsageFlags source_usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (vk_usage_supported(target->format, source_usage) != source_usage) {
+        user_glsl_hud_fallback("scene image format cannot be sampled and copied back safely", draw_number);
+        return false;
+    }
+    if (target->ms_dirty) vk_ms_resolve(target);
+    VkCommandBuffer cb = vk_cmd();
+    if (!user_glsl_hud_scratch_ensure(cb, target)) {
+        reshade_force_load_target = h;
+        return false;
+    }
+
+    // Create the ordinary present descriptor/pipeline layout once; the HUD pass has its own
+    // render pass and graphics pipeline but shares GLSL's color/depth/parameter bindings.
+    (void)present_pipeline(3);
+    if (!present_layout || !present_set_layout) {
+        user_glsl_hud_fallback("GLSL presentation descriptor layout is unavailable", draw_number);
+        reshade_force_load_target = h;
+        return false;
+    }
+
+    VkImageView input_view = raw_view(target);
+    VkImageView output_view = raw_view(&user_glsl_hud_scratch);
+    if (!input_view || !output_view) {
+        user_glsl_hud_fallback("could not create the scene or intermediate image view", draw_number);
+        reshade_force_load_target = h;
+        return false;
+    }
+    const VkFormat output_format = user_glsl_raw_format(target->format);
+    VkRenderPass rp = render_pass(&output_format, 1, VK_FORMAT_UNDEFINED, 1, 1);
+    if (!rp) {
+        user_glsl_hud_fallback("could not create the intermediate render pass", draw_number);
+        reshade_force_load_target = h;
+        return false;
+    }
+    VkPipeline pipeline = user_glsl_hud_pipeline(rp, output_format);
+    if (!pipeline) {
+        user_glsl_hud_fallback("could not create the custom GLSL HUD pipeline", draw_number);
+        reshade_force_load_target = h;
+        return false;
+    }
+
+    if (!user_glsl_hud_fb || user_glsl_hud_fb_rp != rp ||
+        user_glsl_hud_fb_view != output_view ||
+        user_glsl_hud_fb_width != target->width || user_glsl_hud_fb_height != target->height) {
+        if (user_glsl_hud_fb) vk_defer_framebuffer(user_glsl_hud_fb);
+        user_glsl_hud_fb = VK_NULL_HANDLE;
+        VkFramebufferCreateInfo fb_info = {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .renderPass = rp,
+            .attachmentCount = 1,
+            .pAttachments = &output_view,
+            .width = target->width,
+            .height = target->height,
+            .layers = 1
+        };
+        VkResult fb_result = vkCreateFramebuffer(g_vk.dev, &fb_info, NULL, &user_glsl_hud_fb);
+        if (fb_result != VK_SUCCESS) {
+            user_glsl_hud_fb = VK_NULL_HANDLE;
+            user_glsl_hud_fallback("could not create the intermediate framebuffer", draw_number);
+            reshade_force_load_target = h;
+            return false;
+        }
+        user_glsl_hud_fb_rp = rp;
+        user_glsl_hud_fb_view = output_view;
+        user_glsl_hud_fb_width = target->width;
+        user_glsl_hud_fb_height = target->height;
+    }
+
+    VkImageView depth_view = vk_dummy_view(TEXTYPE_2D);
+    if (user_shader_uses_depth) {
+        extern bool vk_present_depth_capture_pre_hud(NvnTexture *colour);
+        extern void vk_present_depth_resolve(void);
+        extern TexBackend *vk_present_depth_texture(void);
+        extern const char *vk_present_depth_status(void);
+        if (!vk_present_depth_capture_pre_hud(h)) {
+            char reason[160];
+            snprintf(reason, sizeof reason, "pre-HUD scene depth pairing failed: %s",
+                     vk_present_depth_status() ? vk_present_depth_status() : "unknown");
+            user_glsl_hud_fallback(reason, draw_number);
+            reshade_force_load_target = h;
+            return false;
+        }
+        vk_present_depth_resolve();
+        TexBackend *depth_backend = vk_present_depth_texture();
+        if (!depth_backend || !depth_backend->image || depth_backend->stand_in) {
+            user_glsl_hud_fallback("pre-HUD scene depth image is not sampleable", draw_number);
+            reshade_force_load_target = h;
+            return false;
+        }
+        static const VkComponentMapping identity = {0};
+        depth_view = vk_image_view(depth_backend, VK_IMAGE_VIEW_TYPE_2D, depth_backend->format,
+                                   user_depth_level, 1, user_depth_layer, 1,
+                                   identity, VK_IMAGE_ASPECT_DEPTH_BIT);
+        if (!depth_view) {
+            user_glsl_hud_fallback("could not create the pre-HUD scene depth view", draw_number);
+            reshade_force_load_target = h;
+            return false;
+        }
+    }
+
+    VkDescriptorSet set = vk_alloc_set(present_set_layout);
+    if (!set) {
+        user_glsl_hud_fallback("could not allocate the GLSL descriptor set", draw_number);
+        reshade_force_load_target = h;
+        return false;
+    }
+    const bool sharp = !g_fsr_on && g_scaled_3d && config_live_upscale_sharp();
+    VkDescriptorImageInfo images[2] = {
+        {vk_default_sampler(!sharp), input_view, VK_IMAGE_LAYOUT_GENERAL},
+        {vk_default_sampler(false), depth_view, VK_IMAGE_LAYOUT_GENERAL}
+    };
+    VkWriteDescriptorSet writes[3] = {
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 0,
+         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &images[0]},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 1,
+         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &images[1]}
+    };
+    uint32_t write_count = 2;
+    VkDescriptorBufferInfo parameter_buffer = {0};
+    if (vk_user_shader_param_count() > 0) {
+        float values[USER_SHADER_PARAM_MAX][4];
+        vk_user_shader_params_pack(values);
+        uint64_t alignment = g_vk.props.limits.minUniformBufferOffsetAlignment;
+        if (alignment < 16) alignment = 16;
+        VkSpan span = vk_transient(sizeof values, alignment);
+        memcpy(span.ptr, values, sizeof values);
+        parameter_buffer = (VkDescriptorBufferInfo){
+            .buffer = span.buf, .offset = span.off, .range = sizeof values
+        };
+        writes[write_count++] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 2,
+            .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+            .pBufferInfo = &parameter_buffer
+        };
+    }
+    vkUpdateDescriptorSets(g_vk.dev, write_count, writes, 0, NULL);
+
+    VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 0.0f}}};
+    VkRenderPassBeginInfo begin = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = rp,
+        .framebuffer = user_glsl_hud_fb,
+        .renderArea = {{0, 0}, {target->width, target->height}},
+        .clearValueCount = 1,
+        .pClearValues = &clear
+    };
+    vk_full_barrier(cb);
+    vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout, 0, 1, &set, 0, NULL);
+    ss.known &= ~SS_SETS;
+    VkViewport viewport = {0.0f, 0.0f, (float)target->width, (float)target->height, 0.0f, 1.0f};
+    VkRect2D scissor = {{0, 0}, {target->width, target->height}};
+    vkCmdSetViewport(cb, 0, 1, &viewport);
+    vkCmdSetScissor(cb, 0, 1, &scissor);
+    float push[8] = {nvn_window_origin() == 0 ? 1.0f : 0.0f, 0.0f, 0, 0, 0, 0, 1, 1};
+    vkCmdPushConstants(cb, present_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 32, push);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cb);
+    vk_full_barrier(cb);
+
+    VkImageCopy copy = {
+        .srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        .extent = {target->width, target->height, 1}
+    };
+    vkCmdCopyImage(cb, user_glsl_hud_scratch.image, VK_IMAGE_LAYOUT_GENERAL,
+                   target->image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+    vk_full_barrier(cb);
+    // H was overwritten outside the game's scene/MSAA pass. The next HUD draw must LOAD
+    // this filtered scene image rather than restoring an earlier multisample copy.
+    target->ms_valid = false;
+    target->ms_dirty = false;
+    reshade_force_load_target = h;
+    user_glsl_hud_applied_this_present = true;
+    diag_log_detail("[shader][glsl] HUD Protect applied before HUD (%ux%u, draw %llu, depth=%s)\n",
+                    target->width, target->height, (unsigned long long)draw_number,
+                    user_shader_uses_depth ? "paired" : "not-required");
+    return true;
+}
+
+static void vk_user_glsl_hud_protect_draw(const FsrDraw *draw) {
+    if (!draw || !draw->color0 || !config_live_reshade_hud_protect() ||
+        g_fsr_on || vk_ps1_on(PS1_COLOUR) || vk_window_hdr() ||
+        !user_shader || user_glsl_hud_attempted || !reshade_h_known)
+        return;
+
+    if (reshade_h_known->width != reshade_h_known_width ||
+        reshade_h_known->height != reshade_h_known_height ||
+        reshade_h_known->format != reshade_h_known_nvn_format ||
+        !reshade_h_known->backend ||
+        ((TexBackend *)reshade_h_known->backend)->format != reshade_h_known_vk_format) {
+        user_glsl_hud_fallback("tracked scene image H dimensions or format changed", 0);
+        reshade_h_known = NULL;
+        reshade_h_known_width = reshade_h_known_height = reshade_h_known_nvn_format = 0;
+        reshade_h_known_vk_format = VK_FORMAT_UNDEFINED;
+        return;
+    }
+    if (draw->color0 != reshade_h_known) return;
+
+    bool post = draw->count <= 6;
+    bool reads_rt = false, reads_picture = false;
+    for (int i = 0; i < draw->ntex; ++i) {
+        NvnTexture *texture = draw->tex[i];
+        if (texture == reshade_h_known) {
+            reads_picture = true;
+            continue;
+        }
+        if (!reshade_hud_is_rt(texture)) continue;
+        reads_rt = true;
+        reads_picture |= reshade_hud_picture_sized(texture);
+    }
+    if (post && reads_rt) return;
+    const bool depth_tested = draw->depth_test && draw->depth &&
+        draw->depth->width == g_render_size[0] && draw->depth->height == g_render_size[1];
+    if (depth_tested || reads_picture) return;
+
+    user_glsl_hud_attempted = true;
+    const uint64_t draw_number = stat_draws + 1;
+    diag_log_detail("[shader][glsl] first HUD draw candidate frame=%llu draw=%llu H=%ux%u vertices=%u\n",
+                    (unsigned long long)(g_present_count + 1),
+                    (unsigned long long)draw_number,
+                    reshade_h_known->width, reshade_h_known->height, draw->count);
+    (void)user_glsl_hud_apply_before_draw(reshade_h_known, draw_number);
+}
+
+// A successful pre-HUD pass suppresses normal presentation GLSL for this game frame,
+// including additional frame-generation draws derived from the same frame.
+bool vk_user_glsl_hud_pre_present_consume(void) {
+    const bool applied = user_glsl_hud_applied_this_present;
+    user_glsl_hud_applied_this_present = false;
+    user_glsl_hud_skip_post = applied;
+    return applied;
+}
+
 // Inside the window image's render pass (device.c): the game image into (vx, vy, vw, vh).
 bool vk_window_hdr(void);         // (device.c) the window image is HDR10
 float vk_window_hdr_peak(void);   // (device.c) the screen's peak in nits; 0: not known
@@ -9668,7 +10110,7 @@ void vk_present_draw(VkCommandBuffer cb, TexBackend *b, float vx, float vy, floa
     const int stock_kind = hdr ? 2 : reshade_output || (colour_neutral(&colour) && !ps1) ? 0 : 1;
     int kind = stock_kind;
     VkPipeline p = VK_NULL_HANDLE;
-    if (!hdr && user_shader_module()) {
+    if (!hdr && !user_glsl_hud_skip_post && user_shader_module()) {
         kind = 3;
         p = present_pipeline(kind);
     }

@@ -4326,8 +4326,8 @@ MENU_ENTRY("graphics", 37, rows_graphics_37, reset_graphics_37);
 void rows_graphics_38(std::vector<Row> &r) {
     add_bool(r, "hud.protect", "HUD Protect", &s.draft.reshade_hud_protect, ini("ReShadeHUDProtect"));
     r.back().help = en_es(
-        "Currently protects ReShade techniques, including scene-depth effects, by running them before the game draws its HUD. GLSL support is not implemented yet. FSR and the PS1 colour filter must be off. If ReShade execution starts but its output copy fails, that frame is not replayed at present to avoid advancing temporal effects twice.",
-        "Actualmente protege los efectos ReShade, incluidos los que usan la profundidad de la escena, ejecutándolos antes de que el juego dibuje su HUD. La compatibilidad con GLSL aún no está implementada. FSR y el filtro de color PS1 deben estar desactivados. Si la ejecución de ReShade comienza pero falla la copia del resultado, ese fotograma no se vuelve a ejecutar en la presentación para evitar avanzar dos veces los efectos temporales.");
+        "Protects custom GLSL and ReShade by applying scene effects before the first HUD draw when the scene/HUD boundary is detected. FSR and the PS1 colour filter must be off. If the GLSL pre-HUD pass cannot be prepared, GLSL keeps its normal presentation fallback; ReShade retains its existing execution fail-safe.",
+        "Protege los efectos GLSL personalizados y ReShade aplicándolos antes del primer dibujo del HUD cuando se detecta el límite entre la escena y el HUD. FSR y el filtro de color PS1 deben estar desactivados. Si no se puede preparar el pase GLSL previo al HUD, GLSL conserva su presentación normal como alternativa; ReShade mantiene su mecanismo de seguridad de ejecución existente.");
 }
 void reset_graphics_38() { s.draft.reshade_hud_protect = config_defaults().reshade_hud_protect; }
 MENU_ENTRY("graphics", 38, rows_graphics_38, reset_graphics_38);
