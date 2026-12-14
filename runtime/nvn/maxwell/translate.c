@@ -1926,7 +1926,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     if (alpha_func)
         sp(&s, "layout(std140, set = %d, binding = %d) uniform AlphaRef { vec4 alpha_ref; };\n", set, ALPHA_REF_BUFFER_INDEX);
     // Per-draw opacity is a push constant: no added descriptor and no pipeline variant per slider value.
-    bool hud_alpha_output = stage == STAGE_FRAGMENT && (c->omap_target & 0xF) && (!key || key->rt_kind[0] == 0);
+    bool hud_alpha_output = stage == STAGE_FRAGMENT && (c->omap_target & 0x8) && (!key || key->rt_kind[0] == 0);
     if (hud_alpha_output)
         sp(&s, "layout(push_constant) uniform HudOpacity { float hud_opacity; };\n");
     for (int i = 0; i < info->ntex; i++) {
@@ -2033,12 +2033,8 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             else
                 sp(&s, "  if (!(%s)) discard;\n", pass[alpha_func]);
         }
-        if (hud_alpha_output) {
-            if (c->omap_target & 0x8)
-                sp(&s, "  if (hud_opacity < 0.9999f) c0.a *= hud_opacity;\n");
-            else
-                sp(&s, "  if (hud_opacity < 0.9999f) c0.a = hud_opacity;\n");
-        }
+        if (hud_alpha_output)
+            sp(&s, "  if (hud_opacity < 0.9999f) c0.a *= hud_opacity;\n");
         if (c->omap_depth) {
             if (c->reg_used[r + 1]) sp(&s, "  gl_FragDepth = as_f(r%d);\n", r + 1);
             else sp(&s, "  gl_FragDepth = gl_FragCoord.z;\n");
@@ -2047,7 +2043,7 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
     sp(&s, "}\n");
     info->msl = s.buf;
     info->attr_mask = c->in_attr_mask;
-    info->out_mask = stage == STAGE_FRAGMENT ? (c->omap_target | (hud_alpha_output ? 0x8u : 0u)) : c->out_attr_mask;
+    info->out_mask = stage == STAGE_FRAGMENT ? c->omap_target : c->out_attr_mask;
     free(c->body.buf);
     free(c);
     return info;
