@@ -7979,9 +7979,7 @@ void draw_thanks(float a, bool live, bool armed) {
         y += f;
     }
     y += gap * 2.5f;
-    // Continue: a plate as the menu's and the touch controls' buttons (dark, a bronze edge, a gold rule inside, gold
-    // studs), dim until it takes answers, lit under the mouse pointer or a finger
-    // (1.1: the answers side by side, the first at the left; a key or a controller lights the one it picked)
+    // Continue: a plate as the menu's and the touch controls' buttons, lit under the mouse pointer or a finger.
     const float row_w = bw * answers.size() + gap * 2 * (answers.size() - 1);
     for (size_t i = 0; i < answers.size(); i++) {
     go = answers[i];
