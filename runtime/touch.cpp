@@ -5505,7 +5505,7 @@ void draw_pictures(ImDrawList *dl, ImFont *font, const State &s, float w, float 
 }
 
 // Flat glass panels and row-like controls, matching the Hunter settings menu.
-void editor_panel_frame(ImDrawList *dl, const Rect &panel, float u, bool picked) {
+void editor_panel_frame(ImDrawList *dl, const Rect &panel, float u, bool picked, float second_rule = .345f) {
     const float radius = std::max(5.0f, .012f * u);
     dl->AddRectFilled(ImVec2(panel.x0, panel.y0), ImVec2(panel.x1, panel.y1),
                       IM_COL32(8, 10, 13, 226), radius);
@@ -5515,8 +5515,8 @@ void editor_panel_frame(ImDrawList *dl, const Rect &panel, float u, bool picked)
     dl->AddRectFilled(ImVec2(panel.x0 + radius, panel.y0 + .105f * u),
                       ImVec2(panel.x1 - radius, panel.y0 + .107f * u),
                       IM_COL32(108, 114, 122, 150));
-    dl->AddRectFilled(ImVec2(panel.x0 + radius, panel.y0 + .345f * u),
-                      ImVec2(panel.x1 - radius, panel.y0 + .347f * u),
+    dl->AddRectFilled(ImVec2(panel.x0 + radius, panel.y0 + second_rule * u),
+                      ImVec2(panel.x1 - radius, panel.y0 + (second_rule + .002f) * u),
                       IM_COL32(108, 114, 122, 130));
 }
 
@@ -5684,7 +5684,6 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     }
     int part = s.sel >= ZONE_SEL ? s.sel - ZONE_SEL : -1;
     int ctl = s.sel >= 0 && s.sel < C_COUNT ? s.sel : -1;
-    const float line = std::max(1.0f, .0015f * u);
     const bool picked = s.sel == SEL_PANEL;
     editor_panel_frame(dl, panel, u, picked);
     Rect grips[2];
@@ -5820,7 +5819,7 @@ void draw_hud_editor(ImDrawList *dl, ImFont *font, const State &s, float w, floa
         text_center(dl, font, fs, ImVec2((f.x0 + f.x1) * .5f, f.y1 + fs * .8f > h ? f.y0 - fs * .8f : f.y1 + fs * .8f), sel ? GLOW : INK, T("FPS counter"), w);
     }
     const float mid = (panel.x0 + panel.x1) * .5f;
-    editor_panel_frame(dl, panel, h, false);
+    editor_panel_frame(dl, panel, h, false, .245f);
     const char *say = T(part >= 0 && hud[part].hidden ? "This HUD part is hidden; Show brings it back"
                         : part >= 0                   ? "Drag the selected HUD part to move it; pinch or use - / + to resize it"
                                                       : "Tap a HUD part to select it, then drag it to move it");
