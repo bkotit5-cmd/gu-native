@@ -3716,8 +3716,10 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
     }
     p->set_layout[0] = vk_set_layout(binds, p->nbinds, 0, s0);
     if (nsets > 1) p->set_layout[1] = vk_set_layout(binds, p->nbinds, 1, s1);
+    VkPushConstantRange hud_alpha_range = {VK_SHADER_STAGE_FRAGMENT_BIT, HUD_ALPHA_PUSH_OFFSET, sizeof(float)};
     VkPipelineLayoutCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = (uint32_t)nsets,
-                                     .pSetLayouts = p->set_layout};
+                                     .pSetLayouts = p->set_layout, .pushConstantRangeCount = 1,
+                                     .pPushConstantRanges = &hud_alpha_range};
     VkPipelineLayout l;
     VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &l));
     return l;
@@ -4019,7 +4021,7 @@ typedef struct {
 static FILE *progcache_f, *progsrc_f;
 static bool progcache_on;
 typedef struct { char magic[8]; uint64_t stamp; } CacheHeader;
-#define CACHE_FORMAT 1  // bump when what a programs.bin / pipelines.bin record means changes here (ProgRec, PipeKey)
+#define CACHE_FORMAT 2  // HUD-opacity fragment output and push-constant pipeline layout
 static void pipecache_init(const CacheHeader *hdr);
 static void plist_load(void);
 static void plist_export_finish(void);
@@ -5058,6 +5060,8 @@ static VkDescriptorBufferInfo zero_ubo(uint64_t size) {
 
 // Constant buffer k of a stage: 0 the driver's (storage buffer table, compute group counts), 1 the compiler constants
 // stored after the shader code, 3.. the game's bound uniform buffers. Copied into transient memory.
+static float draw_hud_alpha = 1.0f;
+
 static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32_t gx, uint32_t gy, uint32_t gz) {
     if (k == 0 && perf.drvtab && stage != 5) {  // (MHGU_PERF_DRVTAB: the same bytes as below, the 2 KB zeroed only for a new copy)
         uint32_t tab[64];  // (the storage buffer table: 16 entries of {address, 0, size, 0})
@@ -5544,7 +5548,8 @@ static VkDescriptorBufferInfo cbuf_info(int stage, ShaderInfo *si, int k, uint32
                             st.scissor[0][1], st.scissor[0][2], st.scissor[0][3], part >= 0 ? " part " : "", part >= 0 ? HUD_KEY[part] : "",
                             part >= 0 && part_nearest ? " (nearest)" : "", hud_hidden ? " hidden" : "");
                 }
-                if (!hud_moves && !part_custom) {  // (the touch layer told; the piece, its scissor and its matrix stay the game's)
+                draw_hud_alpha = part >= 0 ? fmaxf(0.05f, fminf(1.0f, g_hud_alpha[prof][part])) : 1.0f;
+                if (!hud_moves && !part_custom && draw_hud_alpha >= 0.9999f) {  // (no touch transform or HUD opacity change)
                     ui_relax_scissor = false;
                     return ubo_span(guest_copy(r.addr, size), size);
                 }
@@ -8161,11 +8166,16 @@ static void draw(CmdRec *r, bool indexed) {
     int nd = pr->ndyn[0] + pr->ndyn[1];
     ps1_level = ps1_world() ? ps1_bias() : 0;  // (pixelated textures: texture_info)
     ps1_cutout = ps1_level && (af || st.ms[0xC] || pr->fi->uses_discard);  // (see ps1_level)
-    VkDescriptorSet sets[2] = {stage_set(pr->nbinds, pr->binds, pr->set_layout[0], 0, 0, pr->vi, 0, 0, 0, pr->dyn_mask[0], doff),
-                               stage_set(pr->nbinds, pr->binds, pr->set_layout[1], 1, 1, pr->fi, 0, 0, 0, pr->dyn_mask[1],
-                                         doff + pr->ndyn[0])};
+    draw_hud_alpha = 1.0f;
+    VkDescriptorSet sets[2];
+    sets[0] = stage_set(pr->nbinds, pr->binds, pr->set_layout[0], 0, 0, pr->vi, 0, 0, 0, pr->dyn_mask[0], doff);
+    sets[1] = stage_set(pr->nbinds, pr->binds, pr->set_layout[1], 1, 1, pr->fi, 0, 0, 0, pr->dyn_mask[1],
+                        doff + pr->ndyn[0]);
     tex_bind_trace_draw(pr, &k, mode, (uint32_t)r->x[2], indexed);
     ps1_level = 0;
+    if ((pr->fi->out_mask & 0xF) && pr->fkey.rt_kind[0] == 0)
+        vkCmdPushConstants(cb, pr->layout, VK_SHADER_STAGE_FRAGMENT_BIT, HUD_ALPHA_PUSH_OFFSET, sizeof draw_hud_alpha,
+                           &draw_hud_alpha);
     if (ss_need(SS_SETS, ss.sets_layout == pr->layout && !memcmp(ss.sets, sets, sizeof sets) &&  // (the same ones: kept)
                              (!nd || !memcmp(ss.doff, doff, (size_t)nd * sizeof *doff)))) {
         ss.sets_layout = pr->layout, memcpy(ss.sets, sets, sizeof sets);
