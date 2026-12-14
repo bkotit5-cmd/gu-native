@@ -100,9 +100,10 @@ GuestFn dispatch_lookup(uint32_t addr);
 uint32_t dispatch_function_at(uint32_t addr, uint32_t *next);
 // From now on run the function at entry (its code: [entry, end)) in the interpreter, which reads the code in guest
 // memory: for code changed while the game runs (cheats, runtime/cheats.c), which the recompiled function would not
-// see. Calls that are already running finish in the recompiled code. 1: done, 0: it already was, -1: no function
-// there, or too many.
+// see. Calls already running finish in recompiled code. 1: done, 0: already interpreted, -1: no function or full
+// (8192 functions; the runtime logs the first refusal).
 int dispatch_interpret(uint32_t entry, uint32_t end);
+int dispatch_interpreted_count(void);
 // A jump to pc, inside a function of the game's code but not at its entry (a mod's or a cheat's code jumping back into
 // code it did not change, a jump table it changed): that function runs in the interpreter from now on (dispatch_interpret),
 // which can start anywhere in it. true: pc is interpreted code now; false: it is in none of the game's functions.
