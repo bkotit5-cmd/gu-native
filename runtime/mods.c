@@ -485,7 +485,8 @@ static bool movesync_manifest_ensure(char *path, size_t size) {
         "# Forge .nro files are resolved to the effective loaded plugin after RomFS overrides.\n"
         "# Every player must select the same content and use the same mod versions/load order.\n",
         f);
-    bool ok = !ferror(f) && fclose(f) == 0;
+    bool ok = !ferror(f);
+    if (fclose(f) != 0) ok = false;
     if (!ok) {
         LOG("[movesync] could not finish writing %s\n", path);
         return false;
