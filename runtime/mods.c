@@ -579,6 +579,7 @@ static bool movesync_manifest_read(const char *manifest, int *count) {
 static bool movesync_is_forge_plugin_rel(const char *rel) {
     static const char prefix[] = "nativeNX/plugins/";
     for (const char *p = rel; *p; p++) {
+        if (p != rel && p[-1] != '/') continue;
         if (strncasecmp(p, prefix, sizeof prefix - 1)) continue;
         const char *name = p + sizeof prefix - 1;
         if (!*name || strchr(name, '/')) return false;
@@ -690,10 +691,10 @@ static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, i
 
 static bool movesync_hash_selection(Sha256 *hash, const char *path, const char *rel,
                                     int *files, uint64_t *bytes, int *plugins) {
-    if (movesync_is_forge_plugin_rel(rel))
-        return movesync_hash_effective_plugin(hash, rel, files, bytes, plugins);
     struct stat st;
     if (stat(path, &st)) return false;
+    if (movesync_is_forge_plugin_rel(rel))
+        return S_ISREG(st.st_mode) && movesync_hash_effective_plugin(hash, rel, files, bytes, plugins);
     if (S_ISDIR(st.st_mode))
         return movesync_hash_tree(hash, path, rel, 0, files, bytes, plugins);
     if (S_ISREG(st.st_mode))
