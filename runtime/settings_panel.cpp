@@ -1007,6 +1007,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(ldn_port);
     SAME(sync_small_monsters);
     SAME(lag_compensation);
+    SAME(part_sync);
     SAME(bonus_content);
     SAME(flex_cancel);
     SAME(play_with_mhxx);
@@ -1016,6 +1017,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
     SAME(detailed_log);
     SAME(performance_monitor);
+    SAME(partsync_log);
     SAME(movesync_log);
     SAME(movesync_enabled);
     SAME(village_in_hub);
@@ -4942,6 +4944,9 @@ MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
     mhxx_off_note(r);
     add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
+    r.back().help = tr("Shares locally confirmed hunter hits with the monster owner in native Local Play. This is independent of Part Sync.");
+    add_bool(r, "partsync", "Part Sync", &s.draft.part_sync, ini("PartSync"));
+    r.back().help = tr("Synchronizes large-monster part breaks immediately in native Local Play. This is independent of Lag Compensation; crossplay keeps the original game's behavior. Applies when saved; no restart required.");
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
     r.back().enabled = !mhxx_on();
     add_bool(r, "village", "Village quests in Hub", &s.draft.village_in_hub, ini("VillageQuestsInHub"));
@@ -4951,6 +4956,7 @@ void reset_multiplayer_hub_10() {
     Config f = config_defaults();
     s.draft.sync_small_monsters = f.sync_small_monsters;
     s.draft.lag_compensation = f.lag_compensation;
+    s.draft.part_sync = f.part_sync;
     s.draft.village_in_hub = f.village_in_hub;
 }
 MENU_ENTRY("multiplayer/hub", 10, rows_multiplayer_hub_10, reset_multiplayer_hub_10);
@@ -5194,6 +5200,8 @@ void rows_system_game_10(std::vector<Row> &r) {
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
     add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
     r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. With Detailed Log off, it writes a summary every 30 seconds and thermal data every 60 seconds. When Detailed Log is on, its richer renderer diagnostics take precedence. It does not enable per-frame hitch tracing.");
+    add_bool(r, "log.partsync", "PartSync log", &s.draft.partsync_log, ini("PartSyncLog"));
+    r.back().help = tr("Records PartSync send, receive, apply and packet-drop events for large-monster part breaks. Independent of Detailed Log; enable this while testing Part Sync in native Local Play. It does not log every frame.");
     add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
     r.back().help = tr("Records peer compatibility fingerprints, local motion capture, outgoing/received packets, action-state waits, remote motion applications and failures. Enable this only while diagnosing moveset synchronization.");
     add_bool(r, "movesync.enabled", "Move Sync", &s.draft.movesync_enabled, ini("MoveSync"));
