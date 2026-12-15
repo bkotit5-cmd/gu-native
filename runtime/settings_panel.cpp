@@ -7223,7 +7223,7 @@ void commands(const Config &before) {
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
             focus(current_page() == "shader" ? "save" : "reset");
     }
-    if (dirty())
+    if (dirty() && (!equal(before, s.draft) || mods_dirty() || cheats_dirty() || movesync_mods_dirty()))
         s.saved_notice = false;
     if (ui_action_failed())
         s.error = tr("Restart failed. The game is still running.");
