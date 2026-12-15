@@ -5528,17 +5528,27 @@ bool save() {
     }
     remember_typed(s.draft, s.saved);
     char error[512];
+    const bool mods_changed = mods_dirty();
     if (!config_save(&s.draft, error, sizeof error)) {
         s.error = settings_text(s.draft.language, error);
         return false;
     }
     crossplay_saved(s.saved, s.draft);  // (a room or server no longer used is left)
-    if (mods_dirty()) {
+    if (mods_changed) {
         if (!mods_save_order(mods.draft.data(), (int)mods.draft.size(), error, sizeof error)) {
             s.error = settings_text(s.draft.language, error);
             return false;
         }
         mods.saved = mods.draft;
+    }
+    // Rewrite the one central manifest when its selection changes or when a mod is enabled/disabled.
+    // Disabled folders are omitted so the runtime never receives a stale selection for an unloaded mod.
+    if (movesync_mods_dirty() || mods_changed) {
+        if (!save_movesync_mods(error, sizeof error)) {
+            s.error = settings_text(s.draft.language, error);
+            return false;
+        }
+        movesync_mods.saved = movesync_mods.draft;
     }
     if (cheats_dirty()) {
         std::unique_ptr<bool[]> on(new bool[cheat_tab.draft.size() + 1]);
