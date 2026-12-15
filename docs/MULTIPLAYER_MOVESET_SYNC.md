@@ -24,7 +24,9 @@ Move Sync uses one central allowlist:
 
 This file is placed directly in the mods/ folder, beside the individual mod folders. It is created automatically the first time Move Sync initializes. **Do not create a movesync.txt inside each mod folder.**
 
-Each non-comment line is a path relative to the mods/ folder. The first path component must be the exact name of an enabled mod folder on that device; it is used only to locate the local folder and is **not included in the fingerprint**. The remaining relative paths and the selected file bytes are fingerprinted. Therefore, Player 1 and Player 2 may use different local mod-folder names while still matching. A selected directory includes all files below it, recursively. Use specific motion-related paths to avoid including unrelated HUD, texture, or quality-of-life content.
+You can manage whole-folder selections in **System > This menu > Move Sync mods**. The page lists installed mod folders; turn on only the enabled mods whose contents affect hunter moves or animations, then press the menu's Save command. The selection is written to the single central `mods/movesync.txt`. The page does not guess which mods affect moves: the player chooses them manually. A whole-folder selection includes all files below it, recursively, so unrelated HUD, texture, or quality-of-life files can also cause a mismatch.
+
+For advanced motion-specific selection, `mods/movesync.txt` can still be edited manually with paths relative to the mods/ folder. The first path component must be the exact name of an enabled mod folder on that device; it is used only to locate the local folder and is **not included in the fingerprint**. The remaining relative paths and selected file bytes are fingerprinted. Therefore, Player 1 and Player 2 may use different local mod-folder names while still matching.
 
 Example:
 
@@ -47,7 +49,7 @@ Both players must use:
 - Identical bytes for the selected files.
 - The same relative load order among the selected mod folders. Folder names themselves do not need to match. If another mod overrides a selected motion asset, select the winning copy too.
 
-After changing mods/movesync.txt, changing selected assets, or changing the selected mod load order, restart the game on both devices so the fingerprint is rebuilt. A missing/invalid selected path, unloaded selected plugin, unreadable file, or scan-limit failure disables visual synchronization rather than accepting a partial fingerprint.
+After changing the Move Sync selection in the menu, editing mods/movesync.txt, changing selected assets, or changing the selected mod load order, press Save and restart the game on both devices so the fingerprint is rebuilt. A missing/invalid selected path, unloaded selected plugin, unreadable file, or scan-limit failure disables visual synchronization rather than accepting a partial fingerprint.
 
 The scan is limited to 8,192 files and 512 MiB per selected component, with an aggregate cap of 16,384 files and 768 MiB. Motion events are retransmitted for at most 500 ms, and queued events expire after 750 ms.
 
