@@ -483,7 +483,9 @@ static bool movesync_manifest_ensure(char *path, size_t size) {
         "# MyMoveset/romfs/nativeNX/plugins/my_moveset.nro\n"
         "# You can also select a whole mod folder, but that may include unrelated assets.\n"
         "# Forge .nro files are resolved to the effective loaded plugin after RomFS overrides.\n"
-        "# Every player must select the same content and use the same mod versions/load order.\n",
+        "# The first folder name is only a local lookup and is excluded from the fingerprint.\n"
+        "# Folder names may differ between players if selected contents and relative paths match.\n"
+        "# Keep the same relative load order for selected mod folders on every player.\n",
         f);
     bool ok = !ferror(f);
     if (fclose(f) != 0) ok = false;
@@ -776,7 +778,11 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
         sha256_init(&one);
         int files = 0, plugins = 0;
         uint64_t bytes = 0;
-        if (!movesync_hash_selection(&one, path, selection->path, &files, &bytes, &plugins)) {
+        // The first component is this device's local mod-folder name. Resolve the selected path
+        // with it, but hash only paths relative to that folder so peer folder names may differ.
+        const char *asset_rel = strchr(selection->path, '/');
+        asset_rel = asset_rel ? asset_rel + 1 : "";
+        if (!movesync_hash_selection(&one, path, asset_rel, &files, &bytes, &plugins)) {
             LOG("[movesync] cannot fingerprint selected path %s (missing/unreadable asset, unloaded plugin, or scan limit); visual synchronization disabled\n",
                 selection->path);
             return false;
