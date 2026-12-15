@@ -24,7 +24,7 @@ void mods_make_dir(void);  // creates an empty mods/ (standalone: shows players 
 int mods_romfs_layers(const char **out, int max);  // host folders to layer over the RomFS, in order
 void mods_patch_module(struct Module *m, const uint8_t build_id[32]);  // exefs patches for a loaded module
 void mods_patch_code(void);  // then the patches of main's and sdk's code: once the dispatch tables are set up
-// Stable fingerprint of the paths explicitly selected in the single mods/movesync.txt allowlist.
+// Stable fingerprint of manually selected mod contents/relative paths; local mod-folder names are ignored.
 bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details);
 void mods_movesync_fingerprint_log(void);  // emits the cached component breakdown when MoveSync Log is enabled later
 // Bytes of a mod's whole module that differ from the game's (loader.c), applied as a patch; counts: data, code, outside
