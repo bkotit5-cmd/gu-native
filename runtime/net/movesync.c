@@ -18,7 +18,7 @@
 #define PL_ACT_ST 0x2506u
 #define PL_ACT_NO 0x250au
 #define MOTION_MAGIC "MHMS"
-#define MOTION_VERSION 3u
+#define MOTION_VERSION 4u  // v4 fingerprints ignore each peer's local mod-folder name
 #define HELLO_NS 1000000000ull
 #define PEER_TIMEOUT_NS 4000000000ull
 #define MOTION_SEND_NS 50000000ull
