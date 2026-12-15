@@ -95,6 +95,7 @@ static void boot(const char *root) {
     movelog_init();  // (debug, MHGU_LOG_MOVES: runtime/hle/movelog.c)
     quickhunt_init();  // (debug, MHGU_QUICKHUNT: runtime/hle/quickhunt.c)
     hitsync_init();  // (multiplayer: locally confirmed hits and lag-compensation integrity: runtime/net/hitsync.c)
+    partsync_init();  // (multiplayer: immediate large-monster part-break sync: runtime/net/partsync.c)
     movesync_init();  // (multiplayer: custom motion state for peers with identical move-affecting mods)
     xpia_init();     // MHGU <-> MHXX crossplay backend
     { void texslots_init(void); texslots_init(); }  // lock NVN descriptor allocation/free and preserve live slots
