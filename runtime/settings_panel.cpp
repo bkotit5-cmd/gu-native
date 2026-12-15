@@ -857,7 +857,7 @@ bool movesync_entry_valid(const std::string &entry) {
     std::string part;
     for (size_t i = 0; i <= entry.size(); ++i) {
         char ch = i < entry.size() ? entry[i] : '/';
-        if (ch == '\\\\') ch = '/';
+        if (ch == '\\') ch = '/';
         if (ch == '/') {
             if (part.empty() || part == "." || part == "..") return false;
             part.clear();
@@ -902,13 +902,14 @@ void load_movesync_mods() {
                 (unsigned char)line[1] == 0xbb && (unsigned char)line[2] == 0xbf)
                 memmove(line, line + 3, len - 2);
             first = false;
-            line[strcspn(line, "\\r\\n")] = 0;
+            line[strcspn(line, "\r\n")] = 0;
             char *entry = line;
             while (*entry && isspace((unsigned char)*entry)) entry++;
             size_t n = strlen(entry);
             while (n && isspace((unsigned char)entry[n - 1])) entry[--n] = 0;
             if (!n || *entry == '#' || *entry == ';') continue;
             std::string value(entry);
+            std::replace(value.begin(), value.end(), '\\', '/');
             if (!movesync_entry_valid(value)) continue;
             if (std::find(movesync_mods.draft.begin(), movesync_mods.draft.end(), value) ==
                 movesync_mods.draft.end())
@@ -957,10 +958,10 @@ bool save_movesync_mods(char *error, size_t error_size) {
         snprintf(error, error_size, "Cannot write %s.", path);
         return false;
     }
-    fputs("# Move Sync manual selection; one enabled mod folder or relative subpath per line.\\n"
-          "# Folder names are local to this device and are not part of the fingerprint.\\n", f);
+    fputs("# Move Sync manual selection; one enabled mod folder or relative subpath per line.\n"
+          "# Folder names are local to this device and are not part of the fingerprint.\n", f);
     for (const std::string &entry : entries)
-        fprintf(f, "%s\\n", entry.c_str());
+        fprintf(f, "%s\n", entry.c_str());
     bool ok = !ferror(f);
     if (fclose(f) != 0) ok = false;
     if (!ok) {
