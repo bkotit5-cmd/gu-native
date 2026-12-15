@@ -17,6 +17,8 @@
 #include <string.h>
 
 #include "../hle.h"
+#include "../config.h"
+#include "../diag.h"
 #include "net.h"
 
 // Game data (main, v1.4.0; runtime addresses)
@@ -46,7 +48,8 @@ typedef struct {
     uint16_t pack[N_PARTS + N_SEVER];  // as netEmAction: dmPack[8] and spPack[2]
 } Msg;
 
-static bool g_off, g_log;
+static bool g_off, g_log_override_set, g_log_override;
+static bool g_was_active;
 static uint32_t g_buf;            // guest copy of a pack for VT_PARTS
 static uint16_t g_seq;
 
@@ -60,8 +63,17 @@ static volatile int g_nin;
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 
+static bool partsync_log_enabled(void) {
+    return g_log_override_set ? g_log_override : config_live_part_sync_log() != 0;
+}
+
+#define PARTSYNC_LOG(...) do { \
+    if (diag_detailed_log_enabled()) diag_log_detail(__VA_ARGS__); \
+    else if (partsync_log_enabled()) LOG(__VA_ARGS__); \
+} while (0)
+
 // Like HitSync, PartSync is intentionally limited to the port's native Local Play transport.
-static bool active(void) { return !g_off && ldn_net_up() && !ldn_crossplay(); }
+static bool active(void) { return !g_off && config_live_part_sync() && ldn_net_up() && !ldn_crossplay(); }
 
 static int local_slot(void) {
     uint32_t mem = LD32(G_MEMBER);
@@ -116,9 +128,8 @@ static void check_breaks(uint32_t en, uint32_t info, uint16_t id) {
     pack_parts(en, info, m.pack);
     ldn_send_aux(&m, sizeof m);
 
-    if (g_log)
-        LOG("[partsync] %u sent: monster %u, breaks %u %u %u %u %u %u %u %u\n",
-            m.seq, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
+    PARTSYNC_LOG("[partsync] %u sent: monster %u, breaks %u %u %u %u %u %u %u %u\n",
+                 m.seq, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
 }
 
 // A game that does not own the monster: apply a waiting pack through the monster's own break function.
@@ -133,9 +144,8 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
         if (!g_in[i].used) continue;
         if (now - g_in[i].at > STALE_NS) {
             g_in[i].used = false;
-            if (g_log)
-                LOG("[partsync] %u from slot %u dropped: monster %u not in this zone\n",
-                    g_in[i].m.seq, g_in[i].m.slot, g_in[i].m.id);
+            PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u not in this zone\n",
+                         g_in[i].m.seq, g_in[i].m.slot, g_in[i].m.id);
             continue;
         }
         if (g_in[i].m.id == id) {
@@ -152,9 +162,8 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
 
     uint8_t owner = LD8(en + EN_OWNER);
     if (owner < 4 && owner != m.slot) {
-        if (g_log)
-            LOG("[partsync] %u from slot %u dropped: monster %u is run by slot %u\n",
-                m.seq, m.slot, id, owner);
+        PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u is run by slot %u\n",
+                     m.seq, m.slot, id, owner);
         return;
     }
 
@@ -162,16 +171,15 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     for (int p = 0; p < N_PARTS; p++)
         more |= (m.pack[p] >> 12) > LD8(rec(info, p));
     if (!more) {
-        if (g_log) LOG("[partsync] %u from slot %u: monster %u already has these breaks\n", m.seq, m.slot, id);
+        PARTSYNC_LOG("[partsync] %u from slot %u: monster %u already has these breaks\n", m.seq, m.slot, id);
         return;
     }
 
     uint32_t vt = LD32(en);
     uint32_t fn = vt >= 0x200000u && !(vt & 3u) ? LD32(vt + VT_PARTS) : 0;
     if (!fn) {
-        if (g_log)
-            LOG("[partsync] %u from slot %u dropped: monster %u has no part vtable (%08x)\n",
-                m.seq, m.slot, id, vt);
+        PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u has no part vtable (%08x)\n",
+                     m.seq, m.slot, id, vt);
         return;
     }
 
@@ -185,12 +193,10 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     memcpy(c->r, saved, sizeof saved);
     c->v = v;
 
-    if (g_log) {
-        uint8_t n[N_PARTS];
-        for (int p = 0; p < N_PARTS; p++) n[p] = LD8(rec(info, p));
-        LOG("[partsync] %u from slot %u applied: monster %u, breaks now %u %u %u %u %u %u %u %u\n",
-            m.seq, m.slot, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
-    }
+    uint8_t n[N_PARTS];
+    for (int p = 0; p < N_PARTS; p++) n[p] = LD8(rec(info, p));
+    PARTSYNC_LOG("[partsync] %u from slot %u applied: monster %u, breaks now %u %u %u %u %u %u %u %u\n",
+                 m.seq, m.slot, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
 }
 
 // The owner checks after HitSync and the native game have consumed the current update's hit fields.
@@ -206,7 +212,15 @@ static void en_apply(Cpu *c) {
 
 // Other games apply waiting packs from the collision update: FN_EN_APPLY is only reached for monsters this game owns.
 static void collision(Cpu *c) {
-    if (__atomic_load_n(&g_nin, __ATOMIC_ACQUIRE) && active()) {
+    bool on = active();
+    if (!on && g_was_active) {
+        pthread_mutex_lock(&g_lock);
+        memset(g_in, 0, sizeof g_in);
+        __atomic_store_n(&g_nin, 0, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&g_lock);
+    }
+    g_was_active = on;
+    if (__atomic_load_n(&g_nin, __ATOMIC_ACQUIRE) && on) {
         uint32_t sen = LD32(G_SENEMY);
         for (int k = 0; sane(sen) && k < 10 && __atomic_load_n(&g_nin, __ATOMIC_ACQUIRE); k++) {
             uint32_t en = LD32(sen + 0x1c + 4u * (uint32_t)k);
@@ -253,7 +267,7 @@ bool partsync_aux_received(const void *data, uint32_t len) {
     for (int i = 0; i < PENDING; i++) n += g_in[i].used;
     __atomic_store_n(&g_nin, n, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_lock);
-    if (g_log) LOG("[partsync] %u from slot %u received: monster %u\n", m.seq, m.slot, m.id);
+    PARTSYNC_LOG("[partsync] %u from slot %u received: monster %u\n", m.seq, m.slot, m.id);
     return true;
 }
 
@@ -261,7 +275,8 @@ void partsync_init(void) {
     const char *e = getenv("MHGU_NO_PARTSYNC");
     g_off = e && *e && atoi(e);
     e = getenv("MHGU_LOG_PARTSYNC");
-    g_log = e && *e && atoi(e);
+    g_log_override_set = e != NULL;
+    g_log_override = e && *e && atoi(e);
 
     if (g_off) {
         LOG("[partsync] off (MHGU_NO_PARTSYNC)\n");
@@ -284,5 +299,6 @@ void partsync_init(void) {
         return;
     }
 
-    LOG("[partsync] enabled (native Local Play only)\n");
+    PARTSYNC_LOG("[partsync] ready (native Local Play only); Part Sync setting is %s\n",
+                 config_live_part_sync() ? "on" : "off");
 }
