@@ -369,7 +369,7 @@ static void apply_input(ImGuiIO &io) {
 // ------------------------------------------------------------------ setup
 static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graphics.cpp, Graphics::setupStyle)
     style.WindowPadding = {12.0f, 12.0f};
-    style.WindowRounding = 2.0f;
+    style.WindowRounding = 0.0f;
     style.WindowBorderSize = 1.0f;
     style.WindowMinSize = {20.0f, 20.0f};
     style.WindowTitleAlign = {0.5f, 0.5f};
@@ -379,7 +379,7 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     style.PopupRounding = 0.0f;
     style.PopupBorderSize = 1.0f;
     style.FramePadding = {6.0f, 6.0f};
-    style.FrameRounding = 1.0f;
+    style.FrameRounding = 0.0f;
     style.FrameBorderSize = 0.0f;
     style.ItemSpacing = {12.0f, 6.0f};
     style.ItemInnerSpacing = {6.0f, 3.0f};
@@ -389,21 +389,21 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     style.ScrollbarSize = 12.0f;
     style.ScrollbarRounding = 0.0f;
     style.GrabMinSize = 12.0f;
-    style.GrabRounding = 1.0f;
+    style.GrabRounding = 0.0f;
     style.TabRounding = 0.0f;
     style.TabBorderSize = 0.0f;
     style.TabCloseButtonMinWidthUnselected = 0.0f;
     style.ColorButtonPosition = ImGuiDir_Right;
     style.ButtonTextAlign = {0.5f, 0.5f};
     style.SelectableTextAlign = {0.0f, 0.0f};
-    const ImVec4 bg = {0.078f, 0.086f, 0.102f, 1.0f}, dark = {0.047f, 0.055f, 0.071f, 1.0f},
-                 frame = {0.118f, 0.133f, 0.149f, 1.0f}, line = {0.157f, 0.169f, 0.192f, 1.0f},
-                 hover = {0.196f, 0.176f, 0.545f, 1.0f}, active = {0.235f, 0.216f, 0.596f, 1.0f},
-                 accent = {0.498f, 0.514f, 1.0f, 1.0f}, bar = {0.098f, 0.106f, 0.122f, 1.0f},
-                 dim = {0.196f, 0.176f, 0.545f, 0.502f}, sep = {0.157f, 0.184f, 0.251f, 1.0f};
+    const ImVec4 bg = {0.020f, 0.024f, 0.030f, 0.72f}, dark = {0.008f, 0.011f, 0.016f, 0.78f},
+                 frame = {0.035f, 0.041f, 0.050f, 0.66f}, line = {0.105f, 0.116f, 0.132f, 0.58f},
+                 hover = {0.070f, 0.074f, 0.090f, 0.74f}, active = {0.105f, 0.110f, 0.132f, 0.82f},
+                 accent = {0.690f, 0.700f, 0.730f, 0.96f}, bar = {0.018f, 0.022f, 0.029f, 0.70f},
+                 dim = {0.020f, 0.024f, 0.032f, 0.42f}, sep = {0.085f, 0.098f, 0.116f, 0.62f};
     ImVec4 *c = style.Colors;
     c[ImGuiCol_Text] = {1.0f, 1.0f, 1.0f, 1.0f};
-    c[ImGuiCol_TextDisabled] = {0.275f, 0.318f, 0.451f, 1.0f};
+    c[ImGuiCol_TextDisabled] = {0.48f, 0.50f, 0.54f, 0.90f};
     c[ImGuiCol_WindowBg] = c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = c[ImGuiCol_BorderShadow] = bg;
     c[ImGuiCol_Border] = line;
     c[ImGuiCol_FrameBg] = frame;
@@ -417,7 +417,7 @@ static void forge_style(ImGuiStyle &style) {  // Forge's own (source/forge/graph
     c[ImGuiCol_ScrollbarGrabHovered] = line;
     c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = accent;
     c[ImGuiCol_SliderGrabActive] = {0.537f, 0.553f, 1.0f, 1.0f};
-    c[ImGuiCol_Button] = {0.257f, 0.267f, 0.554f, 1.0f};
+    c[ImGuiCol_Button] = {0.050f, 0.056f, 0.066f, 0.72f};
     c[ImGuiCol_ButtonHovered] = c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ResizeGripHovered] = hover;
     c[ImGuiCol_ButtonActive] = c[ImGuiCol_HeaderActive] = c[ImGuiCol_ResizeGripActive] = active;
     c[ImGuiCol_Header] = c[ImGuiCol_ResizeGrip] = frame;
@@ -633,8 +633,23 @@ static void draw_notice(uint64_t now, float scale) {
 // player knows why models come late and the first areas stutter; "Shaders built" for a moment once they are done.
 // Updated at most 4 times a second (the counts move every frame)
 extern "C" bool vk_shader_progress(int *done, int *total);
+extern "C" bool romfs_mods_progress(int *done, int *total);
 static const uint64_t SHADER_PLATE_NS = 3000000000ull, SHADER_DONE_NS = 2500000000ull;
 static bool shader_plate(uint64_t now, std::string &title, std::string &text, float &alpha) {
+    int mods_done = 0, mods_total = 0;
+    if (romfs_mods_progress(&mods_done, &mods_total)) {
+        int lang = config_language();
+        char line[160];
+        title = settings_text(lang, "Loading mods");
+        if (mods_total > 0)
+            snprintf(line, sizeof line, "%s  %d / %d", settings_text(lang, "Applying mods"), mods_done, mods_total);
+        else
+            snprintf(line, sizeof line, "%s  %d %s", settings_text(lang, "Reading mods"), mods_done,
+                     settings_text(lang, "files"));
+        text = line;
+        alpha = 1.0f;
+        return true;
+    }
     static uint64_t first, shown, done_at, read_at;
     static bool busy, finished;
     static int done, total;
@@ -692,13 +707,8 @@ static void draw_plate(const std::string &title, const std::string &text, float 
     // along its top and bottom, Blue and Gold a panel with a bar at its left
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
-        float line = 2 * scale;
-        dl->AddRectFilled(p0, p1, color(50 / 255.f, 25 / 255.f, 24 / 255.f, .93f));
-        dl->AddRect(p0, p1, color(0, 0, 0, 1), 0, 0, 2 * scale);
-        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), color(176 / 255.f, 34 / 255.f, 30 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), color(80 / 255.f, 142 / 255.f, 54 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), color(80 / 255.f, 142 / 255.f, 54 / 255.f, 1));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, color(176 / 255.f, 34 / 255.f, 30 / 255.f, 1));
+        // (glass: translucent grey, rounded, no edge and no rules)
+        dl->AddRectFilled(p0, p1, color(8 / 255.f, 10 / 255.f, 14 / 255.f, .66f));
     } else if (theme == THEME_GOLD) {
         dl->AddRectFilled(p0, p1, color(34 / 255.f, 25 / 255.f, 19 / 255.f, .94f), 6 * scale);
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), color(213 / 255.f, 162 / 255.f, 79 / 255.f, 1), 6 * scale,
@@ -708,8 +718,10 @@ static void draw_plate(const std::string &title, const std::string &text, float 
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), color(1, .72f, .3f, 1), 6 * scale, ImDrawFlags_RoundCornersLeft);
     }
     ImVec2 at_text(p0.x + bar + pad, p0.y + pad);
-    dl->AddText(font, size, at_text, color(1, .8f, .45f, 1), title.c_str(), nullptr, wrap);
-    ImVec4 ink = theme == THEME_BLUE ? ImVec4(.96f, .97f, 1, 1) : ImVec4(242 / 255.f, 216 / 255.f, 170 / 255.f, 1);
+    dl->AddText(font, size, at_text, theme == THEME_HUNTER ? color(1, 1, 1, 1) : color(1, .8f, .45f, 1), title.c_str(), nullptr, wrap);
+    ImVec4 ink = theme == THEME_HUNTER ? ImVec4(.93f, .94f, .95f, 1)
+                                         : theme == THEME_BLUE ? ImVec4(.96f, .97f, 1, 1)
+                                                               : ImVec4(242 / 255.f, 216 / 255.f, 170 / 255.f, 1);
     dl->AddText(font, size, ImVec2(at_text.x, at_text.y + ts.y + gap), color(ink.x, ink.y, ink.z, 1), text.c_str(), nullptr, wrap);
 }
 
@@ -734,20 +746,16 @@ static void draw_chat(const char *line, uint64_t now, float scale) {
     // with a bar at its left, Hunter the game's window with a red and green rule along its top and bottom
     int theme = settings_panel_theme();
     if (theme == THEME_HUNTER) {
-        float line = 2 * scale;
-        dl->AddRectFilled(p0, p1, IM_COL32(50, 25, 24, 236));
-        dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 255), 0, 0, 2 * scale);
-        dl->AddRectFilled(p0, ImVec2(p1.x, p0.y + line), IM_COL32(176, 34, 30, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p0.y + line), ImVec2(p1.x, p0.y + line * 1.7f), IM_COL32(80, 142, 54, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line * 1.7f), ImVec2(p1.x, p1.y - line), IM_COL32(80, 142, 54, 255));
-        dl->AddRectFilled(ImVec2(p0.x, p1.y - line), p1, IM_COL32(176, 34, 30, 255));
+        dl->AddRectFilled(p0, p1, IM_COL32(8, 10, 14, 166));  // (square, dark translucent glass)
     } else {
         bool gold = theme == THEME_GOLD;
         dl->AddRectFilled(p0, p1, gold ? IM_COL32(34, 25, 19, 240) : IM_COL32(6, 10, 17, 235), 6 * scale);
         dl->AddRectFilled(p0, ImVec2(p0.x + bar, p1.y), gold ? IM_COL32(213, 162, 79, 255) : IM_COL32(111, 216, 255, 255),
                           6 * scale, ImDrawFlags_RoundCornersLeft);
     }
-    ImU32 ink = theme == THEME_GOLD ? IM_COL32(242, 216, 170, 255) : IM_COL32(244, 247, 252, 255);
+    ImU32 ink = theme == THEME_HUNTER ? IM_COL32(230, 232, 235, 255)
+                                      : theme == THEME_GOLD ? IM_COL32(242, 216, 170, 255)
+                                                            : IM_COL32(244, 247, 252, 255);
     dl->AddText(font, size, ImVec2(p0.x + bar + pad, p0.y + pad), ink, text.c_str(), nullptr, wrap);
 }
 

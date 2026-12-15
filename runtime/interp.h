@@ -17,8 +17,10 @@ static inline void interp_code_changed(void) { __atomic_add_fetch(&g_code_gen, 1
 // Run the function at c->pc until it returns to its caller (c->r[14] on entry). Code inside [lo, hi) of a
 // registered range is interpreted; calls out of it (to the game, the SDK, host functions) go through rt_dispatch.
 void interp_run(Cpu *c);
-void interp_add_range(uint32_t lo, uint32_t hi);  // (one touching or overlapping a registered range extends it)
+void interp_add_range(uint32_t lo, uint32_t hi);  // one touching or overlapping a registered range extends it
 int interp_owns(uint32_t pc);
+int interp_owns_range(uint32_t pc, uint32_t *lo, uint32_t *hi);  // returns the containing [*lo, *hi) range
+int interp_ranges_left(void);
 
 // Bad guest accesses by interpreted code (Forge plugins). The interpreter notes the instruction it runs (0 outside
 // it); a load / store whose address is in the null page, or looks like a float bit pattern and is unmapped, is

@@ -423,6 +423,13 @@ public class GameActivity extends SDLActivity {
         SDLActivity activity = mSingleton;
         if (activity != null) activity.startActivity(new Intent(activity, ShaderImportActivity.class));
     }
+
+    /** Settings -> Shader -> ReShade: export the selected preset INI through Android's document picker. */
+    public static void showShaderPresetExport() {
+        SDLActivity activity = mSingleton;
+        if (activity != null) activity.startActivity(new Intent(activity, ShaderPresetExportActivity.class));
+    }
+
     private static void startImport(int kind) {
         SDLActivity activity = mSingleton;
         if (activity != null) activity.startActivity(new Intent(activity, ImportActivity.class).putExtra(ImportActivity.KIND, kind));

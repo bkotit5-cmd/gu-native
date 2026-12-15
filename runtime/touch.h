@@ -14,7 +14,7 @@ extern "C" {
 
 // host main thread (runtime/host_input.c)
 bool touch_event(const SDL_Event *e);  // a finger event: true when it was the controls'
-void touch_input(bool pad_connected, bool typing, uint64_t *buttons, int *lx, int *ly, float *cam_dx, float *cam_dy);
+void touch_input(bool pad_connected, bool typing, uint64_t *buttons, int *lx, int *ly, int *rx, int *ry, float *cam_dx, float *cam_dy);
 // after touch_input: a Hunter Art tapped that the player's controls perform with the right stick (Control Type 4, or R
 // Stick Controls swapped) sets the right stick for a moment
 void touch_right_stick(int *rx, int *ry);

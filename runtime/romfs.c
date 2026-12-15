@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "arcmerge.h"
+#include "modorder.h"
 #include "rt.h"
 #include "diag.h"
 #include "verify.h"
@@ -22,14 +23,29 @@
 #define EMPTY 0xFFFFFFFFu
 #define DATA_START 0x200u
 
+// Progress of reading and applying each mod, polled by the overlay while the game starts.
+enum { MODS_IDLE, MODS_READING, MODS_APPLYING };
+static atomic_int g_mods_phase, g_mods_done, g_mods_total;
+bool romfs_mods_progress(int *done, int *total) {
+    int phase = atomic_load(&g_mods_phase);
+    if (phase == MODS_IDLE) return false;
+    if (done) *done = atomic_load(&g_mods_done);
+    if (total) *total = phase == MODS_APPLYING ? atomic_load(&g_mods_total) : 0;
+    return true;
+}
+
 typedef struct Dir Dir;
 typedef struct {
     char *name, *path;  // path: the host file
     char *orig;         // the game's own file, once a mod has replaced it
+    char *source_mod;   // mod currently providing the whole archive (per-entry owners live in the ARC sidecar)
     uint64_t size, data_off;
+    int64_t mtime, ctime;  // filesystem timestamps captured for persistent ARC cache validation
+    uint64_t ctime_nsec, inode, device;  // POSIX sub-second change time and file identity
     uint32_t off;
     Dir *parent;
     char *rpath;        // path inside the RomFS
+    int8_t partial;     // 3: ArcBarber archive from nativeNX/partial; merge over game file, never replace it
     _Atomic uint64_t asset_reads, asset_bytes, asset_read_ns, asset_open_ns, asset_max_read_ns;
 } File;
 struct Dir {
@@ -73,18 +89,42 @@ static void unread(const char *p) {
 }
 
 static Dir *scan(const char *path, const char *name, int depth);
+static bool arc_name(const char *name);
+
+static void file_arc_stat(File *f, const struct stat *st) {
+    f->mtime = (int64_t)st->st_mtime;
+    f->ctime = (int64_t)st->st_ctime;
+#if defined(__APPLE__)
+    f->ctime_nsec = (uint64_t)st->st_ctimespec.tv_nsec;
+    f->inode = (uint64_t)st->st_ino;
+    f->device = (uint64_t)st->st_dev;
+#elif !defined(_WIN32)
+    f->ctime_nsec = (uint64_t)st->st_ctim.tv_nsec;
+    f->inode = (uint64_t)st->st_ino;
+    f->device = (uint64_t)st->st_dev;
+#endif
+}
 
 // (scan) One entry of dir, at host path p (malloc'd: a file keeps it): a folder scanned in turn, a file added, else dropped
-static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size, int depth) {
+static void scan_entry(Dir *dir, char *p, const char *name, bool is_dir, bool is_file, uint64_t size,
+                       int64_t mtime, const struct stat *known_stat, int depth) {
     if (is_dir) {
         Dir *c = scan(p, name, depth + 1);
         free(p);
         if (c) add_dir(dir, c);
     } else if (is_file) {
         File *f = calloc(1, sizeof *f);
+        f->mtime = mtime;
+        if (arc_name(name)) {
+            struct stat st;
+            const struct stat *metadata = known_stat;
+            if (!metadata && !stat(p, &st)) metadata = &st;
+            if (metadata) file_arc_stat(f, metadata);
+        }
         f->name = strdup(name), f->path = p, f->size = size;
         file_asset_profile_init(f);
         add_file(dir, f);
+        if (atomic_load(&g_mods_phase) == MODS_READING) atomic_fetch_add(&g_mods_done, 1);
     } else {
         free(p);
     }
@@ -111,9 +151,10 @@ static void scan_listed(const char *name, int kind, uint64_t size, void *arg) {
     if (kind == PLAT_DIR_LINK) {
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); return; }
-        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, at->depth);
+        scan_entry(at->dir, p, name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size,
+                   (int64_t)st.st_mtime, &st, at->depth);
     } else {
-        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, at->depth);
+        scan_entry(at->dir, p, name, kind == PLAT_DIR_FOLDER, kind == PLAT_DIR_FILE, size, 0, NULL, at->depth);
     }
 }
 #else
@@ -171,9 +212,11 @@ static void scan_job(ScanQueue *q, ScanJob *j) {
         char *p = join(j->path, e->d_name);
         bool is_dir = e->d_type == DT_DIR, is_file = false;
         uint64_t size = 0;
+        struct stat st;
+        bool have_stat = false;
         if (!is_dir) {  // (a file, a link: what it points at, as stat; a file system without types)
-            struct stat st;
             if (fstatat(dirfd(dd), e->d_name, &st, 0) != 0) { unread(p), free(p); continue; }
+            have_stat = true;
             is_dir = S_ISDIR(st.st_mode), is_file = S_ISREG(st.st_mode), size = (uint64_t)st.st_size;
         }
         if (is_dir) {
@@ -185,6 +228,7 @@ static void scan_job(ScanQueue *q, ScanJob *j) {
         } else if (is_file) {
             File *f = calloc(1, sizeof *f);
             f->name = strdup(e->d_name), f->path = p, f->size = size;
+            if (arc_name(e->d_name) && have_stat) file_arc_stat(f, &st);
             add_file(j->dir, f);
         } else {
             free(p);
@@ -269,7 +313,8 @@ static Dir *scan(const char *path, const char *name, int depth) {
         char *p = join(path, e->d_name);
         struct stat st;
         if (stat(p, &st) != 0) { unread(p), free(p); continue; }
-        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size, depth);
+        scan_entry(dir, p, e->d_name, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), (uint64_t)st.st_size,
+                   (int64_t)st.st_mtime, &st, depth);
     }
     closedir(dd);
     return dir;
@@ -278,34 +323,155 @@ static Dir *scan(const char *path, const char *name, int depth) {
 
 // overlay `src` onto `dst`: its files replace or join dst's, its folders merge. Names match in any case (a mod's
 // nativenx/ is the game's nativeNX/: Windows doesn't tell them apart either); the game's own spelling stays.
-static int merge(Dir *dst, Dir *src) {
+typedef struct {
+    int arc_checked;
+    int partial_merged;
+    int partial_failed;
+} ArcMergeStats;
+
+typedef struct {
+    File *orig, *mod;
+} ArcCheck;
+typedef struct {
+    ArcCheck *items;
+    int n, cap;
+    atomic_int next;
+} ArcChecks;
+
+static bool arc_name(const char *name) {
+    size_t n = strlen(name);
+    return n > 4 && !strcasecmp(name + n - 4, ".arc");
+}
+
+// Find the archives merge() will inspect. A previous mod's archive already has d->orig set, so it will be merged
+// regardless and does not need a partial check against the original again.
+static void find_arc_checks(Dir *dst, Dir *src, ArcChecks *checks) {
+    for (int i = 0; i < src->nfiles; i++) {
+        File *f = src->files[i];
+        if (!arc_name(f->name)) continue;
+        for (int k = 0; k < dst->nfiles; k++) {
+            File *d = dst->files[k];
+            if (strcasecmp(d->name, f->name)) continue;
+            if (!d->orig && !f->partial) {
+                if (checks->n == checks->cap) {
+                    int cap = checks->cap ? checks->cap * 2 : 256;
+                    ArcCheck *items = realloc(checks->items, (size_t)cap * sizeof *items);
+                    if (!items) return;
+                    checks->items = items;
+                    checks->cap = cap;
+                }
+                checks->items[checks->n++] = (ArcCheck){d, f};
+            }
+            break;
+        }
+    }
+    for (int i = 0; i < src->ndirs; i++) {
+        Dir *s = src->dirs[i];
+        for (int k = 0; k < dst->ndirs; k++) {
+            if (!strcasecmp(dst->dirs[k]->name, s->name)) {
+                find_arc_checks(dst->dirs[k], s, checks);
+                break;
+            }
+        }
+    }
+}
+
+static void *arc_check_worker(void *arg) {
+    ArcChecks *checks = arg;
+    for (;;) {
+        int i = atomic_fetch_add(&checks->next, 1);
+        if (i >= checks->n) break;
+        ArcCheck *item = &checks->items[i];
+        ArcFile orig = {item->orig->path, item->orig->size, item->orig->mtime, item->orig->ctime,
+                        item->orig->ctime_nsec, item->orig->inode, item->orig->device};
+        ArcFile mod = {item->mod->path, item->mod->size, item->mod->mtime, item->mod->ctime,
+                       item->mod->ctime_nsec, item->mod->inode, item->mod->device};
+        int partial = arc_partial_cached(&orig, &mod);
+        item->mod->partial = partial > 0 ? 1 : partial < 0 ? -1 : 2;
+        atomic_fetch_add(&g_mods_done, 1);  // one archive checked; merge doesn't count it again
+    }
+    return NULL;
+}
+
+// Independent archive table checks can run in parallel. arc_partial's persistent cache is synchronized separately.
+static void check_ahead(Dir *dst, Dir *src, ArcMergeStats *stats) {
+    ArcChecks checks = {0};
+    find_arc_checks(dst, src, &checks);
+    atomic_init(&checks.next, 0);
+    pthread_t workers[16];
+    int nworkers = 0;
+    if (checks.n >= 32)
+        for (; nworkers < 16 && pthread_create(&workers[nworkers], NULL, arc_check_worker, &checks) == 0; nworkers++) {}
+    arc_check_worker(&checks);  // this thread too, and alone when no worker could start
+    for (int i = 0; i < nworkers; i++) pthread_join(workers[i], NULL);
+    stats->arc_checked += checks.n;
+    free(checks.items);
+}
+
+static int merge(Dir *dst, Dir *src, ArcMergeStats *stats, const char *mod_name, const char *rel_dir) {
     int changed = 0;
     for (int i = 0; i < src->nfiles; i++) {
         File *f = src->files[i];
+        if (!f->partial) atomic_fetch_add(&g_mods_done, 1);
         int k = 0;
         while (k < dst->nfiles && strcasecmp(dst->files[k]->name, f->name)) k++;
         if (k < dst->nfiles) {
             File *d = dst->files[k];
             size_t nl = strlen(f->name);
-            char merged[1200];
-            if (d->orig && nl > 4 && !strcasecmp(f->name + nl - 4, ".arc") &&
-                arc_merge(d->orig, d->path, f->path, merged, sizeof merged)) {  // (two mods' archives: both's changes)
+            bool arc = nl > 4 && !strcasecmp(f->name + nl - 4, ".arc");
+            const char *orig = d->orig ? d->orig : d->path;
+            int partial = 0;
+            if (arc) {
+                if (f->partial == 3 || f->partial == 1) partial = 1;
+                else if (f->partial == 2) partial = 0;
+                else if (f->partial < 0) partial = -1;
+                else if (!d->orig) partial = arc_partial(orig, f->path);
+            }
+            char merged[1200], archive_rel[1500];
+            snprintf(archive_rel, sizeof archive_rel, "%s%s%s", rel_dir && *rel_dir ? rel_dir : "",
+                     rel_dir && *rel_dir ? "/" : "", f->name);
+            for (char *p = archive_rel; *p; p++)
+                if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + ('a' - 'A'));
+            if (partial < 0) {
+                stats->partial_failed++;
+                diag_log_detail("[romfs] partial ARC inspection failed; kept previous archive: mod=%s original=%s\n",
+                                f->path, orig);
+                continue;
+            }
+            if (arc && (d->orig || partial) &&
+                arc_merge(orig, d->path, f->path, archive_rel, mod_name, d->source_mod, merged, sizeof merged)) {
                 struct stat st;
                 if (!stat(merged, &st)) {
+                    if (!d->orig) d->orig = strdup(orig);
                     free(d->path);
                     d->path = strdup(merged);
                     d->size = (uint64_t)st.st_size;
+                    file_arc_stat(d, &st);
+                    free(d->source_mod);
+                    d->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
+                    if (partial > 0) stats->partial_merged++;
                     changed++;
                     continue;
                 }
             }
+            if (partial > 0) {
+                stats->partial_failed++;
+                diag_log_detail("[romfs] partial ARC merge failed; kept previous archive: mod=%s original=%s\n",
+                                f->path, orig);
+                continue;
+            }
             if (!d->orig) d->orig = strdup(d->path);
             free(d->path);
             d->path = strdup(f->path);
-            d->size = f->size;
+            d->size = f->size, d->mtime = f->mtime, d->ctime = f->ctime;
+            d->ctime_nsec = f->ctime_nsec, d->inode = f->inode, d->device = f->device;
+            free(d->source_mod);
+            d->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
         } else {
             File *n = calloc(1, sizeof *n);
-            n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size;
+            n->name = strdup(f->name), n->path = strdup(f->path), n->size = f->size, n->mtime = f->mtime;
+            n->ctime = f->ctime, n->ctime_nsec = f->ctime_nsec, n->inode = f->inode, n->device = f->device;
+            n->source_mod = mod_name && *mod_name ? strdup(mod_name) : NULL;
             file_asset_profile_init(n);
             add_file(dst, n);
         }
@@ -320,7 +486,87 @@ static int merge(Dir *dst, Dir *src) {
             n->name = strdup(s->name);
             add_dir(dst, n);
         }
-        changed += merge(dst->dirs[k], s);
+        char child_rel[1500];
+        snprintf(child_rel, sizeof child_rel, "%s%s%s", rel_dir && *rel_dir ? rel_dir : "",
+                 rel_dir && *rel_dir ? "/" : "", s->name);
+        changed += merge(dst->dirs[k], s, stats, mod_name, child_rel);
+    }
+    return changed;
+}
+
+static Dir *find_dir(const Dir *d, const char *name) {
+    for (int i = 0; d && i < d->ndirs; i++)
+        if (!strcasecmp(d->dirs[i]->name, name)) return d->dirs[i];
+    return NULL;
+}
+
+static int by_name_dir_nocase(const void *a, const void *b) {
+    return strcasecmp((*(Dir *const *)a)->name, (*(Dir *const *)b)->name);
+}
+
+static Dir *take_partial(Dir *mod) {
+    Dir *nx = find_dir(mod, "nativeNX");
+    Dir *partial = find_dir(nx, "partial");
+    if (!nx || !partial) return NULL;
+    int kept = 0;
+    for (int i = 0; i < nx->ndirs; i++)
+        if (nx->dirs[i] != partial) nx->dirs[kept++] = nx->dirs[i];
+    nx->ndirs = kept;
+    return partial;
+}
+
+// Retain only .arc files whose same relative path exists in the game layer. A forced partial archive is marked 3 so
+// merge() never treats it as a full-file replacement, even when its entry layout looks unusual.
+static bool keep_partial(Dir *dst, Dir *src, int *dropped) {
+    int kept = 0;
+    for (int i = 0; i < src->nfiles; i++) {
+        File *f = src->files[i];
+        atomic_fetch_add(&g_mods_done, 1);
+        size_t n = strlen(f->name);
+        bool arc = n > 4 && !strcasecmp(f->name + n - 4, ".arc");
+        bool base = false;
+        for (int j = 0; dst && arc && j < dst->nfiles && !base; j++)
+            base = !strcasecmp(dst->files[j]->name, f->name);
+        if (base) {
+            f->partial = 3;
+            src->files[kept++] = f;
+        } else {
+            (*dropped)++;
+            diag_log_detail("[romfs] ArcBarber file left out (not an archive at an existing nativeNX path): %s\n", f->path);
+            free(f->name);
+            free(f->path);
+            free(f);
+        }
+    }
+    src->nfiles = kept;
+    int kept_dirs = 0;
+    for (int i = 0; i < src->ndirs; i++) {
+        Dir *child = src->dirs[i];
+        if (keep_partial(find_dir(dst, child->name), child, dropped))
+            src->dirs[kept_dirs++] = child;
+    }
+    src->ndirs = kept_dirs;
+    return src->nfiles || src->ndirs;
+}
+
+static int apply_partial(Dir *root, Dir *partial, const char *mod_path, const char *mod_name, ArcMergeStats *stats) {
+    Dir *nx = find_dir(root, "nativeNX");
+    int changed = 0;
+    if (partial->nfiles) {
+        atomic_fetch_add(&g_mods_done, partial->nfiles);
+        stats->partial_failed += partial->nfiles;
+        diag_log_detail("[romfs] ArcBarber folder has %d file(s) directly under nativeNX/partial; expected one folder per mod\n",
+                        partial->nfiles);
+    }
+    if (partial->ndirs) qsort(partial->dirs, partial->ndirs, sizeof *partial->dirs, by_name_dir_nocase);
+    for (int i = 0; i < partial->ndirs; i++) {
+        Dir *folder = partial->dirs[i];
+        int dropped = 0;
+        int kept = keep_partial(nx, folder, &dropped);
+        int merged = kept && nx ? merge(nx, folder, stats, mod_name, "nativeNX") : 0;
+        changed += merged;
+        diag_log_detail("[romfs] mod %s ArcBarber folder %s: %d archive(s) merged, %d file(s) skipped\n",
+                        mod_path, folder->name, merged, dropped);
     }
     return changed;
 }
@@ -534,6 +780,39 @@ static void romfs_check(const Dir *root, const char *base_dir) {
 }
 #endif
 
+static void overlay_mod_name(const char *overlay, char *out, size_t outsz) {
+    ModEntry installed[MODS_MAX];
+    int count = mods_installed(installed, MODS_MAX);
+    for (int i = 0; i < count; i++) {
+        char path[1200];
+        if (mods_romfs_of(installed[i].name, path, sizeof path) && !strcasecmp(path, overlay)) {
+            snprintf(out, outsz, "%s", installed[i].name);
+            return;
+        }
+    }
+    const char *end = strrchr(overlay, '/');
+#ifdef _WIN32
+    const char *back = strrchr(overlay, '\\');
+    if (!end || (back && back > end)) end = back;
+#endif
+    const char *name = end ? end + 1 : overlay;
+    if (!strcasecmp(name, "romfs") && end) {
+        char parent[1200];
+        size_t len = (size_t)(end - overlay);
+        if (len >= sizeof parent) len = sizeof parent - 1;
+        memcpy(parent, overlay, len); parent[len] = 0;
+        const char *parent_end = strrchr(parent, '/');
+#ifdef _WIN32
+        const char *parent_back = strrchr(parent, '\\');
+        if (!parent_end || (parent_back && parent_back > parent_end)) parent_end = parent_back;
+#endif
+        name = parent_end ? parent_end + 1 : parent;
+        snprintf(out, outsz, "%s", name);
+        return;
+    }
+    snprintf(out, outsz, "%s", name);
+}
+
 static bool build(RomfsImage *im, const char *base_dir, const char *const *overlays, int noverlays, bool game) {
     int unread0 = g_unread;
     uint64_t t0 = plat_now_ns();
@@ -553,18 +832,39 @@ static bool build(RomfsImage *im, const char *base_dir, const char *const *overl
 #endif
     if (game) own_bytes(root, 0, false, &own, &movies);
     int unread_own = g_unread - unread0;
+    arc_check_load();  // persistent ARC answer and base-table caches, before any parallel checks
+    arc_resolutions_load();
     for (int i = 0; i < noverlays; i++) {
+        atomic_store(&g_mods_done, 0);
+        atomic_store(&g_mods_phase, MODS_READING);
         Dir *o = scan(overlays[i], "", 0);
-        if (!o) continue;
+        if (!o) { atomic_store(&g_mods_phase, MODS_IDLE); continue; }
         int files = 0, tex = 0;
         uint64_t bytes = 0, tex_bytes = 0;
         mod_bytes(o, &files, &bytes, &tex, &tex_bytes);
-        int n = merge(root, o);
+        atomic_store(&g_mods_total, files);
+        atomic_store(&g_mods_done, 0);
+        atomic_store(&g_mods_phase, MODS_APPLYING);
+        ArcMergeStats arc_stats = {0};
+        const char *partial_env = getenv("MHGU_FORGE_PARTIAL");
+        Dir *partial = partial_env && *partial_env == '1' ? NULL : take_partial(o);
+        char mod_name[128];
+        overlay_mod_name(overlays[i], mod_name, sizeof mod_name);
+        check_ahead(root, o, &arc_stats);
+        int n = merge(root, o, &arc_stats, mod_name, "");
+        if (partial) n += apply_partial(root, partial, overlays[i], mod_name, &arc_stats);
+        atomic_store(&g_mods_phase, MODS_IDLE);
         LOG("[romfs] mod %s: %d files (%.1f MB)", overlays[i], n, bytes / 1048576.0);
         if (tex) LOG(", %d of them textures (%.1f MB as files; the GPU memory they take grows as they are drawn: the [mem] lines)",
                      tex, tex_bytes / 1048576.0);
         LOG("\n");
+        if (arc_stats.arc_checked)
+            diag_log_detail("[romfs] mod %s ARC checks: %d; partial merged: %d, skipped: %d\n",
+                            overlays[i], arc_stats.arc_checked, arc_stats.partial_merged, arc_stats.partial_failed);
     }
+    atomic_store(&g_mods_phase, MODS_IDLE);
+    arc_partial_cache_save();  // keep the existing fallback cache for non-prechecked paths
+    arc_check_save();
     sort_tree(root);
     Lists l = {0};
     l.dirs = malloc(sizeof *l.dirs * (l.cd = 64));

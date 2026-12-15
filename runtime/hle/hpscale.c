@@ -47,6 +47,11 @@ static bool village_quest(uint32_t q) {
     return group == 0 || group == 10;
 }
 
+// Used by Village Quests at Hub for the supply box and online demo-spawn compatibility.
+bool hpscale_village_from_hub(uint32_t quest) {
+    return quest && village_quest(quest) && (g_town == 0 || g_town == 7);
+}
+
 static uint32_t quest_no(void) {
     uint32_t q = LD32(G_SQUEST);
     if (!sane(q)) return 0;

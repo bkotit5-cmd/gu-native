@@ -264,7 +264,9 @@ static void regroup(APerformanceHintSession *s, int n) {
 
 // MHGU_ADPF_LOG: the period's frames, reported work, each thread's CPU time per frame, thermal state
 static void log_frame(uint64_t work, bool have_session) {
-    if (!diag_detailed_log_enabled()) return;
+    bool detailed = diag_detailed_log_enabled();
+    bool monitor = config_live_performance_monitor();
+    if (!detailed && !monitor) return;
     static uint64_t t0, frames, work_sum, work_max;
     static AThermalManager *tm;
     static bool tm_tried;
@@ -272,9 +274,11 @@ static void log_frame(uint64_t work, bool have_session) {
     if (work > work_max) work_max = work;
     uint64_t now = plat_now_ns();
     if (!t0) t0 = now;
-    if (now - t0 < 2000000000ull) return;
+    uint64_t period = detailed ? 2000000000ull : 30000000000ull;
+    if (now - t0 < period) return;
     char line[600];
-    int o = snprintf(line, sizeof line, "[perf] 2s: %llu frames, work %.2f ms avg %.2f max, target %.2f ms%s |",
+    int o = snprintf(line, sizeof line, detailed ? "[perf] 2s: %llu frames, work %.2f ms avg %.2f max, target %.2f ms%s |" :
+                     "[perf-monitor] CPU 30s: %llu frames, busiest-thread work %.2f ms avg %.2f max, target %.2f ms%s |",
                      (unsigned long long)frames, work_sum / 1e6 / frames, work_max / 1e6,
                      (have_session ? target_ns : frame_target()) / 1e6, have_session ? "" : " (no session)");
     int n = atomic_load_explicit(&nthr, memory_order_acquire);
@@ -478,7 +482,7 @@ static long gpu_mhz(void) {
 // platform/android.c Diag.nativeBattery): where the sysfs file can't be read (a Galaxy, a Moto). INT_MIN: not known.
 extern int diag_battery_tenths(void);
 
-static void heat_line(void) {
+static void heat_line(bool monitor_only) {
     static AThermalManager *tm;
     static bool tm_tried;
     if (!tm_tried) {  // (a binder call: once)
@@ -487,7 +491,7 @@ static void heat_line(void) {
         if (fn.thermal_manager) tm = fn.thermal_manager();
     }
     char line[512];
-    int o = snprintf(line, sizeof line, "[perf] heat:");
+    int o = snprintf(line, sizeof line, "%s", monitor_only ? "[perf-monitor] heat:" : "[perf] heat:");
     if (tm && fn.thermal_status) o += snprintf(line + o, sizeof line - o, " thermal status %d", fn.thermal_status(tm));
     if (tm && fn.thermal_headroom) {
         float h = fn.thermal_headroom(tm, 0);  // (1.0: the system slows the phone down; NaN: not known)
@@ -592,7 +596,7 @@ static void mem_line(void) {
     LOG("[mem] %ld map entries%s (%+ld since the start), resident %ld MB (%+ld; own %ld, files %ld, shared %ld), the system's "
         "available %ld MB%s\n",
         maps, of, maps - first_maps, rss / 1024, (rss - first_rss) / 1024, anon / 1024, file / 1024, shmem / 1024, avail / 1024, gpu);
-    heat_line();
+    heat_line(false);
     static bool ids_told;
     if (!ids_told) ids_told = true, build_ids_line();
     if (__atomic_load_n(&log_on, __ATOMIC_RELAXED) > 0)  // (MHGU_ADPF_LOG: what reading it cost the thread)
@@ -612,12 +616,15 @@ static void *mem_thread(void *arg) {
             if (errno == EINTR) continue;
             return NULL;  // (never seen: no more lines rather than a thread turning on a failed wait)
         }
-        mem_line();
+        if (diag_detailed_log_enabled()) mem_line();
+        else if (config_live_performance_monitor()) heat_line(true);
     }
 }
 
 static void mem_watch(void) {
-    if (!diag_detailed_log_enabled()) return;
+    bool detailed = diag_detailed_log_enabled();
+    bool monitor = config_live_performance_monitor();
+    if (!detailed && !monitor) return;
     static uint64_t next;
     static uint64_t every;  // (MHGU_MEM_LOG=<seconds>, test runs: more often than every minute)
     if (!every) {
@@ -634,7 +641,8 @@ static void mem_watch(void) {
     if (now < next) return;
     next = now + every;
     if (mem_threaded) sem_post(&mem_sem);
-    else mem_line();
+    else if (detailed) mem_line();
+    else heat_line(true);
 }
 
 void perf_hint_frame(void) {
@@ -683,7 +691,7 @@ void perf_hint_frame(void) {
             atomic_store_explicit(&unavailable, 1, memory_order_relaxed);
         pthread_attr_destroy(&a);
     }
-    if (!s && !log_on) return;
+    if (!s && !log_on && !config_live_performance_monitor()) return;
     // the frame's work: the busiest session thread's CPU time since the last present (without a session yet: any's)
     uint64_t work = 0;
     bool again = false;  // the session's threads to be set again (regroup)
@@ -714,5 +722,5 @@ void perf_hint_frame(void) {
         if (again) regroup(s, n);
         if (work) fn.report(s, (int64_t)work);
     }
-    if (log_on) log_frame(work, s != NULL);
+    if (log_on || config_live_performance_monitor()) log_frame(work, s != NULL);
 }

@@ -24,8 +24,9 @@ void mods_make_dir(void);  // creates an empty mods/ (standalone: shows players 
 int mods_romfs_layers(const char **out, int max);  // host folders to layer over the RomFS, in order
 void mods_patch_module(struct Module *m, const uint8_t build_id[32]);  // exefs patches for a loaded module
 void mods_patch_code(void);  // then the patches of main's and sdk's code: once the dispatch tables are set up
-// Stable fingerprint of enabled player ARC assets, Forge plugins and exefs patches; false on scan/read failure.
-bool mods_movesync_fingerprint(char out[65], bool *has_mods);
+// Stable fingerprint of player ARC assets, Forge NROs declared in movesync.txt, and extra non-NRO/ExeFS files listed there.
+bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details);
+void mods_movesync_fingerprint_log(void);  // emits the cached component breakdown when MoveSync Log is enabled later
 // Bytes of a mod's whole module that differ from the game's (loader.c), applied as a patch; counts: data, code, outside
 void mods_patch_bytes(struct Module *m, const char *mod, const char *file, uint32_t off, const uint8_t *bytes, uint32_t len,
                       int counts[3]);
@@ -35,11 +36,16 @@ void mods_note_refused(const char *mod, const char *what);  // a part of a mod t
 const char *mods_exefs_file(const char *name, char *path, size_t n, bool (*skip)(const char *path, const char *mod));
 void forge_init(void);  // Forge plugins from the mods' RomFS (runtime/forge.c): before the game starts
 void hpscale_init(void);  // large monster HP by the number of hunters (runtime/hle/hpscale.c)
+bool hpscale_village_from_hub(uint32_t quest);  // Village quest started from the Hub / Pub
 void villagehub_init(void);  // Village quests at the Hub / Pub counter (runtime/hle/villagehub.c)
+struct Cpu;
+void villagehub_tick(struct Cpu *c);  // releases the Village quest text archive when leaving the Hub / Pub
 void gather_init(void);   // [Gathering] GatherAll: a gathering point's every item at once (runtime/hle/gather.c)
 void rewards_init(void);  // [Quest Rewards] SendAllRewards: every quest reward to the item box at once (runtime/hle/rewards.c)
 void questend_init(void); // [Advanced] End the wait after a quest (runtime/hle/questend.c)
 void mashrate_init(void);  // mashing out of a stun at the Switch's rate at high frame rates (runtime/hle/mashrate.c)
+void emjump_init(void);  // Plesioth's hop and Seltas Queen's lift at high frame rates (runtime/hle/emjump.c)
+void walkcycle_init(void);  // [Graphics] FixWalkCycle (runtime/hle/walkcycle.c)
 void grass_init(void);  // [Performance] Grass: the game's grass unit (uGrass2) not drawn while Off (runtime/hle/grass.c)
 void effects_init(void);  // [Performance] Effects: the game's particle effects not drawn while Off (runtime/hle/effects.c)
 void guimark_init(void);  // the HUD's markers over the world (bubbles, quest icons) tested against the canvas (runtime/hle/guimark.c)

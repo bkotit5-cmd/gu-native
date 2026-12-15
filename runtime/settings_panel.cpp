@@ -19,6 +19,7 @@
 #include "padmap.h"
 #include "keymap.h"
 #include "modorder.h"
+#include "arcmerge.h"
 #include "net/net.h"
 #include "platform.h"
 #include "logwriter.h"
@@ -239,7 +240,7 @@ bool touch_screen() {
 bool touch_rows() { return touch_screen() || s.saved.touch_controls == TOUCH_ON; }
 // The touch settings of the TB_ list with a row of their own elsewhere (MENU.md: the floating stick on Touch controls, the
 // Hunter Arts' taps with a controller on Controller), not in Buttons on the screen nor in its count
-bool tb_elsewhere(int i) { return i == TB_FLOAT_STICK || i == TB_ARTS_PAD || i == TB_HOLD_HIDE; }
+bool tb_elsewhere(int i) { return i == TB_FLOAT_STICK || i == TB_ARTS_PAD || i == TB_HOLD_HIDE || i == TB_CAM_RIGHT; }
 struct Row;
 void control_profile_row(std::vector<Row> &r);  // (the Controls page's link to the control profiles: further down)
 void button_images_row(std::vector<Row> &r);    // (...and to the buttons' pictures)
@@ -260,26 +261,14 @@ struct Theme {
     ImU32 header;     // (game: the header band's colour)
 };
 const Theme &theme() {
-    // All menu variants use a strict black, white and grey palette. Their layout styles remain distinct.
-    static const Theme blue = {IM_COL32(6, 6, 6, 250), IM_COL32(220, 220, 220, 255), IM_COL32(26, 26, 26, 255),
-                               IM_COL32(44, 44, 44, 255), IM_COL32(65, 65, 65, 255), IM_COL32(12, 12, 12, 255),
-                               IM_COL32(58, 58, 58, 255), IM_COL32(235, 235, 235, 255), IM_COL32(255, 255, 255, 255),
-                               IM_COL32(245, 245, 245, 255), IM_COL32(185, 185, 185, 255), IM_COL32(125, 125, 125, 255),
-                               IM_COL32(220, 220, 220, 255), IM_COL32(68, 68, 68, 255), IM_COL32(12, 12, 12, 255),
-                               false, 3.f};
-    static const Theme gold = {IM_COL32(22, 22, 22, 248), IM_COL32(150, 150, 150, 255), IM_COL32(255, 255, 255, 10),
-                               IM_COL32(255, 255, 255, 28), IM_COL32(190, 190, 190, 64), IM_COL32(0, 0, 0, 0),
-                               IM_COL32(0, 0, 0, 0), IM_COL32(220, 220, 220, 255), IM_COL32(250, 250, 250, 255),
-                               IM_COL32(240, 240, 240, 255), IM_COL32(175, 175, 175, 255), IM_COL32(125, 125, 125, 255),
-                               IM_COL32(220, 220, 220, 255), IM_COL32(130, 130, 130, 90), IM_COL32(26, 26, 26, 252),
-                               true, 6.f};
-    static const Theme hunter = {IM_COL32(12, 12, 12, 236), IM_COL32(245, 245, 245, 255), IM_COL32(0, 0, 0, 0),
-                                 IM_COL32(255, 255, 255, 22), IM_COL32(145, 145, 145, 235), IM_COL32(0, 0, 0, 0),
-                                 IM_COL32(0, 0, 0, 0), IM_COL32(230, 230, 230, 255), IM_COL32(255, 255, 255, 255),
-                                 IM_COL32(245, 245, 245, 255), IM_COL32(195, 195, 195, 255), IM_COL32(135, 135, 135, 255),
-                                 IM_COL32(225, 225, 225, 255), IM_COL32(100, 100, 100, 255), IM_COL32(18, 18, 18, 250),
-                                 false, 0.f, true, IM_COL32(35, 35, 35, 255)};
-    return s.draft.menu_theme == THEME_BLUE ? blue : s.draft.menu_theme == THEME_HUNTER ? hunter : gold;
+    // Hunter is the only supported settings-menu theme.
+    static const Theme hunter = {IM_COL32(8, 10, 13, 158), IM_COL32(120, 124, 130, 105), IM_COL32(0, 0, 0, 0),
+                                 IM_COL32(0, 0, 0, 58), IM_COL32(31, 34, 38, 178), IM_COL32(0, 0, 0, 0),
+                                 IM_COL32(0, 0, 0, 0), IM_COL32(220, 223, 227, 255), IM_COL32(245, 247, 249, 255),
+                                 IM_COL32(240, 242, 245, 255), IM_COL32(178, 182, 188, 235), IM_COL32(125, 130, 137, 255),
+                                 IM_COL32(225, 225, 225, 255), IM_COL32(78, 82, 89, 150), IM_COL32(8, 10, 13, 182),
+                                 false, 0.f, true, IM_COL32(8, 10, 13, 138)};
+    return hunter;
 }
 ImVec4 vec(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 bool pressed(ImGuiKey key, bool repeat);
@@ -415,18 +404,17 @@ void licenses_text(const Theme &look, float reserve = 0) {
 ImU32 fade(ImU32 c, float a) {
     return (c & 0x00ffffffu) | ((ImU32)std::clamp(((c >> 24) & 0xff) * a, 0.f, 255.f) << 24);
 }
-// The phone's colours beside the theme's: Hunter's are the touch controls' (touch.cpp) - dark plates with a bronze edge
-// and a gold rule, the picked row and tab lit ochre to gold as the game's cursor
+// The phone's colours beside the theme's: Hunter uses translucent charcoal plates, muted separators and pale text.
 struct Look {
     ImU32 plate, edge, rule, lit, ink, dim, glow, bar0, bar1, band;
 };
 Look touch_look() {
     const Theme &t = theme();
     if (t.game)
-        return {IM_COL32(14, 14, 14, 235), IM_COL32(180, 180, 180, 255), IM_COL32(245, 245, 245, 255),
-                IM_COL32(84, 84, 84, 255), IM_COL32(255, 255, 255, 255), IM_COL32(205, 205, 205, 255),
-                IM_COL32(255, 255, 255, 255), IM_COL32(190, 190, 190, 240), IM_COL32(95, 95, 95, 225),
-                IM_COL32(28, 28, 28, 255)};
+        return {IM_COL32(8, 10, 13, 36), IM_COL32(0, 0, 0, 105), IM_COL32(150, 154, 160, 190),
+                IM_COL32(31, 34, 39, 150), IM_COL32(245, 247, 249, 255), IM_COL32(178, 182, 188, 225),
+                IM_COL32(235, 238, 242, 245), IM_COL32(0, 0, 0, 78), IM_COL32(18, 21, 25, 105),
+                IM_COL32(7, 9, 12, 142)};
     return {t.popup, t.divider | IM_COL32_A_MASK, t.accent, fade(t.accent, .35f), t.text, t.text_dim, t.accent_bright,
             fade(t.accent, .55f), fade(t.accent, .25f), t.popup};
 }
@@ -451,22 +439,49 @@ ImFont *title_font() {
     ImGuiIO &io = ImGui::GetIO();
     return io.Fonts->Fonts.Size > 1 ? io.Fonts->Fonts[1] : ImGui::GetFont();
 }
-// A finger's button: a dark square plate with an edge and a rule inside (the touch controls' discs, made square), gold
-// studs on its corners (Hunter); lit while held, faded while it does nothing
-void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled) {
+// The menu's panels use square corners and dark translucent fills. Keep the radius helpers at zero so custom-drawn
+// controls, headers, pickers and help plates follow the same geometry.
+float glass_radius(float) { return 0.f; }
+float glass_round(const ImRect &, float) { return 0.f; }
+// A finger's button: a dark translucent square plate, lighter while held and faded while disabled.
+void plate(ImDrawList *dl, const ImRect &r, float line, bool held, bool enabled, bool flat = false) {
     const Look k = touch_look();
-    float a = enabled ? 1.f : .45f, in = line * 1.8f;
-    dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Max.y + line), fade(IM_COL32(0, 0, 0, 110), a));
+    if (!theme().game) {
+        float a = enabled ? 1.f : .45f, in = line * 1.8f;
+        dl->AddRectFilled(ImVec2(r.Min.x, r.Min.y + line), ImVec2(r.Max.x, r.Max.y + line),
+                          fade(IM_COL32(0, 0, 0, 110), a));
+        dl->AddRectFilled(r.Min, r.Max, fade(held ? k.lit : k.plate, a));
+        dl->AddRect(r.Min, r.Max, fade(k.edge, a), 0, 0, line);
+        dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in),
+                    fade(k.rule, a * .7f), 0, 0, std::max(1.f, line * .45f));
+        if (held)
+            dl->AddRect(ImVec2(r.Min.x - line, r.Min.y - line), ImVec2(r.Max.x + line, r.Max.y + line),
+                        fade(k.glow, .7f), 0, 0, line);
+        return;
+    }
+    if (flat && !held)
+        return;
+    float a = enabled ? 1.f : .45f;
     dl->AddRectFilled(r.Min, r.Max, fade(held ? k.lit : k.plate, a));
-    dl->AddRect(r.Min, r.Max, fade(k.edge, a), 0, 0, line);
-    dl->AddRect(ImVec2(r.Min.x + in, r.Min.y + in), ImVec2(r.Max.x - in, r.Max.y - in), fade(k.rule, a * .7f), 0, 0,
-                std::max(1.f, line * .45f));
-    if (theme().game)
-        for (ImVec2 c : {r.Min, ImVec2(r.Max.x, r.Min.y), ImVec2(r.Min.x, r.Max.y), r.Max})
-            diamond(dl, c, line * 1.5f, fade(k.rule, a));
+    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f), fade(k.bar1, a * .28f));
+}
+// The picked row, tab or tile: a lighter pane of the glass (lighter still at its top and while held), no edge
+void lit_glass(ImDrawList *dl, const ImRect &r, float line, bool held, float edge = .7f,
+                float normal_alpha = .85f, bool held_fill = false, bool blue_held = true) {
+    const Look k = touch_look();
+    if (!theme().game) {
+        dl->AddRectFilledMultiColor(r.Min, r.Max, k.bar0, k.bar1, k.bar1, k.bar0);
+        dl->AddRect(r.Min, r.Max, fade(k.glow, blue_held && held ? 1.f : normal_alpha), 0, 0, line * edge);
+        if (held_fill && held)
+            dl->AddRectFilled(r.Min, r.Max, IM_COL32(255, 255, 255, 40));
+        return;
+    }
+    float rd = glass_round(r, line);
+    dl->AddRectFilled(r.Min, r.Max, k.bar1, rd);
+    dl->AddRectFilled(r.Min, ImVec2(r.Max.x, r.Min.y + r.GetHeight() * .5f),
+                      fade(k.bar0, .4f), rd, ImDrawFlags_RoundCornersTop);
     if (held)
-        dl->AddRect(ImVec2(r.Min.x - line, r.Min.y - line), ImVec2(r.Max.x + line, r.Max.y + line), fade(k.glow, .7f), 0,
-                    0, line);
+        dl->AddRectFilled(r.Min, r.Max, IM_COL32(0, 0, 0, 48), rd);
 }
 // The glyphs on the phone's buttons: an arrow (dir -1: back), a cross (close), - and +
 void chevron(ImDrawList *dl, ImVec2 c, float r, int dir, ImU32 col, float thick) {
@@ -572,13 +587,24 @@ void open_discord() {
 void switch_mark(ImDrawList *dl, const ImRect &r, bool on) {
     const Look k = touch_look();
     float line = s.m.line, in = line * 1.3f, side = r.GetHeight() - in * 2;
-    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(238, 238, 238, 255) : IM_COL32(18, 18, 18, 230));
-    dl->AddRect(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 255) : k.edge, 0, 0, line * .7f);
+    if (!theme().game) {
+        dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(238, 238, 238, 255) : IM_COL32(18, 18, 18, 230));
+        dl->AddRect(r.Min, r.Max, on ? IM_COL32(255, 255, 255, 255) : k.edge, 0, 0, line * .7f);
+        float x_old = on ? r.Max.x - in - side : r.Min.x + in;
+        ImRect knob_old(x_old, r.Min.y + in, x_old + side, r.Max.y - in);
+        dl->AddRectFilled(knob_old.Min, knob_old.Max,
+                          on ? IM_COL32(12, 12, 12, 255) : IM_COL32(165, 165, 165, 255));
+        dl->AddRect(knob_old.Min, knob_old.Max, IM_COL32(0, 0, 0, 170), 0, 0, std::max(1.f, line * .4f));
+        diamond(dl, knob_old.GetCenter(), side * .2f,
+                on ? IM_COL32(255, 255, 255, 255) : IM_COL32(12, 12, 12, 255));
+        return;
+    }
+    dl->AddRectFilled(r.Min, r.Max, on ? IM_COL32(26, 29, 33, 168) : IM_COL32(5, 7, 10, 92));
+    dl->AddRect(r.Min, r.Max, fade(k.edge, .85f), 0, 0, std::max(1.f, line * .5f));
     float x = on ? r.Max.x - in - side : r.Min.x + in;
     ImRect knob(x, r.Min.y + in, x + side, r.Max.y - in);
-    dl->AddRectFilled(knob.Min, knob.Max, on ? IM_COL32(12, 12, 12, 255) : IM_COL32(165, 165, 165, 255));
-    dl->AddRect(knob.Min, knob.Max, IM_COL32(0, 0, 0, 170), 0, 0, std::max(1.f, line * .4f));
-    diamond(dl, knob.GetCenter(), side * .2f, on ? IM_COL32(255, 255, 255, 255) : IM_COL32(12, 12, 12, 255));
+    dl->AddRectFilled(knob.Min, knob.Max,
+                      on ? IM_COL32(205, 209, 214, 205) : IM_COL32(92, 97, 104, 160));
 }
 // The sections' marks in the column at the left (the MH4U port's the same), drawn as lines in col at c, about size
 // across: a controller, an eye, two crossed swords, two hunters, the smithy's hammer, a cog and a scroll
@@ -648,15 +674,23 @@ void section_icon(ImDrawList *dl, int section, ImVec2 c, float size, ImU32 col) 
 // titles' serif; lit while its help is open
 void help_seal(ImDrawList *dl, ImVec2 c, float r, bool open, bool held) {
     const Look k = touch_look();
-    float line = std::max(1.5f, s.m.line * .8f);
-    dl->AddCircleFilled(ImVec2(c.x, c.y + line), r, IM_COL32(0, 0, 0, 110));
-    dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
-    dl->AddCircle(c, r, k.edge, 0, line);
-    dl->AddCircle(c, r - line * 1.7f, fade(k.rule, open ? .9f : .55f), 0, std::max(1.f, line * .5f));
+    if (!theme().game) {
+        float line = std::max(1.5f, s.m.line * .8f);
+        dl->AddCircleFilled(ImVec2(c.x, c.y + line), r, IM_COL32(0, 0, 0, 110));
+        dl->AddCircleFilled(c, r, held || open ? k.lit : k.plate);
+        dl->AddCircle(c, r, k.edge, 0, line);
+        dl->AddCircle(c, r - line * 1.7f, fade(k.rule, open ? .9f : .55f), 0, std::max(1.f, line * .5f));
+    } else {
+        if (held || open)
+            dl->AddCircleFilled(c, r, k.lit);
+    }
     ImFont *tf = title_font();
     float size = std::floor(r * 1.25f);
     ImVec2 ts = tf->CalcTextSizeA(size, FLT_MAX, 0, "?");
-    shadow_text(dl, tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
+    if (theme().game)
+        dl->AddText(tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
+    else
+        shadow_text(dl, tf, size, ImVec2(c.x - ts.x * .5f, c.y - ts.y * .52f), open || held ? k.glow : k.rule, "?");
 }
 // A controller's button in the guide strip at the foot of the phone's menu, as the touch controls draw theirs (the MH4U
 // port's): a dark disc with a bronze rim and the controller's own letter or shape (physical: 0 south, 1 east, 2 west,
@@ -680,15 +714,17 @@ void guide_button(ImDrawList *dl, ImVec2 p, float size, int physical, bool shoul
         const char *name = layout == 0 ? (right ? "RB" : "LB") : layout == 1 ? (right ? "R" : "L") : (right ? "R1" : "L1");
         ImVec2 a(p.x, p.y + size * .14f), b(p.x + size * 1.5f, p.y + size * .86f);
         dl->AddRectFilled(a, b, k.plate, size * .3f);
-        dl->AddRect(a, b, k.edge, size * .3f, 0, line);
+        if (!theme().game) dl->AddRect(a, b, k.edge, size * .3f, 0, line);
         ImVec2 ts = font->CalcTextSizeA(text, FLT_MAX, 0, name);
         shadow_text(dl, font, text, ImVec2((a.x + b.x - ts.x) * .5f, (a.y + b.y - ts.y) * .5f), k.ink, name);
         return;
     }
     ImVec2 c(p.x + size * .5f, p.y + size * .5f);
     dl->AddCircleFilled(c, size * .48f, k.plate);
-    dl->AddCircle(c, size * .48f, k.edge, 0, line);
-    dl->AddCircle(c, size * .48f - line * 1.6f, fade(k.rule, .5f), 0, line * .6f);
+    if (!theme().game) {
+        dl->AddCircle(c, size * .48f, k.edge, 0, line);
+        dl->AddCircle(c, size * .48f - line * 1.6f, fade(k.rule, .5f), 0, line * .6f);
+    }
     if (layout == 2) {  // (PlayStation: its shapes, in the rule's gold)
         float r = size * .2f, t = std::max(1.5f, line * .9f);
         if (physical == 0) dl->AddLine(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), k.rule, t), dl->AddLine(ImVec2(c.x - r, c.y + r), ImVec2(c.x + r, c.y - r), k.rule, t);
@@ -942,6 +978,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(shadows);
     SAME(bloom);
     SAME(grass);
+    SAME(near_leaves);
     SAME(effects);
     SAME(reverb);
     SAME(adreno_fix);
@@ -978,6 +1015,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(end_wait);
     SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
     SAME(detailed_log);
+    SAME(performance_monitor);
     SAME(movesync_log);
     SAME(movesync_enabled);
     SAME(village_in_hub);
@@ -996,6 +1034,10 @@ bool equal(const Config &a, const Config &b) {
     SAME(hdr_brightness);
     SAME(hdr_highlights);
     SAME(mouse_sensitivity);
+    SAME(stick_camera_smoothing);
+    SAME(camera_key_speed);
+    SAME(fix_walk_cycle);
+    SAME(compat_mode);
     SAME(touch_controls);
     SAME(touch_hud);
     SAME(touch_camera);
@@ -1605,7 +1647,7 @@ void crossplay_saved(const Config &before, const Config &now) {
     if (!rooms_now || !now.xroom_host) xroomhost_stop();
     if (before.crossplay == XPLAY_RYUJINX && now.crossplay != XPLAY_RYUJINX) ryuldn_leave();
 }
-void crossplay_rows(std::vector<Row> &r) {
+void crossplay_choice_row(std::vector<Row> &r) {
     Config &c = s.draft;
     add_choice(r, "xplay", xl("Play online with", "Jugar en línea con"), c.crossplay,
                {xl("This app's hubs", "Las salas de esta app"),
@@ -1622,6 +1664,9 @@ void crossplay_rows(std::vector<Row> &r) {
                        "jugadores de esos emuladores y de esta app. Ryujinx: los servidores LDN de Ryujinx (y Ryubing). Todos "
                        "necesitan la versión " XPLAY_GAME_VERSION " del juego. Después, Crear sala y Buscar salas funcionan "
                        "como siempre.");
+}
+void crossplay_rows(std::vector<Row> &r) {
+    Config &c = s.draft;
     if (!c.crossplay) return;
     XStatus st;
     bool rooms = c.crossplay == XPLAY_ROOMS;
@@ -1663,8 +1708,8 @@ void crossplay_rows(std::vector<Row> &r) {
         {
             static std::vector<XLobbyRoom> listed;
             static bool asked;  // (the list opens by itself when the answer comes after a tap)
-            XLobbyRoom found[XLOBBY_MAX];
-            int lstate = XL_NONE, n = xlobby_rooms(found, XLOBBY_MAX, &lstate);
+            std::vector<XLobbyRoom> found(XLOBBY_MAX);
+            int lstate = XL_NONE, n = xlobby_rooms(found.data(), XLOBBY_MAX, &lstate);
             Row row;
             row.id = "xplay.lobby";
             row.title = xl("Public rooms", "Salas públicas");
@@ -1679,9 +1724,9 @@ void crossplay_rows(std::vector<Row> &r) {
                           "\"contraseña\" necesitan la suya.");
             Row copy = row;
             auto open_list = [copy]() {
-                XLobbyRoom all[XLOBBY_MAX];
-                int st = XL_NONE, k = xlobby_rooms(all, XLOBBY_MAX, &st);
-                listed.assign(all, all + k);
+                std::vector<XLobbyRoom> all(XLOBBY_MAX);
+                int st = XL_NONE, k = xlobby_rooms(all.data(), XLOBBY_MAX, &st);
+                listed.assign(all.begin(), all.begin() + std::max(k, 0));
                 if (!k) return;
                 std::vector<std::string> names;
                 for (const XLobbyRoom &x : listed)
@@ -1802,30 +1847,51 @@ void reset_crossplay() {
     SDL_strlcpy(c.ryu_server, f.ryu_server, sizeof c.ryu_server);
     SDL_strlcpy(c.ryu_passphrase, f.ryu_passphrase, sizeof c.ryu_passphrase);
 }
-MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay);
+MENU_ENTRY("multiplayer/crossplay", 10, crossplay_rows, reset_crossplay, []() { return s.draft.crossplay != 0; });
 // Crossplay with the MHXX Android port: direct LAN on the same Wi-Fi or a crossplay-capable community hub.
+// (1.0.2.6) Play with MHXX players: with Play online with on this app's hubs, the hubs are crossplay hubs with the MHXX
+// port's players (runtime/net/xpia.c, the hub server's link 0x3800); the port's additions their game lacks go off
+bool mhxx_on() { return s.draft.play_with_mhxx && s.draft.crossplay == XPLAY_OFF; }
+void mhxx_off_note(std::vector<Row> &r) {
+    if (mhxx_on())
+        note(r, "xplay.mhxx.off", xl("Off while Play with MHXX players is on (Multiplayer).",
+                                     "Apagado mientras Jugar con jugadores de MHXX está activado (Multijugador)."));
+}
 void play_with_mhxx_row(std::vector<Row> &r) {
-    add_bool(r, "xplay.mhxx", xl("Play with MHXX players", "Jugar con jugadores de MHXX"),
-             &s.draft.play_with_mhxx, ini("PlayWithMHXX"));
-    r.back().enabled = s.draft.crossplay == XPLAY_OFF;
-    r.back().help = xl("Creates and searches for hubs shared with the MHXX port. On the same Wi-Fi, discovery and data go "
-                       "directly between devices without a hub server. Across the internet, the Hub server setting below "
-                       "is used; when it is Off, only direct Wi-Fi works. Leave Play online with set to This app's hubs. "
-                       "Everyone needs compatible MHGU / MHXX game versions. Restart required.",
-                       "Crea y busca salas compartidas con el port MHXX. En la misma Wi-Fi, la búsqueda y los datos van "
-                       "directamente entre dispositivos, sin servidor de salas. Por internet se usa el Servidor de salas "
-                       "de abajo; si está en Off, solo funciona por Wi-Fi directa. Deja Jugar en línea con en Las salas "
-                       "de esta app. Todos necesitan versiones compatibles de MHGU / MHXX. Requiere reiniciar.");
-    if (s.draft.play_with_mhxx && xpia_server_refused())
+    Config &c = s.draft;
+    if (c.crossplay != XPLAY_OFF) return;  // (emulators' rooms or Ryujinx: not this app's hubs)
+    add_bool(r, "xplay.mhxx", "Play with MHXX players", &c.play_with_mhxx, ini("PlayWithMHXX"));
+    r.back().title = xl("Play with MHXX players", "Jugar con jugadores de MHXX");
+    r.back().help = xl("On: the hubs you create and search go through the crossplay link of the hub server below, with "
+                       "the players of the MHXX port (Monster Hunter XX 1.4, phones and PCs) and of this app who have it "
+                       "on. With Hub server as it comes they go through " XPLAY_DEFAULT_SERVER ", another community "
+                       "server run by players, as the default lists MHGU's own hubs only (the MHXX app's default is the "
+                       "same). Players who have it off don't see these hubs, and you don't see theirs. The matchmaking key "
+                       "isn't used for them (MHXX has none). While it is on the game plays as the original: Sync small "
+                       "monsters, the monster HP settings and Village quests in the Hub are off. On the same Wi-Fi the hubs "
+                       "also meet with no server; with the server Off, only there. From the next start.",
+                       "Activado: las salas que creas y buscas van por el enlace de juego cruzado del servidor de salas de "
+                       "abajo, con los jugadores del port de MHXX (Monster Hunter XX 1.4, teléfonos y PC) y de esta app "
+                       "que lo tengan activado. Con Servidor de salas como viene van por " XPLAY_DEFAULT_SERVER ", otro "
+                       "servidor de la comunidad que mantienen jugadores, porque el predeterminado solo lista las salas de "
+                       "MHGU (la app de MHXX trae el mismo). Quienes lo tienen apagado no ven estas salas, ni tú las "
+                       "suyas. La clave de emparejamiento no se usa para ellas (MHXX no tiene). Mientras está activado el "
+                       "juego funciona como "
+                       "el original: Sincronizar monstruos pequeños, los ajustes de vida de los monstruos y las misiones "
+                       "de la Aldea en la sala quedan apagados. En la misma Wi-Fi las salas también se encuentran sin "
+                       "servidor; con el servidor en Ninguno, solo ahí. Desde el próximo inicio.");
+    if (xpia_server_refused())  // (the hub server answered that it doesn't take the crossplay link: runtime/net/xpia.c)
         note(r, "xplay.mhxx.refused",
              xpia_server_refused_default()
-                 ? xl("This hub server only lists MHGU hubs and does not support MHGU-MHXX crossplay. Choose another Hub server.",
-                      "Este servidor solo publica salas de MHGU y no admite el juego cruzado MHGU-MHXX. Elige otro Servidor de salas.")
-                 : xl("This Hub server answered with an incompatible protocol and does not support MHGU-MHXX crossplay. Choose another server.",
-                      "Este Servidor de salas respondió con un protocolo incompatible y no admite el juego cruzado MHGU-MHXX. Elige otro servidor."));
+                 ? xl("This hub server doesn't host crossplay hubs yet (it only lists MHGU's). Choose another server in Hub server.",
+                      "Este servidor de salas todavía no aloja salas de juego cruzado (solo lista las de MHGU). Elige otro "
+                      "servidor en Servidor de salas.")
+                 : xl("This hub server doesn't host crossplay hubs (it answered: another version). Choose another server in Hub server.",
+                      "Este servidor de salas no aloja salas de juego cruzado (respondió: otra versión). Elige otro servidor "
+                      "en Servidor de salas."));
 }
-MENU_ENTRY("multiplayer", 4, play_with_mhxx_row,
-           []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
+MENU_ENTRY("multiplayer", 3, crossplay_choice_row, []() { s.draft.crossplay = config_defaults().crossplay; });
+MENU_ENTRY("multiplayer", 4, play_with_mhxx_row, []() { s.draft.play_with_mhxx = config_defaults().play_with_mhxx; });
 // The hub server and key being edited: checked as the page shows them (once the notice about playing online was
 // closed: settings_panel_online_ok) and on request (runtime/net/ldn.c); the value: the server's last known state, from
 // the check or from the game's own searches and hubs
@@ -2051,41 +2117,124 @@ std::vector<ModEntry> suggested_mods() {
         snprintf(order[slots[k]].name, sizeof order[slots[k]].name, "%s", involved[k].c_str());
     return order;
 }
-// One row per pair of mods that are on and change the same file or archive entry; selecting it picks the one used
+// ARC conflicts are shown once per archive entry, with all active source mods offered together.
 void conflict_rows(std::vector<Row> &r) {
     auto result = mods.scan;
     if (!result || !result->done)
         return;
+
+    struct ArcRow {
+        std::string archive, entry;
+        uint32_t type = 0;
+        int kind = MOD_CONFLICT_DATA_DIFFERENT;
+        std::vector<std::string> mods;
+    };
+    std::vector<ArcRow> arc_rows;
+
     for (int k = 0; k < result->scan.nconflicts; ++k) {
         const ModConflict &c = result->scan.conflicts[k];
-        if (!c.replaced)  // (archives whose changes are combined are not a problem)
-            continue;
         int ia = mod_index(result->names[c.a]), ib = mod_index(result->names[c.b]);
         if (ia < 0 || ib < 0 || !mods.draft[ia].on || !mods.draft[ib].on)
             continue;
-        if (ia > ib)
-            std::swap(ia, ib);
-        const char *first = mods.draft[ia].name, *second = mods.draft[ib].name;
-        std::string text = fmt("%s and %s both change %d file(s); %s is used", first, second, c.replaced, second);
-        std::string a = first, b = second;
-        action(r, "mods.conflict." + std::to_string(k), text, []() {});
-        {  // select it to choose which of the two is used: that one moves below the other
-            Row &row = r.back();
-            Row copy = row;
-            copy.title = tr("Which mod is used?");
-            row.menu = true;
-            row.activate = [copy, a, b]() {
-                choices(copy, {fmt("Use %s", a.c_str()), fmt("Use %s", b.c_str())}, 1, [a, b](int v) {
-                    int ia = mod_index(a), ib = mod_index(b), win = v ? ib : ia, lose = v ? ia : ib;
-                    if (ia < 0 || ib < 0 || win > lose)
-                        return;
-                    ModEntry moved = mods.draft[win];
-                    mods.draft.erase(mods.draft.begin() + win);
-                    mods.draft.insert(mods.draft.begin() + lose, moved);  // (the loser is now one place earlier)
-                    s.saved_notice = false;
-                });
-            };
+        const std::string a = mods.draft[ia].name, b = mods.draft[ib].name;
+        for (int eidx = 0; eidx < c.nentries; ++eidx) {
+            const ModConflictEntry &e = c.entries[eidx];
+            // Identical ARC data has no meaningful source choice, so keep it out of the review list.
+            if (e.kind == MOD_CONFLICT_IDENTICAL) continue;
+            if (e.kind == MOD_CONFLICT_FILE) {
+                int first_index = ia, second_index = ib;
+                if (first_index > second_index) std::swap(first_index, second_index);
+                std::string first = mods.draft[first_index].name, second = mods.draft[second_index].name;
+                std::string path = e.archive;
+                std::string short_path = path;
+                size_t slash = short_path.find_last_of("/\\");
+                if (slash != std::string::npos) short_path.erase(0, slash + 1);
+                std::string text = fmt("File: %s", short_path.c_str());
+                std::string id = "mods.conflict.file." + std::to_string(k) + "." + std::to_string(eidx);
+                action(r, id, text, []() {});
+                Row &row = r.back();
+                row.value = fmt("%s wins", second.c_str());
+                row.help = fmt("%s and %s both change this file:\n%s\nCurrent winner: %s (load order).",
+                               first.c_str(), second.c_str(), path.c_str(), second.c_str());
+                Row copy = row;
+                copy.title = tr("Which mod is used?");
+                row.menu = true;
+                row.activate = [copy, first, second]() {
+                    choices(copy, {fmt("Use %s", first.c_str()), fmt("Use %s", second.c_str())}, 1,
+                            [first, second](int v) {
+                        int ia = mod_index(first), ib = mod_index(second);
+                        int win = v ? ib : ia, lose = v ? ia : ib;
+                        if (ia < 0 || ib < 0 || win < 0 || lose < 0 || win > lose) return;
+                        ModEntry moved = mods.draft[win];
+                        mods.draft.erase(mods.draft.begin() + win);
+                        mods.draft.insert(mods.draft.begin() + lose, moved);
+                        s.saved_notice = false;
+                    });
+                };
+                continue;
+            }
+
+            auto at = std::find_if(arc_rows.begin(), arc_rows.end(), [&](const ArcRow &item) {
+                return item.archive == e.archive && item.entry == e.entry && item.type == e.type;
+            });
+            if (at == arc_rows.end()) {
+                arc_rows.push_back({e.archive, e.entry, e.type, e.kind, {}});
+                at = arc_rows.end() - 1;
+            }
+            if (std::find(at->mods.begin(), at->mods.end(), a) == at->mods.end()) at->mods.push_back(a);
+            if (std::find(at->mods.begin(), at->mods.end(), b) == at->mods.end()) at->mods.push_back(b);
+            if (e.kind == MOD_CONFLICT_DATA_DIFFERENT) at->kind = MOD_CONFLICT_DATA_DIFFERENT;
         }
+    }
+
+    for (size_t index = 0; index < arc_rows.size(); ++index) {
+        ArcRow &item = arc_rows[index];
+        std::stable_sort(item.mods.begin(), item.mods.end(), [](const std::string &a, const std::string &b) {
+            return mod_index(a) < mod_index(b);
+        });
+        if (item.mods.size() < 2) continue;
+        char saved[256] = {};
+        bool has_saved = arc_resolution_get(item.archive.c_str(), item.entry.c_str(), item.type, saved, sizeof saved);
+        int saved_index = -1;
+        for (int i = 0; i < (int)item.mods.size(); ++i)
+            if (item.mods[i] == saved) saved_index = i;
+        bool saved_active = has_saved && saved_index >= 0;
+        const std::string &load_order_winner = item.mods.back();
+        const std::string &current_winner = saved_active ? item.mods[saved_index] : load_order_winner;
+        std::string status = saved_active ? "saved choice" : "load order";
+        std::string involved;
+        for (const auto &name : item.mods) {
+            if (!involved.empty()) involved += ", ";
+            involved += name;
+        }
+        std::string short_archive = item.archive;
+        size_t slash = short_archive.find_last_of("/\\");
+        if (slash != std::string::npos) short_archive.erase(0, slash + 1);
+        std::string label = fmt("%s / %s", short_archive.c_str(), item.entry.c_str());
+        action(r, "mods.conflict.arc." + std::to_string(index), label, []() {});
+        Row &row = r.back();
+        row.value = current_winner;
+        row.help = fmt("Archive: %s\nChanged by: %s\nCurrent source: %s (%s).",
+                       item.archive.c_str(), involved.c_str(), current_winner.c_str(), status.c_str());
+        Row copy = row;
+        copy.title = tr("Choose the source for this ARC entry");
+        row.menu = true;
+        std::vector<std::string> candidates = item.mods;
+        std::string archive = item.archive, entry = item.entry;
+        uint32_t type = item.type;
+        row.activate = [copy, candidates, archive, entry, type, saved_active, saved_index]() {
+            std::vector<std::string> options;
+            for (const auto &name : candidates) options.push_back(fmt("Use %s", name.c_str()));
+            options.push_back(tr("Follow load order"));
+            int selected = saved_active ? saved_index : (int)candidates.size();
+            choices(copy, std::move(options), selected, [candidates, archive, entry, type](int choice) {
+                bool ok = choice >= (int)candidates.size()
+                              ? arc_resolution_clear(archive.c_str(), entry.c_str(), type)
+                              : arc_resolution_set(archive.c_str(), entry.c_str(), type, candidates[choice].c_str());
+                if (ok) s.saved_notice = false;
+                else s.error = tr("Could not save the ARC entry source choice.");
+            });
+        };
     }
 }
 #ifndef __ANDROID__
@@ -2316,7 +2465,7 @@ void mods_rows(std::vector<Row> &r) {
     auto result = mods.scan;  // (the scan thread fills it; `done` says when)
 #ifdef __ANDROID__  // (as the cheats: copied into the app's folders by ImportActivity)
     action(r, "mods.add", tr("Add a mod"), []() { ui_request_import(1); });
-    r.back().help = tr("Copies a mod's folder (with romfs or exefs in it) or its .zip from your phone's storage. You can also put it yourself in the mods folder inside your game folder. The game restarts to load it.");
+    r.back().help = tr("Choose a mod .zip from your phone's storage. The game restarts to load it.");
     // (DLC: the game takes them only in its Download menu, which needs its online services, and stops with an error
     // without them, even with a connection said to be there. The rest is in place - services/dlc.c, ImportActivity -
     // and the row shows in a test run with MHGU_DLC=1)
@@ -2405,9 +2554,10 @@ void mods_rows(std::vector<Row> &r) {
         if (found.empty())
             action(r, "mods.clear", tr("No conflicts found"), []() {});
         else {
-            action(r, "mods.conflicts", fmt("Mods change the same files (%d): select to review", (int)found.size()),
+            action(r, "mods.conflicts", fmt("Conflicts: %d — review", (int)found.size()),
                    []() { push(View::Conflicts, ""); });
             r.back().value = "!";
+            r.back().help = tr("Only files with different contents and ARC entries with different data are listed. Identical ARC duplicates are hidden.");
         }
     }
     auto order = suggested_mods();
@@ -3256,14 +3406,7 @@ void user_shader_rows(std::vector<Row> &r) {
     r.push_back(std::move(builtin_top));
 
     if (!reshade) {
-        note(r, "shader.active",
-             renderer == "glsl" && !selected_glsl.empty()
-                 ? en_es("Active GLSL shader: ", "Shader GLSL activo: ") + selected_glsl
-                 : selected_glsl.empty()
-                       ? en_es("Last GLSL selection: none. Renderer: Built-in.", "Última selección GLSL: ninguna. Motor: integrado.")
-                       : en_es("GLSL saved: ", "GLSL guardado: ") + selected_glsl +
-                             en_es(" (inactive; select the row to activate it).", " (inactivo; selecciona la fila para activarlo)."));
-        header(r, "shader.installed", en_es("Installed GLSL shaders", "Shaders GLSL instalados"));
+        header(r, "shader.installed", en_es("GLSL shaders", "Shaders GLSL"));
         const auto &shaders = user_shader_files();
         size_t shown = 0;
         for (const auto &name : shaders) {
@@ -3310,43 +3453,13 @@ void user_shader_rows(std::vector<Row> &r) {
             r.back().help = en_es("Open a separate page to adjust the active shader's exposed values.",
                                   "Abre una página aparte para ajustar los valores expuestos por el shader activo.");
         }
-        note(r, "shader.depth", en_es("Custom GLSL can read scene depth as depthTex (binding 1).",
-                                      "GLSL personalizado puede leer profundidad de escena en depthTex (binding 1)."));
-        note(r, "shader.parameters.help",
-             en_es("Parameter syntax: // @param name float default min max step Display name. Types: float, int, bool; up to 16.",
-                   "Sintaxis: // @param name float default min max step Nombre visible. Tipos: float, int, bool; máximo 16."));
         action(r, "shader.import.glsl", en_es("Import GLSL shader (.glsl)", "Importar shader GLSL (.glsl)"),
                []() { request_shader_file_picker(); });
         r.back().help = en_es("Copies a .glsl file into the shaders folder. Importing does not automatically activate it.",
                               "Copia un archivo .glsl a la carpeta shaders. Importar no lo activa automáticamente.");
     } else {
-        note(r, "shader.active",
-             renderer == "reshade" ? (active_reshade_kind() == "preset"
-                                            ? en_es("Active renderer: ReShade preset.", "Motor activo: preset ReShade.")
-                                            : active_reshade_kind() == "effect"
-                                                  ? en_es("Active renderer: ReShade FX effect.", "Motor activo: efecto ReShade FX.")
-                                                  : en_es("ReShade selected, but no preset or FX effect is selected.",
-                                                          "ReShade seleccionado, pero no hay preset ni efecto FX seleccionado."))
-                                   : en_es("ReShade is inactive. Selecting a preset or effect switches away from GLSL.",
-                                            "ReShade está inactivo. Seleccionar un preset o efecto cambiará desde GLSL."));
         const int library_state = g_reshade_library_scan_state.load(std::memory_order_acquire);
-        if (library_state == 2) {
-            note(r, "shader.library.summary",
-                 fmt("Indexed library: %zu effects, %zu include/texture assets, duplicate FX/asset/technique groups %zu/%zu/%zu, missing/optional dependencies %zu/%zu, depth %zu, source features compute/stencil/blend/sRGB/MRT %zu/%zu/%zu/%zu/%zu. Manifest: shaders/library_manifest.json",
-                     g_reshade_library_effect_count.load(std::memory_order_acquire),
-                     g_reshade_library_asset_count.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_fx.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_assets.load(std::memory_order_acquire),
-                     g_reshade_library_duplicate_techniques.load(std::memory_order_acquire),
-                     g_reshade_library_missing.load(std::memory_order_acquire),
-                     g_reshade_library_optional_missing.load(std::memory_order_acquire),
-                     g_reshade_library_depth.load(std::memory_order_acquire),
-                     g_reshade_library_compute.load(std::memory_order_acquire),
-                     g_reshade_library_stencil.load(std::memory_order_acquire),
-                     g_reshade_library_blend.load(std::memory_order_acquire),
-                     g_reshade_library_srgb.load(std::memory_order_acquire),
-                     g_reshade_library_mrt.load(std::memory_order_acquire)));
-        } else if (library_state == 1) {
+        if (library_state == 1) {
             note(r, "shader.library.scanning", en_es("Indexing ReShade effects, include chains and external textures in the background…",
                                                     "Indexando efectos ReShade, cadenas include y texturas externas en segundo plano…"));
         } else if (library_state == 3) {
@@ -3373,9 +3486,6 @@ void user_shader_rows(std::vector<Row> &r) {
                     else
                         LOG("[shader][reshade] could not select preset: %s\n", name.c_str());
                 };
-                preset_row.help = en_es(
-                    "Select this preset. Its effect sources and dependencies are scanned separately. On Android, press and hold this row to delete only the .ini; installed .fx/.fxh files and textures are kept.",
-                    "Selecciona este preset. Sus efectos y dependencias se analizan por separado. En Android, mantén pulsada esta fila para eliminar solo el .ini; los archivos .fx/.fxh y las texturas instalados se conservan.");
 #ifdef __ANDROID__
                 preset_row.long_press = [name]() {
                     s.shader_remove_is_preset = true;
@@ -3396,8 +3506,15 @@ void user_shader_rows(std::vector<Row> &r) {
         if (!selected_preset.empty()) {
             preset_path = user_shader_directory() / "presets" / selected_preset;
             preset = loaded_reshade_preset();
-            note(r, "shader.preset.current",
-                 en_es("Selected preset: ", "Preset seleccionado: ") + selected_preset);
+            action(r, "shader.export.preset",
+                   en_es("Export selected ReShade preset (.ini)", "Exportar preset ReShade seleccionado (.ini)"),
+                   [selected_preset]() {
+#ifdef __ANDROID__
+                       ui_request_activity("showShaderPresetExport");
+#else
+                       ui_request_shader_preset_export(selected_preset.c_str());
+#endif
+                   });
             if (!preset) {
                 const std::string error = reshade_preset_load_error();
                 note(r, "shader.preset.error",
@@ -3405,11 +3522,6 @@ void user_shader_rows(std::vector<Row> &r) {
                                             "Analizando biblioteca de efectos y validando dependencias…")
                                    : en_es("Preset unavailable: ", "Preset no disponible: ") + error);
             } else {
-                char summary[180];
-                snprintf(summary, sizeof summary, "%zu technique(s), %zu effect source(s), %zu missing technique(s), %zu unsupported",
-                         preset->techniques.size(), preset->source_effect_count,
-                         preset->missing_technique_count, preset->unsupported_technique_count);
-                note(r, "shader.preset.summary", summary);
                 if (renderer != "reshade" || active_reshade_kind() != "preset") {
                     action(r, "shader.preset.activate", en_es("Activate ReShade preset", "Activar preset ReShade"),
                            [selected_preset]() {
@@ -3480,8 +3592,6 @@ void user_shader_rows(std::vector<Row> &r) {
                             setting_row.id = "shader.preset.setting." + std::to_string(i);
                             setting_row.title = "[" + setting.section + "] " + setting.name;
                             setting_row.value = setting.value;
-                            setting_row.help = en_es("Read from the imported INI. Live runtime editing for ReShade uniforms and preset variables is not connected yet.",
-                                                      "Leído del INI importado. La edición en vivo de uniformes ReShade y variables del preset aún no está conectada.");
                             r.push_back(std::move(setting_row));
                         }
                         if (preset->parameters.size() > max_settings)
@@ -3497,13 +3607,9 @@ void user_shader_rows(std::vector<Row> &r) {
         }
         action(r, "shader.import.preset", en_es("Import ReShade preset (.ini)", "Importar preset ReShade (.ini)"),
                []() { request_shader_file_picker(); });
-        r.back().help = en_es("Imports a ReShade .ini preset. Its .fx/.fxh files and textures are separate files and must also be installed.",
-                              "Importa un preset ReShade .ini. Sus archivos .fx/.fxh y texturas son archivos separados y también deben instalarse.");
 #ifdef __ANDROID__
         action(r, "shader.import.preset.pack", en_es("Import shader/preset pack (.zip)", "Importar paquete de shaders/preset (.zip)"),
                []() { request_shader_file_picker(); });
-        r.back().help = en_es("Safely installs supported .fx/.fxh files, textures and any single root-level .ini preset from the ZIP. A bundled preset is selected automatically.",
-                              "Instala de forma segura archivos .fx/.fxh, texturas y un único preset .ini en la raíz del ZIP. El preset incluido se selecciona automáticamente.");
 #endif
 
 
@@ -3525,8 +3631,6 @@ void user_shader_rows(std::vector<Row> &r) {
             });
             r.back().value = g_reshade_library_query.empty()
                 ? en_es("FX, FXH and textures", "FX, FXH y texturas") : g_reshade_library_query;
-            r.back().help = en_es("Search by filename, folder, package, or declared technique. FX effects, include files, and textures are shown only in this Library tab.",
-                                  "Busca por nombre, carpeta, paquete o técnica declarada. Los efectos FX, archivos include y texturas solo aparecen en esta pestaña Library.");
             if (!g_reshade_library_query.empty()) action(r, "shader.library.search.clear", en_es("Clear search", "Borrar búsqueda"), []() { g_reshade_library_query.clear(); });
 
             std::string folded_query = g_reshade_library_query;
@@ -3664,17 +3768,11 @@ void user_shader_rows(std::vector<Row> &r) {
         }
 #ifdef __ANDROID__
         action(r, "shader.import.pack", en_es("Import ReShade shader pack (.zip)", "Importar paquete ReShade (.zip)"), []() { request_shader_file_picker(); });
-        r.back().help = en_es("Safely imports .fx effects, .fxh includes, textures, and .ini presets while preserving relative folders.",
-                              "Importa de forma segura efectos .fx, includes .fxh, texturas y presets .ini conservando las carpetas relativas.");
 #endif
         action(r, "shader.import.fx", en_es("Import ReShade effect (.fx)", "Importar efecto ReShade (.fx)"), []() { request_shader_file_picker(); });
-        r.back().help = en_es("Adds one .fx effect to the ReShade Library. Its .fxh includes and external textures remain separate library files.",
-                              "Añade un efecto .fx a la biblioteca ReShade. Sus includes .fxh y texturas externas siguen siendo archivos separados de la biblioteca.");
     }
 
-        note(r, "shader.reshade.status",
-             en_es("ReShade Vulkan graphics multi-pass runtime is integrated, including MRT, per-target blend, sRGB output and stencil. The compute executor supports typed 1D/2D storage images (1D internal storage targets only), 1D/2D sampled-image and UBO bindings, reflected image-dimension checks, bounded X/Y/Z dispatch, and Workgroup/groupshared atomics plus storage-image atomics when the bound Vulkan format advertises VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT. Storage-buffer/unknown atomics, formatless storage images, storage buffers, 3D images and same-pass read/write aliases remain unsupported and fall back to the original game image. HDR10 and frame-generation presentation also bypass this executor. Detailed Log records compute entry points, local workgroup size, dispatch groups, storage bindings, and execution fallbacks. Android device validation is still pending.",
-                   "El motor gráfico Vulkan multipase de ReShade está integrado, incluidos MRT, mezcla por destino, salida sRGB y stencil. El ejecutor compute admite imágenes storage 1D/2D con formato explícito (solo destinos storage internos 1D), imágenes muestreadas 1D/2D y enlaces UBO, comprobación de dimensiones reflejadas, dispatch X/Y/Z limitado por Vulkan y atomics Workgroup/groupshared más atomics de imágenes storage cuando el formato Vulkan enlazado anuncia VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT. Los atomics de storage buffers o punteros desconocidos, las imágenes storage sin formato, los storage buffers, las imágenes 3D y los alias de lectura/escritura en el mismo pase siguen sin admitirse y vuelven a la imagen original del juego. HDR10 y la generación de fotogramas también omiten este motor. El registro detallado incluye entradas compute, tamaño local de grupo, grupos de dispatch, enlaces storage y fallos de ejecución. La validación en Android sigue pendiente."));
+
     }
 }
 MENU_ENTRY("shader", 10, user_shader_rows);
@@ -3695,6 +3793,18 @@ void reset_effects() { s.draft.effects = config_defaults().effects; }
 // is the setting, nothing to put back); the 3D resolution (scale_row) stays where it was, at 30
 MENU_ENTRY("graphics", 55, effects_row, reset_effects);
 MENU_ENTRY("graphics/advanced", 50, cache_clear_row);
+void walkcycle_row(std::vector<Row> &r) {
+    add_bool(r, "walkcycle", "Fix village walking animation", &s.draft.fix_walk_cycle, ini("FixWalkCycle"));
+    r.back().help = tr("Corrects the village walking motion only when its original data matches a known fingerprint. Takes effect after restarting the game.");
+}
+void reset_walkcycle_row() { s.draft.fix_walk_cycle = config_defaults().fix_walk_cycle; }
+MENU_ENTRY("graphics/advanced", 60, walkcycle_row, reset_walkcycle_row);
+void compat_mode_row(std::vector<Row> &r) {
+    add_bool(r, "compat", "Vulkan compatibility mode", &s.draft.compat_mode, ini("CompatibilityMode"));
+    r.back().help = tr("Uses CPU ASTC decoding, disables custom border colours and timeline semaphores, uses 32-bit shader math instead of shaderInt64, and requests Vulkan robustness2 protection when supported. Try only for Vulkan crashes or rendering instability. May reduce performance; restart required.");
+}
+void reset_compat_mode_row() { s.draft.compat_mode = config_defaults().compat_mode; }
+MENU_ENTRY("graphics/advanced", 70, compat_mode_row, reset_compat_mode_row);
 
 // Android-only import and launcher actions. These rows are still registered below.
 #ifdef __ANDROID__
@@ -3869,6 +3979,7 @@ void rows_controls_touch_10(std::vector<Row> &r) {
     Config &c = s.draft;
     number(r, "touch.opacity", tr("Opacity"), &c.touch_opacity, lo("Opacity"), hi("Opacity"), .05f, ini("Opacity"));
     r.back().value = std::to_string((int)std::lround(c.touch_opacity * 100)) + "%";
+    r.back().help = tr("Overall opacity for all touch controls. It multiplies the current layout's all-button and individual opacity.");
 }
 void reset_controls_touch_10() { s.draft.touch_opacity = config_defaults().touch_opacity; }
 MENU_ENTRY("controls/touch", 10, rows_controls_touch_10, reset_controls_touch_10);
@@ -3891,12 +4002,30 @@ void reset_controls_touch_40() {
     s.draft.phone_rumble = f.phone_rumble;
 }
 MENU_ENTRY("controls/touch", 40, rows_controls_touch_40, reset_controls_touch_40);
+void rows_controls_touch_66(std::vector<Row> &r) {
+    add_bool(r, "touch.camright", "Camera on the right half only",
+             &s.draft.touch_show[TB_CAM_RIGHT], ini("CameraRightHalf"));
+    r.back().help = tr("On: dragging turns the camera only on the right half of the screen, so a missed touch near the stick doesn't move it. Off: anywhere no control is.");
+}
+void reset_controls_touch_66() {
+    s.draft.touch_show[TB_CAM_RIGHT] = config_defaults().touch_show[TB_CAM_RIGHT];
+}
+MENU_ENTRY("controls/touch", 66, rows_controls_touch_66, reset_controls_touch_66);
 // Controls > Controller
 void rows_controls_pad_10(std::vector<Row> &r) {
     add_choice(r, "face", "Face buttons", s.draft.face_buttons, {tr("Position"), tr("Label")},
                [](int v) { s.draft.face_buttons = v; }, ini("FaceButtons"));
+    add_bool(r, "camera.smoothing", "Stick camera smoothing", &s.draft.stick_camera_smoothing,
+             ini("StickCameraSmoothing"));
+    number(r, "camera.keys", "Camera key speed (degrees/s)", &s.draft.camera_key_speed,
+           (int)lo("CameraKeySpeed"), (int)hi("CameraKeySpeed"), 5, ini("CameraKeySpeed"));
 }
-void reset_controls_pad_10() { s.draft.face_buttons = config_defaults().face_buttons; }
+void reset_controls_pad_10() {
+    Config f = config_defaults();
+    s.draft.face_buttons = f.face_buttons;
+    s.draft.stick_camera_smoothing = f.stick_camera_smoothing;
+    s.draft.camera_key_speed = f.camera_key_speed;
+}
 MENU_ENTRY("controls/pad", 10, rows_controls_pad_10, reset_controls_pad_10);
 void rows_controls_pad_20(std::vector<Row> &r) {
     if (!touch_rows()) {  // (a controller's button or a key presses them: that view's combined buttons alone)
@@ -4068,10 +4197,10 @@ void rows_graphics_20(std::vector<Row> &r) {
 #endif
 #ifndef __ANDROID__
     // left / right: one frame per second more or less; Confirm: the common ones
-    static const int presets[] = {15, 20, 30, 60, 90, 120, 144, 240, FPS_UNLIMITED};
+    static const int presets[] = {15, 20, 30, 45, 50, 60, 90, 120, 144, 240, FPS_UNLIMITED};
 #else
-    r.back().help = tr("Choose 30, 60, 90 or 120 frames per second. A lower limit can reduce heat and battery use. VSync still controls how frames are displayed on the screen.");
-    static const int presets[] = {30, 60, 90, 120};
+    r.back().help = tr("Choose 30, 45, 50, 60, 90 or 120 frames per second. A lower limit can reduce heat and battery use. VSync still controls how frames are displayed on the screen.");
+    static const int presets[] = {30, 45, 50, 60, 90, 120};
 #endif
     r.back().menu = true;
     Row copy = r.back();
@@ -4127,7 +4256,7 @@ void rows_graphics_35(std::vector<Row> &r) {
         "of that smaller picture, so they get the same filter; with Low-end mode they are drawn over it as before. Not "
         "used with FSR, which rebuilds the picture itself, except on a GPU where FSR can't run (Vulkan 1.1): there it scales "
         "up the FSR quality's size. It changes nothing at 100%, costs next to nothing, and works with "
-        "MSAA, FXAA, the Colour page, HDR and frame generation.",
+        "MSAA, FXAA, HDR and frame generation.",
         "Cómo se agranda la imagen 3D hasta la pantalla cuando la resolución 3D está por debajo de 100%. "
         "Suave mezcla sus píxeles: más suave, como antes. Nítido (vecino más cercano) hace de cada "
         "uno de sus píxeles un bloque nítido de la pantalla: definido, pero en bloques; se ve más parejo a "
@@ -4135,7 +4264,7 @@ void rows_graphics_35(std::vector<Row> &r) {
         "imagen más chica y llevan el mismo filtro; con el modo gama baja se dibujan encima como siempre. No se usa "
         "con FSR, que reconstruye la imagen él mismo, salvo en una GPU donde FSR no puede andar (Vulkan 1.1): ahí agranda el "
         "tamaño de la calidad de FSR. A 100% no cambia nada, casi no cuesta nada y funciona con MSAA, "
-        "FXAA, la página Color, HDR y la generación de cuadros.");
+        "FXAA, HDR y la generación de cuadros.");
 #else
     row.help = en_es(
         "How the 3D picture is scaled up to the screen when it is smaller (3D resolution below 100%, or a Custom render "
@@ -4194,11 +4323,10 @@ void rows_graphics_37(std::vector<Row> &r) {
 void reset_graphics_37() { s.draft.ps1_filter = config_defaults().ps1_filter; }
 MENU_ENTRY("graphics", 37, rows_graphics_37, reset_graphics_37);
 void rows_graphics_38(std::vector<Row> &r) {
-    add_bool(r, "reshade.hudprotect", "ReShade does not affect the HUD",
-             &s.draft.reshade_hud_protect, ini("ReShadeHUDProtect"));
+    add_bool(r, "hud.protect", "HUD Protect", &s.draft.reshade_hud_protect, ini("ReShadeHUDProtect"));
     r.back().help = en_es(
-        "Runs ReShade techniques, including scene-depth effects, on the scene before the game draws its HUD. FSR and the PS1 colour filter must be off. If execution starts but its output copy fails, that frame is not replayed at present to avoid advancing temporal effects twice.",
-        "Ejecuta efectos ReShade, incluidos los que usan la profundidad de la escena, antes de que el juego dibuje su HUD. FSR y el filtro de color PS1 deben estar desactivados. Si la ejecución comienza pero falla la copia del resultado, ese fotograma no se vuelve a ejecutar en la presentación para evitar avanzar dos veces los efectos temporales.");
+        "Protects custom GLSL and ReShade by applying scene effects before the first HUD draw when the scene/HUD boundary is detected. FSR and the PS1 colour filter must be off. If the GLSL pre-HUD pass cannot be prepared, GLSL keeps its normal presentation fallback; ReShade retains its existing execution fail-safe.",
+        "Protege los efectos GLSL personalizados y ReShade aplicándolos antes del primer dibujo del HUD cuando se detecta el límite entre la escena y el HUD. FSR y el filtro de color PS1 deben estar desactivados. Si no se puede preparar el pase GLSL previo al HUD, GLSL conserva su presentación normal como alternativa; ReShade mantiene su mecanismo de seguridad de ejecución existente.");
 }
 void reset_graphics_38() { s.draft.reshade_hud_protect = config_defaults().reshade_hud_protect; }
 MENU_ENTRY("graphics", 38, rows_graphics_38, reset_graphics_38);
@@ -4208,6 +4336,12 @@ MENU_ENTRY("graphics", 40, rows_graphics_40, reset_graphics_40);
 void rows_graphics_50(std::vector<Row> &r) { add_bool(r, "grass", "Grass", &s.draft.grass, ini("Grass")); }
 void reset_graphics_50() { s.draft.grass = config_defaults().grass; }
 MENU_ENTRY("graphics", 50, rows_graphics_50, reset_graphics_50);
+void rows_graphics_55(std::vector<Row> &r) {
+    add_bool(r, "nearleaves", "Fade leaves at the camera", &s.draft.near_leaves, ini("NearLeaves"));
+    r.back().help = tr("Leaves, ferns and cutout plants right in front of the camera fade away. Off: drawn as always.");
+}
+void reset_graphics_55() { s.draft.near_leaves = config_defaults().near_leaves; }
+MENU_ENTRY("graphics", 55, rows_graphics_55, reset_graphics_55);
 void rows_graphics_60(std::vector<Row> &r) {
     number(r, "volume", "Volume", &s.draft.volume, (int)lo("Volume"), (int)hi("Volume"), 1, ini("Volume"));
     r.back().value = std::to_string(s.draft.volume) + "%";
@@ -4392,7 +4526,6 @@ MENU_ENTRY("graphics/picture", 80, rows_graphics_picture_80, reset_graphics_pict
 // the game's whole picture as it reaches the screen (the 3D, its HUD, its menus), not the touch controls or this menu.
 // Every control at 0 is the picture as the game draws it, byte for byte. The picture follows the rows while the menu is
 // open (config_colour_preview, report); Save keeps them, closing without saving puts the saved ones back.
-MENU_PAGE("internal/colour", "Colour", "internal", 85);
 std::string colour_value(int v, const char *unit = "") {
     char b[32];
     snprintf(b, sizeof b, v > 0 ? "+%d%s" : "%d%s", v, unit);
@@ -4435,7 +4568,6 @@ void rows_graphics_colour_10(std::vector<Row> &r) {
     r.back().help = tr("Puts every colour control back to 0: the picture exactly as the game draws it.");
 }
 void reset_graphics_colour_10() { colour_draft_reset(); }
-MENU_ENTRY("internal/colour", 10, rows_graphics_colour_10, reset_graphics_colour_10);
 // The HDR output: on a phone, shown only where the window's surface offers HDR10 (vk_surface_hdr10: what Android says of
 // the screen is not enough; an Anbernic RG406V says HDR10 and its surface has none), On or not: an On saved where it can't
 // be stays SDR, harmless, and says so once in the log. A desktop's monitor may have it whatever can be told before the
@@ -4470,7 +4602,6 @@ void reset_graphics_colour_50() {
     Config f = config_defaults(), &c = s.draft;
     c.hdr = f.hdr, c.hdr_brightness = f.hdr_brightness, c.hdr_highlights = f.hdr_highlights;
 }
-MENU_ENTRY("internal/colour", 50, rows_graphics_colour_50, reset_graphics_colour_50, shown_graphics_colour_50);
 // Graphics & Audio > Screen and HUD (the Display tab of 0.1.9: a phone's window is the screen, at its own resolution)
 #ifndef __ANDROID__
 void rows_graphics_screen_10(std::vector<Row> &r) {
@@ -4575,14 +4706,6 @@ void rows_graphics_screen_92(std::vector<Row> &r) {
 }
 void reset_graphics_screen_92() { s.draft.text_outline = config_defaults().text_outline; }
 MENU_ENTRY("graphics/screen", 92, rows_graphics_screen_92, reset_graphics_screen_92);
-void hud_trace_row(std::vector<Row> &r) {
-    action(r, "hud.trace", tr("Capture HUD trace"), []() {
-        host_input_request_hudtrace();
-        request_back.store(true);  // close the settings page before the traced game frame
-    });
-    r.back().help = tr("Closes this menu and records the next game frame's HUD draw calls, layers, positions, textures, viewports and scissors in log.txt. Use it during a quest. The capture is one frame only.");
-}
-MENU_ENTRY("graphics/advanced", 170, hud_trace_row);
 // Graphics & Audio > Advanced
 #ifdef __ANDROID__
 void rows_graphics_advanced_20(std::vector<Row> &r) {  // (an Adreno on a Vulkan 1.1 driver: device.c msaa_floor)
@@ -4817,9 +4940,12 @@ void reset_multiplayer_lan_10() {
 }
 MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan_10);
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
+    mhxx_off_note(r);
     add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
+    r.back().enabled = !mhxx_on();
     add_bool(r, "village", "Village quests in Hub", &s.draft.village_in_hub, ini("VillageQuestsInHub"));
+    r.back().enabled = !mhxx_on();
 }
 void reset_multiplayer_hub_10() {
     Config f = config_defaults();
@@ -4921,15 +5047,6 @@ MENU_ENTRY("system", 90, rows_system_90);
 // System > This menu
 void rows_system_menu_10(std::vector<Row> &r) {
     Config &c = s.draft;
-    {  // (on a phone too, listed as in the MH4U port: Hunter, Gold, Blue; the file keeps its own order, THEME_*)
-        static const int themes[] = {THEME_HUNTER, THEME_GOLD, THEME_BLUE};
-        int pick = 0;
-        for (int i = 0; i < 3; i++)
-            if (themes[i] == c.menu_theme)
-                pick = i;
-        add_choice(r, "theme", "Menu colours", pick, {tr("Hunter"), tr("Gold"), tr("Blue")},
-                   [](int v) { s.draft.menu_theme = themes[v]; }, ini("Theme"));
-    }
     number(r, "scale", "Menu size", &c.menu_scale, (int)lo("MenuScale"), (int)hi("MenuScale"), 10, ini("MenuScale"));
     r.back().value = std::to_string(c.menu_scale) + "%";
     if (!touch_ui()) {  // (the phone's menu fills the screen: nothing to move)
@@ -4951,7 +5068,6 @@ void rows_system_menu_10(std::vector<Row> &r) {
 }
 void reset_system_menu_10() {
     Config f = config_defaults();
-    s.draft.menu_theme = f.menu_theme;
     s.draft.menu_scale = f.menu_scale;
 }
 MENU_ENTRY("system/menu", 10, rows_system_menu_10, reset_system_menu_10);
@@ -5076,6 +5192,8 @@ void rows_system_game_10(std::vector<Row> &r) {
 #endif
     add_bool(r, "log.detailed", "Detailed log", &s.draft.detailed_log, ini("DetailedLog"));
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
+    add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
+    r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. With Detailed Log off, it writes a summary every 30 seconds and thermal data every 60 seconds. When Detailed Log is on, its richer renderer diagnostics take precedence. It does not enable per-frame hitch tracing.");
     add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
     r.back().help = tr("Records peer compatibility fingerprints, local motion capture, outgoing/received packets, action-state waits, remote motion applications and failures. Enable this only while diagnosing moveset synchronization.");
     add_bool(r, "movesync.enabled", "Move Sync", &s.draft.movesync_enabled, ini("MoveSync"));
@@ -5197,7 +5315,7 @@ std::vector<Row> main_rows() {
     std::vector<Row> r = page_rows(id);
     if (!touch_ui() || SDL_HasGamepad())  // (a finger has the header's Save; a controller can't reach that one)
         action(r, "save", tr("Save"), []() { s.command = Command::Save; }, dirty());
-    if (s.page != ABOUT_PAGE)  // (Credits & Licenses: nothing to reset)
+    if (s.page != ABOUT_PAGE && id != "shader")
         action(r, "reset", tr(s.view == View::Page ? "Reset this page" : "Reset this section"), [id]() {
             s.reset_at = id;
             push(View::Reset, "dialog.cancel");
@@ -5267,22 +5385,23 @@ const char *const TB_TITLES[TB_COUNT] = {"Attacks (A / X)", "Evade (B)", "Guard 
                                          "Crouching fire / coating", "Ammo arrows", "Item bar arrows", "ZL in menus", "ZR in menus",
                                          "Menu pad", "Run with the stick", "Keep guarding while sliding", "Lock-on button", "Floating stick",
                                          "L and R in menus", "D-pad in menus", "Hunter Arts with a controller",
-                                         "Long press hides the controls", "Slide between buttons: both pressed", "Map button: show / hide minimap",
-                                         "D-pad 4 individual"};
+                                         "Long press hides the controls", "Slide between buttons: both pressed",
+                                         "Camera on the right half only", "Map button: show / hide minimap",
+                                         "D-pad 4 individual", "Hunter Arts buttons"};
 const char *const TB_KEYS[TB_COUNT] = {"ShowAttacks", "ShowDodge", "ShowGuard", "ShowSheathe", "ShowPlus", "ShowMinus", "ShowDpad",
                                        "ShowL", "ShowZL", "ShowZR", "ShowL3", "ShowR3", "ShowStick", "ShowRanged", "ShowFire",
                                        "ShowSecond", "ShowAim", "ShowRangedSpecial", "ShowAmmo", "ShowItemArrows", "ShowMenuZL",
                                        "ShowMenuZR", "ShowMenuPad", "StickRun", "GuardSlide", "ShowLockOn", "FloatingStick",
-                                       "ShowMenuLR", "DpadInMenus", "ArtsWithController", "HoldToHide", "SlideBoth", "ShowMapButton",
-                                       "ShowDpadIndividual"};
+                                       "ShowMenuLR", "DpadInMenus", "ArtsWithController", "HoldToHide", "SlideBoth", "CameraRightHalf",
+                                       "ShowMapButton", "ShowDpadIndividual", "ShowArtButtons"};
 // (their rows' order: each way of a button by it - keeping the guard by Guard, the run and the floating stick by the stick,
 // the D-pad in menus by the D-pad -, the menu pad before the tabs that go with it; the Hunter Arts' taps with a controller
 // last, a controller's way. The floating stick and the Arts' taps have rows of their own elsewhere: tb_elsewhere)
 const int TB_ORDER[TB_COUNT] = {TB_ATTACKS, TB_DODGE, TB_GUARD, TB_GUARD_SLIDE, TB_SLIDE_BOTH, TB_SHEATHE, TB_PLUS, TB_MINUS, TB_DPAD, TB_DPAD_INDIVIDUAL,
                                 TB_DPAD_MENUS, TB_L, TB_ZL, TB_LOCKON, TB_ZR, TB_L3, TB_R3, TB_STICK, TB_FLOAT_STICK, TB_STICK_RUN,
                                 TB_RANGED, TB_FIRE, TB_SECOND, TB_AIM, TB_RSPECIAL, TB_AMMO, TB_ITEM_ARROWS, TB_MENU_PAD, TB_MENU_LR,
-                                TB_MENU_ZL, TB_MENU_ZR, TB_ARTS_PAD, TB_HOLD_HIDE, TB_MAP_BUTTON};
-static_assert(TB_COUNT == 34, "TB_ORDER: a place for each of the touch settings");
+                                TB_MENU_ZL, TB_MENU_ZR, TB_ARTS_PAD, TB_HOLD_HIDE, TB_MAP_BUTTON, TB_ART_BUTTONS, TB_CAM_RIGHT};
+static_assert(TB_COUNT == 36, "TB_ORDER: a place for each of the touch settings");
 int s_combo;  // the combined button being edited
 void touch_button_rows(std::vector<Row> &r) {
     Config &c = s.draft;
@@ -5291,7 +5410,8 @@ void touch_button_rows(std::vector<Row> &r) {
         header(r, "tb.head", tr("Buttons on the screen"));
         for (int n = 0; n < TB_COUNT; n++) {
             int i = TB_ORDER[n];
-            if (tb_elsewhere(i)) continue;  // (a row of its own elsewhere in the menu)
+            if (tb_elsewhere(i) || i == TB_STICK_RUN || i == TB_DPAD_MENUS || i == TB_MENU_LR || i == TB_MENU_ZL || i == TB_MENU_ZR)
+                continue;
             add_bool(r, ("tb." + std::to_string(i)).c_str(), TB_TITLES[i], &c.touch_show[i], nullptr);
             r.back().key = TB_KEYS[i];
             if (i == TB_MINUS)  // (both platforms: the default ini's says only what the buttons are)
@@ -5307,6 +5427,8 @@ void touch_button_rows(std::vector<Row> &r) {
                 r.back().help = tr("The menu pad's L and R tabs above it, which turn the menus' pages (ZL and ZR when the game's options turn pages with them). Off: the menu pad without them.");
             if (i == TB_ARTS_PAD)
                 r.back().help = tr("With a controller connected (the touch controls hidden), a tap on a Hunter Art's panel performs it, with what your Control Type uses for it. Off: the panel takes no taps then.");
+            if (i == TB_ART_BUTTONS)
+                r.back().help = tr("Shows separate buttons for Hunter Arts 1, 2 and 3 in a hunt. A tap performs the art using the current Control Type. Move or resize each button in Customize controls and HUD; the HUD panel still shows the gauge.");
             if (i == TB_MAP_BUTTON)
                 r.back().help = tr("On: a button in a hunt hides or shows the minimap. Move and resize it with Customize controls and HUD. Off: no map button.");
             if (i == TB_SLIDE_BOTH)  // (1.0.1, both platforms; the MH4U port's the same name and default)
@@ -5777,6 +5899,8 @@ const PhoneHelp PHONE_HELP[] = {
      "Las sombras de cazadores, monstruos y escenario. Apagadas: un poco más rápido en un teléfono débil."},
     {"Grass", "The grass fields of the maps, as the tall grass of the Marshland's area 8. Off: faster where there is a lot of it on a weak phone. The plants that are part of a map's ground stay.",
      "Los pastizales de los mapas, como el pasto alto de la zona 8 del Pantano. Apagado: más rápido donde hay mucho, en un teléfono débil. Las plantas que son parte del suelo del mapa quedan."},
+    {"NearLeaves", "Leaves, ferns and cutout plants close to the camera fade away. This can reduce overdraw when the camera is inside dense foliage. Off: drawn as always.",
+     "Las hojas, helechos y plantas con transparencia cerca de la cámara se desvanecen. Esto puede reducir el exceso de dibujo cuando la cámara está entre mucha vegetación. Apagado: se dibujan como siempre."},
     {"AdrenoFix", "Some Adreno drivers repeat the 3D picture in a grid at a low 3D resolution: Auto keeps 2x MSAA there. If the picture looks dark or flickers, or for more speed, choose Off.",
      "Algunos drivers de Adreno repiten la imagen 3D en grilla con una resolución 3D baja: Auto deja MSAA 2x en ese caso. Si la imagen se ve oscura o parpadea, o para ganar velocidad, elige Off."},
     {"LockOn", "Tap the Lock-on button on the screen (a controller: click the right stick; hold it with Control Type 3, where the click changes the target) and the camera keeps turning to the monster, the one the Target Cam chose or the nearest large one, until you tap it again. The target button changes the monster. Bows and bowguns fire at it from a normal stance; your own aim, crouching fire and the styles' moves are left to you. Turning the camera yourself pauses it for a moment.",
@@ -6034,18 +6158,19 @@ void touch_row(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
     if (plated && !lit)
         plate(dl, rect, line * .8f, held, r.enabled);
     if (lit) {
-        dl->AddRectFilledMultiColor(rect.Min, rect.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-        dl->AddRect(rect.Min, rect.Max, fade(k.glow, held ? 1.f : .8f), 0, 0, line * .6f);
-        if (held)
-            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 40));
-    } else if (held && !plated)
-        dl->AddRectFilled(rect.Min, rect.Max, fade(k.glow, .14f));
+        lit_glass(dl, rect, line, held, .6f, .8f, true);
+    } else if (held && !plated) {
+        if (t.game)
+            dl->AddRectFilled(rect.Min, rect.Max, IM_COL32(20, 23, 27, 82), glass_round(rect, line));
+        else
+            dl->AddRectFilled(rect.Min, rect.Max, fade(k.glow, .14f));
+    }
     if (!plated && t.game) {  // (lines between the rows, as in the game's lists)
         float y = rect.Max.y + ImGui::GetStyle().ItemSpacing.y * .5f;
-        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(t.divider, .8f), std::max(1.f, line * .5f));
+        dl->AddLine(ImVec2(rect.Min.x, y), ImVec2(rect.Max.x, y), fade(IM_COL32(0, 0, 0, 255), .28f), std::max(1.f, line * .4f));
     }
     dl->PushClipRect(rect.Min, rect.Max, true);
-    if (lit && !plated)
+    if (lit && !plated && !t.game)
         diamond(dl, ImVec2(rect.Min.x + font * .55f, cy), font * .2f, k.glow);
     ImU32 ink = !r.enabled ? t.text_off : lit ? IM_COL32(255, 255, 255, 255) : r.current ? k.glow : k.ink;
     float x = plated ? rect.GetCenter().x - label.x * .5f : rect.Min.x + font * 1.1f;
@@ -6098,14 +6223,13 @@ void tile_draw(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
     ImFont *font = ImGui::GetFont();
     float f = ImGui::GetFontSize(), line = s.m.line, cy = rect.GetCenter().y;
     if (lit) {
-        dl->AddRectFilledMultiColor(rect.Min, rect.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-        dl->AddRect(rect.Min, rect.Max, fade(k.glow, held ? 1.f : .85f), 0, 0, line * .7f);
+        lit_glass(dl, rect, line, held, .7f, .85f, false);
     } else
         plate(dl, rect, line * .8f, held, r.enabled);
     ImU32 ink = !r.enabled ? theme().text_off : lit ? IM_COL32(255, 255, 255, 255) : k.ink;
     float right = rect.Max.x - f * .75f, x = rect.Min.x + f * .8f, room = right - f * .7f - x;
     chevron(dl, ImVec2(right, cy), f * .26f, 1, lit ? ink : fade(k.rule, .85f), std::max(2.f, line));
-    if (lit)
+    if (lit && !theme().game)
         diamond(dl, ImVec2(rect.Min.x + f * .42f, cy), f * .17f, k.glow);
     float size = f, wide = font->CalcTextSizeA(size, FLT_MAX, 0, r.title.c_str()).x;
     if (wide > room)  // (a long title: smaller, down to .8 of the letters, then cut at a word)
@@ -6176,10 +6300,14 @@ void help_box(ImGuiWindow *w, const Row &r, float width) {
     ImGui::SetCursorScreenPos(p);
     ImGui::Dummy(ImVec2(width, box.GetHeight()));
     ImDrawList *dl = w->DrawList;
-    dl->AddRectFilled(box.Min, box.Max, theme().game ? IM_COL32(62, 42, 30, 240) : fade(k.plate, .9f));
-    dl->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
-    dl->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
-    diamond(dl, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+    if (theme().game) {
+        dl->AddRectFilled(box.Min, box.Max, IM_COL32(8, 10, 13, 108), glass_round(box, line));
+    } else {
+        dl->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
+        dl->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
+        dl->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
+        diamond(dl, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+    }
     dl->AddText(font, size, ImVec2(box.Min.x + in - f * .4f, box.Min.y + f * .5f), held ? k.glow : k.ink, text.c_str(), nullptr, wrap);
     if (s.help_scroll) {  // (just opened: in sight, its row too)
         s.help_scroll = false;
@@ -6244,10 +6372,12 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                 float round = std::min(bar * .5f, theme().rounding), x = a.x + (b.x - a.x) * std::clamp(r.progress, 0.f, 1.f);
                 w->DrawList->AddRectFilled(a, b, IM_COL32(0, 0, 0, 120), round);
                 if (x > a.x + 1) w->DrawList->AddRectFilled(a, ImVec2(x, b.y), theme().accent, round);
-                w->DrawList->AddRect(a, b, fade(theme().accent, .55f), round, 0, std::max(1.f, s.m.line * .5f));
+                if (!theme().game)
+                    w->DrawList->AddRect(a, b, fade(theme().accent, .55f), round, 0, std::max(1.f, s.m.line * .5f));
             }
-            diamond(w->DrawList, ImVec2(p.x + font * .6f, p.y + top + (who ? who * .55f : size * .55f)), size * .18f,
-                    r.warn ? theme().warn : theme().accent);
+            if (!theme().game)
+                diamond(w->DrawList, ImVec2(p.x + font * .6f, p.y + top + (who ? who * .55f : size * .55f)), size * .18f,
+                        r.warn ? theme().warn : theme().accent);
             if (who)
                 shadow_text(w->DrawList, who, ImVec2(p.x + indent, p.y + top), r.who_mine ? theme().text_dim : theme().accent,
                             r.who.c_str());
@@ -6263,7 +6393,7 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
             ImFont *tf = title_font();
             w->DrawList->AddText(tf, font, ImVec2(p.x + font * .25f, p.y + h - font * 1.35f), theme().accent, r.title.c_str());
             float end = p.x + font * .75f + tf->CalcTextSizeA(font, FLT_MAX, 0, r.title.c_str()).x, y = p.y + h - font * .85f;
-            if (touch && end < p.x + width)  // (the phone: a rule after it, as the game's section titles)
+            if (touch && !theme().game && end < p.x + width)  // (Blue/Gold only)
                 w->DrawList->AddLine(ImVec2(end, y), ImVec2(p.x + width, y), fade(theme().accent, .45f),
                                      std::max(1.f, s.m.line * .5f));
             continue;
@@ -6295,16 +6425,20 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
                 if (!list && ImGui::IsItemHovered()) s.hovered = tab.id;
                 if (!list && ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride)) s.pointing = true;
                 if (s.focus == tab.id && tab.enabled && !passive) own_focus(w, id, rect);
-                const ImU32 fill = tab.current ? t.tab_active : t.tab;
+                const ImU32 fill = t.game ? (tab.current ? IM_COL32(34, 37, 42, 148) : IM_COL32(8, 10, 13, 42))
+                                          : tab.current ? t.tab_active : t.tab;  // (glass: the picked tab a lighter pane)
                 const ImU32 ink = tab.enabled ? (tab.current ? t.accent_bright : t.text) : t.text_off;
-                w->DrawList->AddRectFilled(rect.Min, rect.Max, fill, t.rounding);
-                w->DrawList->AddRect(rect.Min, rect.Max, tab.current ? t.accent : t.divider, t.rounding, 0,
-                                     tab.current ? 2.f : std::max(1.f, s.m.line * .5f));
-                if (tab.current)
+                w->DrawList->AddRectFilled(rect.Min, rect.Max, fill, t.game ? glass_round(rect, s.m.line) : t.rounding);
+                if (!t.game)
+                    w->DrawList->AddRect(rect.Min, rect.Max, tab.current ? t.accent : t.divider, t.rounding, 0,
+                                         tab.current ? 2.f : std::max(1.f, s.m.line * .5f));
+                if (tab.current && !t.game)
                     w->DrawList->AddRectFilled(ImVec2(rect.Min.x + tw * .25f, rect.Max.y - std::max(2.f, font * .12f)),
                                                ImVec2(rect.Max.x - tw * .25f, rect.Max.y), t.accent, t.rounding);
                 if (held)
-                    w->DrawList->AddRectFilled(rect.Min, rect.Max, IM_COL32(255, 255, 255, 22), t.rounding);
+                    w->DrawList->AddRectFilled(rect.Min, rect.Max,
+                                               t.game ? IM_COL32(20, 23, 27, 82) : IM_COL32(0, 0, 0, 72),
+                                               t.game ? glass_round(rect, s.m.line) : t.rounding);
                 ImVec2 label = ImGui::CalcTextSize(tab.title.c_str());
                 w->DrawList->AddText(ImVec2(rect.GetCenter().x - label.x * .5f, rect.GetCenter().y - label.y * .5f),
                                      ink, tab.title.c_str());
@@ -6661,32 +6795,14 @@ void draw_dropdown(std::vector<Row> &options, float scale, float base) {
     s.dropdown_up = up;
 #endif
 }
-// Hunter's window frame, over the rest: a red rule with a green one inside it along the top and the bottom, and a gold
-// square on each corner
+// (The game's window frame - the white rules along the top and bottom and the squares on the corners - is gone: the menu
+// is plain glass now, so there is nothing to draw over it. Kept so the callers stay as they were)
 void draw_frame(ImGuiWindow *w, const Theme &look) {
-    if (!look.game)
-        return;
-    const ImU32 red = IM_COL32(235, 235, 235, 255), green = IM_COL32(105, 105, 105, 255), gold = IM_COL32(245, 245, 245, 255);
-    float b = w->WindowBorderSize, x0 = w->Pos.x + b, x1 = w->Pos.x + w->Size.x - b, y0 = w->Pos.y + b,
-          y1 = w->Pos.y + w->Size.y - b, line = std::max(2.f, ImGui::GetFontSize() * .14f);
-    w->DrawList->PushClipRectFullScreen();
-    w->DrawList->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + line), red);
-    w->DrawList->AddRectFilled(ImVec2(x0, y0 + line), ImVec2(x1, y0 + line * 1.7f), green);
-    w->DrawList->AddRectFilled(ImVec2(x0, y1 - line * 1.7f), ImVec2(x1, y1 - line), green);
-    w->DrawList->AddRectFilled(ImVec2(x0, y1 - line), ImVec2(x1, y1), red);
-    float c = ImGui::GetFontSize() * .5f;
-    for (ImVec2 corner : {w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y), ImVec2(w->Pos.x, w->Pos.y + w->Size.y),
-                          ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y)}) {
-        ImVec2 a(corner.x - c * .5f, corner.y - c * .5f), z(corner.x + c * .5f, corner.y + c * .5f);
-        w->DrawList->AddRectFilled(a, z, IM_COL32(0, 0, 0, 255));
-        w->DrawList->AddRect(ImVec2(a.x + 1, a.y + 1), ImVec2(z.x - 1, z.y - 1), gold, 0, 0, std::max(1.f, c * .16f));
-        w->DrawList->AddRectFilled(ImVec2(corner.x - c * .14f, corner.y - c * .14f),
-                                   ImVec2(corner.x + c * .14f, corner.y + c * .14f), gold);
-    }
-    w->DrawList->PopClipRect();
+    (void)w;
+    (void)look;
 }
 // The corner grip that sizes the menu (mouse_drag): three short lines across the bottom right corner
-float grip_size() { return ImGui::GetFontSize() * 1.3f; }
+float grip_size(float font_scale = 1.f) { return ImGui::GetFontSize() * 1.3f * font_scale; }
 void draw_grip(ImGuiWindow *w, const Theme &look) {
     ImVec2 corner(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
     float g = grip_size(), inset = look.bar ? g * .35f : g * .2f;
@@ -6702,13 +6818,13 @@ void draw_grip(ImGuiWindow *w, const Theme &look) {
 }
 // The mouse on the menu, before it is drawn: a press on its top part (the tabs, or a dialog's title) and a drag moves
 // it, one on the grip at its bottom right corner sizes it. Either one detaches it (Menu Options: Attach menu puts it back).
-void mouse_drag(ImGuiViewport *vp, float width) {
+void mouse_drag(ImGuiViewport *vp, float width, float font_scale) {
     ImGuiIO &io = ImGui::GetIO();
     auto *w = ImGui::FindWindowByName("Settings##main");
     if (!w || s.view == View::Move)
         return;
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !s.dropdown.open) {
-        float g = grip_size();
+        float g = grip_size(font_scale);
         ImVec2 corner(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
         s.dragged = false;
         bool grip = ImRect(ImVec2(corner.x - g, corner.y - g), corner).Contains(io.MousePos);
@@ -6780,10 +6896,11 @@ void page_keys() {
     next |= (ctrl_tab && !io.KeyShift) || (!io.KeyCtrl && !io.KeyAlt && pressed(ImGuiKey_E));
     before |= (ctrl_tab && io.KeyShift) || (!io.KeyCtrl && !io.KeyAlt && pressed(ImGuiKey_Q));
 #endif
+    const int page_count = theme().game ? PAGES - 1 : PAGES;
     if (next)
-        first_page((s.page + 1) % PAGES);
+        first_page((s.page + 1) % page_count);
     if (before)
-        first_page((s.page + PAGES - 1) % PAGES);
+        first_page((s.page + page_count - 1) % page_count);
 }
 // The Keyboard view's keys from a real keyboard: typed text, Backspace / Delete, Ctrl+V / Ctrl+A, Enter; L / R move
 // the cursor
@@ -6896,7 +7013,7 @@ void commands(const Config &before) {
         s.command = Command::None;
         // (the Save row is greyed once saved: Reset is picked; the phone's header Save leaves the row picked be)
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
-            focus("reset");
+            focus(current_page() == "shader" ? "save" : "reset");
     }
     if (!equal(before, s.draft) && dirty())
         s.saved_notice = false;
@@ -6991,22 +7108,27 @@ void touch_picker(std::vector<Row> &options, float scale) {
         ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.popup));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,
+                        look.game ? glass_radius(s.m.H) : ImGui::GetStyle().WindowRounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,
+                        look.game ? 0.f : ImGui::GetStyle().WindowBorderSize);
     ImGui::Begin("Settings##dropdown", nullptr, fixed_window);
     ImGui::SetWindowFontScale(scale);
     auto *win = ImGui::GetCurrentWindow();
     auto *dl = win->DrawList;
     float x0 = win->Pos.x, y0 = win->Pos.y, x1 = x0 + win->Size.x, by = y0 + (band - side) * .5f + line * .5f;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
     if (look.game) {
-        dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line), IM_COL32(235, 235, 235, 255));
-        dl->AddRectFilled(ImVec2(x0, y0 + band + line), ImVec2(x1, y0 + band + line * 1.7f),
-                          IM_COL32(105, 105, 105, 255));
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(s.m.H), ImDrawFlags_RoundCornersTop);
+        dl->AddRectFilled(ImVec2(x0, y0 + band),
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(0, 0, 0, 72));
+    } else {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
     }
     ImRect shut(x1 - pad - side, by, x1 - pad, by + side);
     bool held = false;
     if (touch_button("###shut", shut, true, &held))
         close_dropdown();
-    plate(dl, shut, line, held, true);
+    plate(dl, shut, line, held, true, true);
     cross(dl, shut.GetCenter(), side * .2f, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
     float title_end = shut.Min.x - pad * .5f;
     if (helped) {  // (its "?", left of the X)
@@ -7039,10 +7161,14 @@ void touch_picker(std::vector<Row> &options, float scale) {
         float cw = ImGui::GetContentRegionAvail().x - s.m.line * 3;
         ImRect box(p, ImVec2(p.x + cw, p.y + help_h - spacing));
         ImGui::Dummy(box.GetSize());
-        choices->DrawList->AddRectFilled(box.Min, box.Max, theme().game ? IM_COL32(62, 42, 30, 240) : fade(k.plate, .9f));
-        choices->DrawList->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
-        choices->DrawList->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
-        diamond(choices->DrawList, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+        if (look.game)
+            choices->DrawList->AddRectFilled(box.Min, box.Max, IM_COL32(8, 10, 13, 108), glass_round(box, line));
+        else {
+            choices->DrawList->AddRectFilled(box.Min, box.Max, fade(k.plate, .9f));
+            choices->DrawList->AddRect(box.Min, box.Max, fade(k.edge, .9f), 0, 0, std::max(1.f, line * .5f));
+            choices->DrawList->AddRectFilled(box.Min, ImVec2(box.Min.x + line * 1.2f, box.Max.y), k.rule);
+            diamond(choices->DrawList, ImVec2(box.Min.x + line * .6f, box.Min.y + f * .85f), f * .2f, k.glow);
+        }
         choices->DrawList->AddText(font, hsize, ImVec2(box.Min.x + f * .7f, box.Min.y + f * .5f), k.ink, s.dropdown.help.c_str(), nullptr, hwrap);
     }
     draw_rows(options, true);
@@ -7053,6 +7179,7 @@ void touch_picker(std::vector<Row> &options, float scale) {
     s.dropdown.hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     draw_frame(win, look);
     ImGui::End();
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 }
 // The phone's menu: nearly the whole screen - a header with the title, Back (in a submenu or a dialog), Save and Close
@@ -7063,19 +7190,39 @@ void touch_panel(bool *open, const Config &before) {
     ImGuiViewport *vp = ImGui::GetMainViewport();
     const Theme &look = theme();
     const Look k = touch_look();
-    float H = vp->WorkSize.y, base = ImGui::GetFontSize();
-    float scale = std::clamp(.034f * H * s.draft.menu_scale / 100.f, .022f * H, .05f * H) / base;
-    ImVec2 panel(std::min(vp->WorkSize.x * .92f, H * 2.6f), H * .92f);
+    const float ui_scale = std::clamp(s.draft.menu_scale / 100.f, .5f, 2.f);
+    const float screen_h = vp->WorkSize.y;
+    float H = screen_h * ui_scale, base = ImGui::GetFontSize();
+    float scale = .034f * H / base;
+    // Scale the panel's base width and height together. Previously the width was capped
+    // against the full screen width before applying ui_scale, so shrinking Menu size
+    // reduced the height much more than the left and right edges.
+    const float panel_base_w = std::min(vp->WorkSize.x * .92f, screen_h * 2.6f);
+    const float panel_base_h = vp->WorkSize.y * .92f;
+    ImVec2 panel(std::min(panel_base_w * ui_scale, vp->WorkSize.x * .92f),
+                 std::min(panel_base_h * ui_scale, vp->WorkSize.y * .92f));
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - panel.x) * .5f,
                                    vp->WorkPos.y + (vp->WorkSize.y - panel.y) * .5f),
                             ImGuiCond_Always);
     ImGui::SetNextWindowSize(panel, ImGuiCond_Always);
+    const ImGuiStyle menu_style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(menu_style.ItemSpacing.x * ui_scale, menu_style.ItemSpacing.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                        ImVec2(menu_style.ItemInnerSpacing.x * ui_scale, menu_style.ItemInnerSpacing.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(menu_style.FramePadding.x * ui_scale, menu_style.FramePadding.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                        ImVec2(menu_style.CellPadding.x * ui_scale, menu_style.CellPadding.y * ui_scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, menu_style.IndentSpacing * ui_scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, menu_style.ScrollbarSize * ui_scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, menu_style.GrabMinSize * ui_scale);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.panel));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(look.text));
     ImGui::PushStyleColor(ImGuiCol_Border, vec(look.edge));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, look.game ? 0.f : look.rounding * 2);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, look.game ? glass_radius(H) : look.rounding * 2.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, look.game ? 0.f : 2.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("Settings##main", nullptr, fixed_window);
     ImGui::SetWindowFontScale(scale);
@@ -7087,8 +7234,11 @@ void touch_panel(bool *open, const Config &before) {
     float pad = s.m.pad, line = s.m.line;
     s.guide_height = 0;  // (own_focus: the list scrolls to the row picked)
     back_keys(open);
-    if (s.view == View::Main || s.view == View::Page)
+    if (s.view == View::Main || s.view == View::Page) {
         page_keys();
+        if (look.game && s.page >= PAGES - 1)
+            first_page(PAGES - 2);
+    }
     if (s.view == View::Keyboard)
         keyboard_keys();
     auto rows = rows_for_view(open);
@@ -7105,17 +7255,17 @@ void touch_panel(bool *open, const Config &before) {
     help_keys(rows);
     bool dialog = confirmation() || s.view == View::KeyCapture || s.view == View::Move;
     bool picking = s.dropdown.open && !options.empty();  // (the picker over the menu this frame: the menu dimmed)
-    // The header: Back at its left, the community's Discord and the official page (their marks), Save and Close at its
-    // right, the title between
+    // The header: Back at its left, Save and Close at its right, the title between
     float x0 = window->Pos.x, y0 = window->Pos.y, x1 = x0 + window->Size.x, y1 = y0 + window->Size.y;
     float band = std::max(.11f * H, f * 2.9f), side = band * .8f, by = y0 + (band - side) * .5f + line * .5f;
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
-    if (look.game) {  // (the game's red and green rules under it)
-        dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line), IM_COL32(235, 235, 235, 255));
-        dl->AddRectFilled(ImVec2(x0, y0 + band + line), ImVec2(x1, y0 + band + line * 1.7f),
-                          IM_COL32(105, 105, 105, 255));
-    } else
+    if (look.game) {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band, glass_radius(H), ImDrawFlags_RoundCornersTop);
+        dl->AddRectFilled(ImVec2(x0, y0 + band),
+                          ImVec2(x1, y0 + band + std::max(1.f, line * .4f)), IM_COL32(0, 0, 0, 72));
+    } else {
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + band), k.band);
         dl->AddRectFilled(ImVec2(x0, y0 + band), ImVec2(x1, y0 + band + line * .7f), look.accent);
+    }
     float title_x = x0 + pad * 1.5f, right = x1 - pad;
     bool held = false;
     std::function<void()> later;  // (what the header or a tab asked for: once the frame is drawn as it began)
@@ -7123,7 +7273,7 @@ void touch_panel(bool *open, const Config &before) {
         ImRect r(x0 + pad, by, x0 + pad + side, by + side);
         if (touch_button("###back", r, true, &held))
             later = [open]() { ask_back(open); };
-        plate(dl, r, line, held, true);
+        plate(dl, r, line, held, true, true);
         chevron(dl, r.GetCenter(), side * .2f, -1, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
         title_x = r.Max.x + pad * 1.2f;
     }
@@ -7131,7 +7281,7 @@ void touch_panel(bool *open, const Config &before) {
         ImRect r(right - side, by, right, by + side);
         if (touch_button("###close", r, true, &held))
             later = [open]() { ask_close(open); };
-        plate(dl, r, line, held, true);
+        plate(dl, r, line, held, true, true);
         cross(dl, r.GetCenter(), side * .2f, held ? k.glow : k.ink, std::max(2.f, line * 1.5f));
         bool can = dirty() || pending_text();
         const char *label = tr("Save");
@@ -7140,10 +7290,11 @@ void touch_panel(bool *open, const Config &before) {
         ImRect save_rect(r.Min.x - pad - sw, by, r.Min.x - pad, by + side);
         if (touch_button("###save", save_rect, can, &held))
             s.command = Command::Save;
-        plate(dl, save_rect, line, held, can);
+        plate(dl, save_rect, line, held, can, true);
         shadow_text(dl, f,
                     ImVec2(save_rect.GetCenter().x - ts.x * .5f, save_rect.GetCenter().y - ts.y * .5f),
                     can ? k.glow : look.text_off, label);
+        if (!look.game) {
         // (the project's page, a little apart from Save: GitHub's mark, as in the MH4U port)
         ImRect site(save_rect.Min.x - pad * 1.6f - side, by, save_rect.Min.x - pad * 1.6f, by + side);
         if (touch_button("###site", site, true, &held))  // (asks first: the browser can make Android close the game)
@@ -7157,7 +7308,11 @@ void touch_panel(bool *open, const Config &before) {
         plate(dl, chat, line, held, true);
         discord_mark(dl, chat.GetCenter(), side * .27f, held ? k.glow : k.ink);
         right = chat.Min.x - pad;
+        } else {
+            right = save_rect.Min.x - pad;
+        }
     }
+    if (!look.game) {
     {  // (the title; the tab's name or the submenu's after it. Where the header's buttons leave less room (a large Menu
        // size on a 4:3 screen), both smaller to fit, down to .6 of their size; narrower still, the name alone, its last
        // words left out if need be: never a word cut in two. The same in the MH4U port)
@@ -7200,6 +7355,7 @@ void touch_panel(bool *open, const Config &before) {
         }
         dl->PopClipRect();
     }
+    }
     // The body: the sections at the left of a section's pages; a submenu's or a dialog's rows alone; under them, a strip
     // with the last save's outcome, what the restart mark means and, with a controller, its buttons
     float frame = std::max(2.f, f * .14f) * 1.7f;  // (draw_frame's rules at the bottom)
@@ -7221,11 +7377,14 @@ void touch_panel(bool *open, const Config &before) {
         for (int i = 0; i < PAGES - 1; i++)
             tw = std::max(tw, ImGui::CalcTextSize(tr(page_names[i])).x);
         tw = std::clamp(tw + f * 3.f, (end - left) * .16f, (end - left) * .3f);  // (a 4:3 screen: up to .3, the names at their size)
-        float gap = pad * .5f, credits = std::max(f * 2.f, s.m.row * .62f), ornament = pad * 1.6f;
-        float th = std::min((bottom - top - credits - ornament - gap * (PAGES - 2)) / (PAGES - 1), s.m.row * 1.1f);
+        const int page_count = look.game ? PAGES - 1 : PAGES;
+        float gap = pad * .5f, credits = look.game ? 0.f : std::max(f * 2.f, s.m.row * .62f),
+              ornament = look.game ? pad * 1.1f : pad * 1.6f;
+        float th = std::min((bottom - top - credits - ornament - gap * (PAGES - 2)) / (PAGES - 1),
+                            s.m.row * 1.1f);
         ImU32 bright = IM_COL32(255, 255, 255, 255);
-        for (int i = 0; i < PAGES; i++) {
-            bool small = i == ABOUT_PAGE;
+        for (int i = 0; i < page_count; i++) {
+            bool small = !look.game && i == ABOUT_PAGE;
             ImRect r = small ? ImRect(left + tw * .05f, bottom - credits, left + tw * .95f, bottom)
                              : ImRect(left, top + i * (th + gap), left + tw, top + i * (th + gap) + th);
             ImGui::PushID(i);
@@ -7236,12 +7395,11 @@ void touch_panel(bool *open, const Config &before) {
             float cy = r.GetCenter().y, h = r.GetHeight();
             if (active) {  // (lit as the picked row, a notch at its right pointing at the rows)
                 float n = std::min(h * .18f, pad);
-                dl->AddRectFilledMultiColor(r.Min, r.Max, k.bar0, k.bar1, k.bar1, k.bar0);
-                dl->AddRect(r.Min, r.Max, fade(k.glow, .9f), 0, 0, line * .7f);
-                if (!small)
+                lit_glass(dl, r, line, held, .7f, .9f, false, false);
+                if (!small && !look.game)
                     dl->AddTriangleFilled(ImVec2(r.Max.x, cy - n), ImVec2(r.Max.x + pad * .75f, cy), ImVec2(r.Max.x, cy + n), k.glow);
             } else
-                plate(dl, r, line * .8f, held, true);
+                plate(dl, r, line * .8f, held, true, true);
             float mark = small ? f * .95f : f * 1.25f, mx = r.Min.x + mark * .5f + f * .45f;
             section_icon(dl, i, ImVec2(mx, cy), mark, active ? bright : fade(k.rule, .95f));
             const char *name = tr(page_names[i]);
@@ -7251,7 +7409,11 @@ void touch_panel(bool *open, const Config &before) {
             ImVec2 ts = font->CalcTextSizeA(text, FLT_MAX, 0, name);
             shadow_text(dl, text, ImVec2(tx, cy - ts.y * .5f), active ? bright : k.dim, name);
         }
-        {  // (between the sections and Credits & Licenses: a gold diamond between two rules)
+        if (look.game) {
+            float y = bottom - ornament * .5f;
+            dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(left + tw * .9f, y),
+                        IM_COL32(0, 0, 0, 72), std::max(1.f, line * .4f));
+        } else {
             float y = bottom - credits - ornament * .5f, cx = left + tw * .5f;
             dl->AddLine(ImVec2(left + tw * .1f, y), ImVec2(cx - f * .55f, y), fade(k.rule, .5f), std::max(1.f, line * .5f));
             dl->AddLine(ImVec2(cx + f * .55f, y), ImVec2(left + tw * .9f, y), fade(k.rule, .5f), std::max(1.f, line * .5f));
@@ -7267,8 +7429,12 @@ void touch_panel(bool *open, const Config &before) {
         list_rect = ImRect(left, y, end, bottom);
     } else if (s.view == View::Keyboard) {  // (the text typed so far, the keys under it)
         ImRect field(left, top, end, top + f * 2.3f);
-        dl->AddRectFilled(field.Min, field.Max, IM_COL32(14, 14, 14, 235));
-        dl->AddRect(field.Min, field.Max, k.rule, 0, 0, line * .7f);
+        if (look.game)
+            dl->AddRectFilled(field.Min, field.Max, IM_COL32(8, 10, 13, 92), glass_round(field, line));
+        else {
+            dl->AddRectFilled(field.Min, field.Max, IM_COL32(14, 14, 14, 235));
+            dl->AddRect(field.Min, field.Max, k.rule, 0, 0, line * .7f);
+        }
         std::string text = s.keyboard.buffer;
         text.insert(s.keyboard.cursor, "|");
         float room = field.GetWidth() - f * 1.2f;
@@ -7394,7 +7560,7 @@ void touch_panel(bool *open, const Config &before) {
         touch_picker(options, scale);
     else
         s.dropdown.hovered = false;
-    ImGui::PopStyleVar(3);
+    ImGui::PopStyleVar(10);
     ImGui::PopStyleColor(4);
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
         s.swallow = false;  // (the press it was for has let go)
@@ -7705,8 +7871,10 @@ void draw_thanks(float a, bool live, bool armed) {
         std::lock_guard<std::mutex> l(g_online_mu);
         said = fmt(ONLINE_TEXT, g_online_server.c_str());
     }
-    const char *title = tr(online ? "Playing online" : "Thank you"), *text = online ? said.c_str() : tr(THANKS_TEXT);
-    const char *go = tr("Continue"), *name = "khorne-hub";
+    const char *title = tr(online ? "Playing online" : "Thank you");
+    const char *text = online ? said.c_str() : tr(THANKS_TEXT);
+    std::vector<const char *> answers = {tr("Continue")};
+    const char *go = answers[0], *name = "khorne-hub";
     const bool glyph = has_em_dash();
     // (the text broken into lines at a width that reads well; all of it smaller where it still doesn't fit)
     float f = std::floor(std::clamp(vp->Size.y * .034f, 12.f, 44.f));
@@ -7745,7 +7913,9 @@ void draw_thanks(float a, bool live, bool armed) {
                      : bar + space + font->CalcTextSizeA(f, FLT_MAX, 0, name).x;
         bh = std::floor(f * 2.3f);
         bw = std::floor(std::max(f * 8, font->CalcTextSizeA(f, FLT_MAX, 0, go).x + f * 3));
-        w = std::max({w, sw, bw});
+        for (const char *a : answers)
+            bw = std::max(bw, std::floor(font->CalcTextSizeA(f, FLT_MAX, 0, a).x + f * 3));
+        w = std::max({w, sw, bw * answers.size() + gap * 2 * (answers.size() - 1)});
         h = tsz + gap * 3 + rows.size() * lead + (online ? 0 : gap * .25f + f) + gap * 2.5f + bh;
         const float room_w = vp->Size.x * .96f - pad * 2, room_h = vp->Size.y * .94f - pad * 2;
         if ((w <= room_w && h <= room_h) || f <= 10)
@@ -7809,9 +7979,13 @@ void draw_thanks(float a, bool live, bool armed) {
         y += f;
     }
     y += gap * 2.5f;
-    // Continue: a plate as the menu's and the touch controls' buttons (dark, a bronze edge, a gold rule inside, gold
-    // studs), dim until it takes answers, lit under the mouse pointer or a finger
-    const ImRect btn(ImVec2(std::floor(c.x - bw * .5f), std::floor(y)), ImVec2(std::floor(c.x + bw * .5f), std::floor(y + bh)));
+    // Continue: a plate as the menu's and the touch controls' buttons, lit under the mouse pointer or a finger.
+    const float row_w = bw * answers.size() + gap * 2 * (answers.size() - 1);
+    for (size_t i = 0; i < answers.size(); i++) {
+    go = answers[i];
+    const float bx = std::floor(c.x - row_w * .5f + i * (bw + gap * 2));
+    const ImRect btn(ImVec2(bx, std::floor(y)), ImVec2(bx + bw, std::floor(y + bh)));
+    const ImVec2 bc = btn.GetCenter();
     const bool over = live && armed && ImGui::IsMousePosValid(&io.MousePos) && btn.Contains(io.MousePos);
     const bool lit = over && (io.MouseSource == ImGuiMouseSource_Mouse || io.MouseDown[0]);
     const float on = armed ? a : a * .45f;
@@ -7827,8 +8001,9 @@ void draw_thanks(float a, bool live, bool armed) {
         dl->AddRect(ImVec2(btn.Min.x - line, btn.Min.y - line), ImVec2(btn.Max.x + line, btn.Max.y + line),
                     fade(IM_COL32(255, 214, 92, 255), a * .7f), 0, 0, line);
     const ImVec2 gs = font->CalcTextSizeA(f, FLT_MAX, 0, go);
-    text_at(f, ImVec2(std::floor(c.x - gs.x * .5f), std::floor(btn.GetCenter().y - gs.y * .5f)),
+    text_at(f, ImVec2(std::floor(bc.x - gs.x * .5f), std::floor(bc.y - gs.y * .5f)),
             fade(lit ? IM_COL32(255, 214, 92, 255) : IM_COL32(244, 232, 200, 255), on), go);
+    }
 }
 // On the screen: open, or fading out (draw_credits waits for it: never one on the other)
 bool thanks_on(double now) { return g_thanks == Thanks::Open || thanks_fading(now); }
@@ -7929,7 +8104,7 @@ void settings_panel_request_close() { request_exit.store(true); }
 extern "C" void settings_panel_request_view(int view) { request_view.store(view); }
 void settings_panel_request_back() { request_back.store(true); }
 bool settings_panel_dirty() { return is_dirty.load(); }
-int settings_panel_theme() { return s.editing ? s.draft.menu_theme : config_editable().menu_theme; }
+int settings_panel_theme() { return THEME_HUNTER; }
 bool settings_panel_confirming() { return is_confirming.load() || request_exit.load(); }
 // (the thank-you over the menu choosing a key: the press is the thank-you's, not a key chosen)
 bool settings_panel_key(int scancode) {
@@ -8140,7 +8315,7 @@ void settings_panel(bool *open) {
     ImGuiViewport *vp = ImGui::GetMainViewport();
     float scale = s.draft.menu_scale / 100.f;
     float base = ImGui::GetFontSize();
-    float margin = std::min(16.f, vp->WorkSize.x * .025f);
+    float margin = std::min(16.f * scale, vp->WorkSize.x * .025f);
     float width = std::min(vp->WorkSize.x - 2 * margin, base * scale * 56);
     bool sized = s.custom_size.x > 0;
     if (sized) {
@@ -8152,7 +8327,7 @@ void settings_panel(bool *open) {
     } else {
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, vp->WorkSize.y - 2 * margin));
     }
-    mouse_drag(vp, width);
+    mouse_drag(vp, width, scale);
     if (s.view == View::Move) {
         float x =
             (direction(ImGuiKey_RightArrow, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight) ? 1 : 0) -
@@ -8162,9 +8337,9 @@ void settings_panel(bool *open) {
             (direction(ImGuiKey_UpArrow, ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp) ? 1 : 0);
         auto *w = ImGui::FindWindowByName("Settings##main");
         float h = w ? w->Size.y : 200;
-        s.move_position.x = std::clamp(s.move_position.x + x * 16, vp->WorkPos.x,
+        s.move_position.x = std::clamp(s.move_position.x + x * 16 * scale, vp->WorkPos.x,
                                        vp->WorkPos.x + std::max(0.f, vp->WorkSize.x - width));
-        s.move_position.y = std::clamp(s.move_position.y + y * 16, vp->WorkPos.y,
+        s.move_position.y = std::clamp(s.move_position.y + y * 16 * scale, vp->WorkPos.y,
                                        vp->WorkPos.y + std::max(0.f, vp->WorkSize.y - h));
         s.position_override = true;
     }
@@ -8176,6 +8351,20 @@ void settings_panel(bool *open) {
         ImGui::SetNextWindowPos(
             ImVec2(vp->WorkPos.x + (vp->WorkSize.x - width) * .5f, vp->WorkPos.y + margin), ImGuiCond_Always);
     const Theme &look = theme();
+    const ImGuiStyle menu_style = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(menu_style.WindowPadding.x * scale, menu_style.WindowPadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(menu_style.FramePadding.x * scale, menu_style.FramePadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                        ImVec2(menu_style.ItemSpacing.x * scale, menu_style.ItemSpacing.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,
+                        ImVec2(menu_style.ItemInnerSpacing.x * scale, menu_style.ItemInnerSpacing.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,
+                        ImVec2(menu_style.CellPadding.x * scale, menu_style.CellPadding.y * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, menu_style.IndentSpacing * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, menu_style.ScrollbarSize * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, menu_style.GrabMinSize * scale);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, vec(look.panel));
     ImGui::PushStyleColor(ImGuiCol_Text, vec(look.text));
     ImGui::PushStyleColor(ImGuiCol_Border, vec(look.edge));
@@ -8222,10 +8411,11 @@ void settings_panel(bool *open) {
         ImGui::SetCursorScreenPos(tabs_start);
         float gutter = fw * 2.1f;
         float tabs_width = avail - gutter * 2;
-        int columns = tabs_width / fw < 50 ? 4 : PAGES;
+        const int page_count = look.game ? PAGES - 1 : PAGES;
+        int columns = tabs_width / fw < 50 ? 4 : page_count;
         float tabw = (tabs_width - ImGui::GetStyle().ItemSpacing.x * (columns - 1)) / columns;
-        float tabh = fw * (columns == PAGES ? 2.7f : 2.1f);
-        int lines = (PAGES + columns - 1) / columns;
+        float tabh = fw * (columns == page_count ? 2.7f : 2.1f);
+        int lines = (page_count + columns - 1) / columns;
         float header_height = tabh * lines + ImGui::GetStyle().ItemSpacing.y * (lines - 1);
         auto *header = ImGui::GetWindowDrawList();
         {  // (over the rows scrolled under the tabs; inside the border, with the window's rounded top corners - the
@@ -8239,7 +8429,7 @@ void settings_panel(bool *open) {
                 look.game ? look.header : ImGui::GetColorU32(ImGuiCol_WindowBg) | IM_COL32_A_MASK, std::max(0.f, window->WindowRounding - border),
                 scrollbar ? ImDrawFlags_RoundCornersTopLeft : ImDrawFlags_RoundCornersTop);
         }
-        for (int i = 0; i < PAGES; i++) {
+        for (int i = 0; i < page_count; i++) {
             if (i % columns)
                 ImGui::SameLine();
             else
@@ -8290,7 +8480,7 @@ void settings_panel(bool *open) {
             ImGui::SetCursorScreenPos(gp);
             ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
             if (ImGui::InvisibleButton(side ? "###next_tab" : "###tab_before", ImVec2(gw, fw)) && !s.dragged && !s.swallow)
-                first_page((s.page + (side ? 1 : PAGES - 1)) % PAGES);
+                first_page((s.page + (side ? 1 : page_count - 1)) % page_count);
             bool lit = ImGui::IsItemActive() || (ImGui::IsItemHovered() && s.input == USED_MOUSE);
             ImGui::PopItemFlag();
             if (pad)
@@ -8415,7 +8605,7 @@ void settings_panel(bool *open) {
         draw_dropdown(options, scale, base);
     else
         s.dropdown.hovered = false;
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(10);
     ImGui::PopStyleColor(3);
 #ifndef __ANDROID__
     // Coming in: the menu down into place, fading in; a dialog or a page, its contents over the panel that stays.

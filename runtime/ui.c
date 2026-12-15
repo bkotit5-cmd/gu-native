@@ -3,6 +3,7 @@
 //   MHGU_HIDDEN=1     no visible window (test runs; controls then come only from MHGU_INPUT)
 // Display mode, size and the 3D resolution come from the settings (runtime/config.c, mhgurecomp.ini).
 #include <stdlib.h>
+#include <stdio.h>
 
 #include <SDL3/SDL.h>
 #ifdef __ANDROID__
@@ -27,6 +28,9 @@
 static int launch_argc;
 static char **launch_argv;
 static SDL_AtomicInt requested_action, action_failed;
+#ifndef __ANDROID__
+static char requested_shader_preset_export[512];
+#endif
 // MHGU_PERF_INPUT_WAKE (Android, on by default; read once, ui_init): between events the window loop waits on this semaphore instead of
 // polling every 3 ms (ui_run). SDL's event watch, each frame presented (nvn/vulkan/device.c), the game's rumble changing
 // (hle/input.c) and the settings menu's requests post it. NULL: the loop as before
@@ -57,12 +61,17 @@ void ui_request_save_folder(void) { request(12); }
 void ui_request_pictures(void) { request(20); }  // (the layout editor's Add pictures)
 #ifndef __ANDROID__
 void ui_request_shader_import(void) { request(21); }  // (the Shader page's native desktop file dialog)
+void ui_request_shader_preset_export(const char *name) {
+    snprintf(requested_shader_preset_export, sizeof requested_shader_preset_export, "%s", name ? name : "");
+    request(22);
+}
 #endif
 static void *requested_activity;  // (a string literal: ui_request_activity; SDL_SetAtomicPointer)
 void ui_request_activity(const char *method) { SDL_SetAtomicPointer(&requested_activity, (void *)method), ui_loop_wake(); }
 void ui_request_builder(void) { request(13); }  // (Android: the on-phone builder, BuilderActivity; a desktop: its own, after a restart)
 #ifdef __ANDROID__
 void ui_request_gpu_driver(void) { request(8); }
+void gpu_frame_rate_vote(SDL_Window *win, float fps);  // (platform/android_gpu.c)
 static void activity_call(const char *method) {  // (a static void method of GameActivity: as restart_application)
     JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
     jobject act = env ? (jobject)SDL_GetAndroidActivity() : NULL;
@@ -428,6 +437,7 @@ int ui_run(void) {
             screen_for = fps_now;
             diag_log_detail("[display] Android frame cap changed to %.2f FPS; requesting a matching display refresh rate\n", fps_now);
             frame_cap_to_activity(fps_now);
+            gpu_frame_rate_vote(ui_window(), fps_now);
         }
         static int screen_fg = -1;  // (and frame generation's: twice the limit, GameActivity.setFrameGen)
         int fg_now = config_live_frame_gen() ? 1 : 0;
@@ -446,6 +456,7 @@ int ui_run(void) {
         if (action == 10) pc_import_mod();
         if (action == 20) pc_import_pictures();
         if (action == 21) pc_import_shader();
+        if (action == 22) pc_export_reshade_preset(requested_shader_preset_export);
         if (action == 13) pcb_request_open(), action = 2;  // (Build the game code: the next start opens the builder)
 #endif
         if (action == 2) {

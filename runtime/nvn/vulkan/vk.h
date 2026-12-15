@@ -40,7 +40,7 @@ typedef struct {
     bool api12, has_timeline;  // the device works as Vulkan 1.2 or later; it has timeline semaphores
     bool mirror_clamp;         // the mirror-clamp sampler mode can be used
     VkCommandPool pool;        // render thread only
-    bool divisor, demote, custom_border, depth_clamp, stencil_export, sample_shading;
+    bool divisor, demote, custom_border, astc, depth_clamp, stencil_export, sample_shading;
     volatile uint32_t msaa;    // samples for the 3D scene's passes (settings MSAA, as far as the GPU allows): 1 = off
     uint32_t msaa_counts;      // the sample counts MSAA can use (bits 2, 4, 8)
     bool fsr_fp16, fsr_storage_wo_format;  // FSR (fsr.c): shaderFloat16 / shaderStorageImageWriteWithoutFormat enabled
@@ -171,6 +171,7 @@ VkImageView vk_view(NvnTexture *t, const NvnTextureView *v, bool has_view, bool 
 VkImageView vk_image_view(TexBackend *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
                           uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect);
 VkImageView vk_dummy_view(int textype);
+VkImageView vk_far_depth_view(VkFormat fmt, VkImageAspectFlags aspect, int textype);  // ([Performance] Shadows Off)
 TexBackend *vk_tex_ms(TexBackend *b, uint32_t samples);  // b's multisampled companion (created on first use)
 TexBackend *vk_tex_ms_readable(TexBackend *m);  // a sampled copy for its resolve
 void vk_ms_resolve(TexBackend *b);  // (exec.c) b up to date with its multisampled companion before b is read
@@ -180,6 +181,7 @@ VkSampler vk_sampler_ps1(NvnSamplerDesc *d, int level);  // (pixelated textures:
 void vk_ps1_dither(TexBackend *b);
 bool vk_fsr1_scale(TexBackend *src, TexBackend *dst, float sharpness);
 bool vk_low_memory_device(void);
+void vk_tex_decode_cache_pressure(bool pressure);  // (textures.c) release decoded CPU copies while Android MemAvailable is low
 // The PS1 filter ([Graphics] PS1Filter) is on, with one of these parts (ps1.c; MHGU_PS1_PARTS=<mask> for tests)
 enum { PS1_TEXTURES = 1, PS1_COLOUR = 2, PS1_SCANLINES = 4, PS1_WOBBLE = 8, PS1_AFFINE = 16, PS1_ALL = 31 };
 bool vk_ps1_on(int parts);

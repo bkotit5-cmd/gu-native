@@ -21,7 +21,7 @@ enum { HUD_TOUCH, HUD_PLAIN, HUD_PROFILES };
 
 // Each part in each arrangement, from runtime/touch.cpp (the layout; the render thread reads them every piece, each
 // field on its own: a change caught halfway lasts a frame): its offset from its default place in the game's 16:9
-// canvas units (1280 x 720), its size about its middle (1: the game's), its opacity (1: not offered yet), hidden
+// canvas units (1280 x 720), its size about its middle (1: the game's), its opacity (1: fully opaque), hidden
 extern volatile float g_hud_dx[HUD_PROFILES][HP_COUNT], g_hud_dy[HUD_PROFILES][HP_COUNT], g_hud_k[HUD_PROFILES][HP_COUNT];
 extern volatile float g_hud_alpha[HUD_PROFILES][HP_COUNT];
 extern volatile int g_hud_hidden[HUD_PROFILES][HP_COUNT];

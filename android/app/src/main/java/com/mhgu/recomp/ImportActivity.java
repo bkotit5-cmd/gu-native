@@ -120,28 +120,21 @@ public class ImportActivity extends Activity {
         } else if (kind == DLC) {
             openTreePicker();
         } else {
-            String[] choices = es ? new String[] {"Archivo ZIP (.zip)", "Carpeta del mod"}
-                                  : new String[] {"ZIP file (.zip)", "Mod folder"};
-            new AlertDialog.Builder(this)
-                    .setTitle(es ? "Agregar un mod" : "Add a mod")
-                    .setItems(choices, (dialog, which) -> {
-                        if (which == 0)
-                            openFilePicker(new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"});
-                        else
-                            openTreePicker();
-                    })
-                    .setNegativeButton(es ? "Cancelar" : "Cancel", (dialog, which) -> finish())
-                    .setOnCancelListener(dialog -> finish())
-                    .show();
+            // Mods are imported only from ZIP archives: open Android's file manager directly.
+            openFilePicker(new String[] {"application/zip", "application/x-zip-compressed"});
         }
     }
 
     private void openFilePicker(String[] mimeTypes) {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        pick.setType("*/*");
-        if (mimeTypes != null && mimeTypes.length > 0)
-            pick.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+        if (mimeTypes != null && mimeTypes.length == 1) {
+            pick.setType(mimeTypes[0]);
+        } else {
+            pick.setType("*/*");
+            if (mimeTypes != null && mimeTypes.length > 1)
+                pick.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+        }
         pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivityForResult(pick, PICK_FILE);

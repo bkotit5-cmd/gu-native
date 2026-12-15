@@ -792,6 +792,11 @@ static void log_device_info(VkExtensionProperties *ep, uint32_t ne) {
     LOG("%s\n", line);
 }
 
+static bool vk_compat(const char *env) {
+    const char *e = getenv(env);
+    return e && *e ? atoi(e) != 0 : g_config.compat_mode != 0;
+}
+
 static void create_device(void) {
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(g_vk.phys, NULL, &ne, NULL);
@@ -806,9 +811,23 @@ static void create_device(void) {
         g_fsr_unavailable = "Vulkan 1.1";  // (its quality's 3D size scaled up plainly: fsr.c vk_fsr_init)
     }
     ext[n_ext++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    bool no_astc = vk_compat("MHGU_VK_NO_ASTC"), no_border = vk_compat("MHGU_VK_NO_CUSTOM_BORDER");
+    bool fences = vk_compat("MHGU_VK_FENCES"), robust2 = false;
+#ifdef VK_EXT_robustness2
+    VkPhysicalDeviceRobustness2FeaturesEXT r2 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    robust2 = vk_compat("MHGU_VK_ROBUST2") && has_ext(ep, ne, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+    if (robust2) {
+        VkPhysicalDeviceFeatures2 q = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &r2};
+        vkGetPhysicalDeviceFeatures2(g_vk.phys, &q);
+        r2.nullDescriptor = VK_FALSE;  // the backend never needs null descriptors
+        robust2 = r2.robustBufferAccess2 || r2.robustImageAccess2;
+    }
+    if (robust2) ext[n_ext++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+#endif
     bool mirror_ext = !g_vk.api12 && has_ext(ep, ne, VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME);  // (in 1.2: a feature)
     if (mirror_ext) ext[n_ext++] = VK_KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE_EXTENSION_NAME;
-    g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+    g_vk.custom_border = has_ext(ep, ne, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME) && !no_border;
     if (g_vk.custom_border) ext[n_ext++] = VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME;
     g_vk.divisor = has_ext(ep, ne, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     if (g_vk.divisor) ext[n_ext++] = VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
@@ -843,9 +862,9 @@ static void create_device(void) {
     VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                       .pNext = g_vk.api12 ? (void *)&f11_have : ext_have};
     vkGetPhysicalDeviceFeatures2(g_vk.phys, &have);
-    g_vk.has_timeline = g_vk.api12 && f12_have.timelineSemaphore;
+    g_vk.has_timeline = g_vk.api12 && f12_have.timelineSemaphore && !fences;
     g_vk.mirror_clamp = g_vk.api12 ? f12_have.samplerMirrorClampToEdge : mirror_ext;
-    maxwell_no_int64 = !have.features.shaderInt64 || getenv("MHGU_VK_NO_INT64");  // (the env: tests)
+    maxwell_no_int64 = !have.features.shaderInt64 || vk_compat("MHGU_VK_NO_INT64");  // also part of CompatibilityMode
     // The translator's performance switches, read once here, before any program is translated; on unless set to 0.
     // NMin / NMax / NClamp only on Vulkan 1.2 drivers but a PowerVR's, until others are checked (old Adreno drivers are 1.1)
     {
@@ -902,7 +921,7 @@ static void create_device(void) {
     b->fillModeNonSolid = h->fillModeNonSolid;
     b->samplerAnisotropy = h->samplerAnisotropy;
     b->textureCompressionBC = h->textureCompressionBC;
-    b->textureCompressionASTC_LDR = h->textureCompressionASTC_LDR;
+    b->textureCompressionASTC_LDR = g_vk.astc = h->textureCompressionASTC_LDR && !no_astc;
     b->shaderInt64 = !maxwell_no_int64;
     b->depthBiasClamp = h->depthBiasClamp;
     b->depthClamp = h->depthClamp;
@@ -922,7 +941,9 @@ static void create_device(void) {
     if (g_config.fsr) {  // FSR: its shaders write images declared without a format, and have 16-bit float variants
         b->shaderStorageImageWriteWithoutFormat = g_vk.fsr_storage_wo_format = h->shaderStorageImageWriteWithoutFormat;
         b->shaderStorageImageReadWithoutFormat = h->shaderStorageImageReadWithoutFormat;
-        f12.shaderFloat16 = b->shaderInt16 = g_vk.fsr_fp16 = f12_have.shaderFloat16 && h->shaderInt16;  // (both, or neither)
+        // (both, or neither; MHGU_FSR_FP16=0: select FSR's 32-bit float compute shaders)
+        bool fp16_off = getenv("MHGU_FSR_FP16") && !atoi(getenv("MHGU_FSR_FP16"));
+        f12.shaderFloat16 = b->shaderInt16 = g_vk.fsr_fp16 = f12_have.shaderFloat16 && h->shaderInt16 && !fp16_off;
     }
     if (fsr4) vk_fsr4_device_features(&f11, &f12, b);  // FSR 4: cooperative matrix, float8... (only when asked for)
     // XeSS-SR: its features merged into the chain by hand (only when it is the upscaler). The chain as it was is kept, for
@@ -934,6 +955,25 @@ static void create_device(void) {
     xess = xess && vk_xess_device_features(&f, &f11, &f12, &f13, instance_api >= VK_API_VERSION_1_3 &&
                                                                      g_vk.props.apiVersion >= VK_API_VERSION_1_3);
     if (!xess) n_ext = n_ext_base;
+#ifdef VK_EXT_robustness2
+    // XeSS may extend the pNext chain; keep robustness2 at its head for either creation attempt.
+    if (robust2) {
+        r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
+        r2.pNext = f.pNext;
+        f.pNext = &r2;
+    }
+#endif
+    if (no_astc || no_border || fences || robust2 || g_config.compat_mode) {
+        bool rb2 = false, ri2 = false;
+#ifdef VK_EXT_robustness2
+        rb2 = robust2 && r2.robustBufferAccess2;
+        ri2 = robust2 && r2.robustImageAccess2;
+#endif
+        LOG("[vk] compatibility options: native ASTC %s, custom border colours %s, %s, robustness2 %s\n",
+            no_astc ? "off" : "as supported", no_border ? "off" : "as supported",
+            fences ? "fences for submissions" : "timeline semaphores as supported",
+            rb2 && ri2 ? "buffers and images" : rb2 ? "buffers" : ri2 ? "images" : "not used");
+    }
     if (maxwell_no_int64) LOG("[vk] no shaderInt64: the shaders do their 64-bit math in 32 bits\n");
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi[2] = {{.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g_vk.qfam,
@@ -949,6 +989,13 @@ static void create_device(void) {
         if (dr != VK_SUCCESS) {  // (XeSS-SR's additions refused: the device as without it, and FSR 3.1 runs)
             vk_xess_creation_failed("vkCreateDevice", dr);
             f = f_keep, f11 = f11_keep, f12 = f12_keep;
+#ifdef VK_EXT_robustness2
+            if (robust2) {
+                r2.robustBufferAccess2 = r2.robustBufferAccess2 && b->robustBufferAccess;
+                r2.pNext = f.pNext;
+                f.pNext = &r2;
+            }
+#endif
             di.enabledExtensionCount = n_ext = n_ext_base;
             di.queueCreateInfoCount = 1;
             VK_CHECK(vkCreateDevice(g_vk.phys, &di, NULL, &g_vk.dev));
@@ -968,7 +1015,7 @@ static void create_device(void) {
 #endif
     vkGetDeviceQueue(g_vk.dev, g_vk.qfam, 0, &g_vk.queue);
     LOG("[vk] features: divisor %d, custom border %d, BC %d, ASTC %d, exclusive full screen off %d\n", g_vk.divisor,
-        g_vk.custom_border, h->textureCompressionBC, h->textureCompressionASTC_LDR, no_exclusive);
+        g_vk.custom_border, h->textureCompressionBC, g_vk.astc, no_exclusive);
     {   // (a player's log tells what the GPU allows: no PowerVR here to read it from, #100)
         const VkPhysicalDeviceLimits *l = &g_vk.props.limits;
         LOG("[vk] limits: vertex streams %u, inputs %u; a stage: uniform buffers %u, storage buffers %u, textures %u, samplers %u, "
@@ -1895,19 +1942,22 @@ void backend_present(NvnTexture *t) {
     vk_end_pass();
     vk_ms_resolve(b);
     vk_present_shader_poll();    // compile/switch GLSL before frame_begin opens the swapchain pass
+    extern bool vk_user_glsl_hud_pre_present_consume(void);
+    const bool glsl_pre_hud_executed = vk_user_glsl_hud_pre_present_consume();
     extern void vk_reshade_poll(TexBackend *input);
     extern TexBackend *vk_reshade_execute(VkCommandBuffer cb, TexBackend *input);
     extern bool vk_reshade_pre_hud_consume(void);
     extern bool vk_present_depth_pre_hud_available(void);
     const bool reshade_pre_hud_executed = vk_reshade_pre_hud_consume();
-    if (!reshade_pre_hud_executed)
-        vk_reshade_poll(b);  // pre-HUD was not executed: retain the original present fallback
+    const bool any_pre_hud_executed = reshade_pre_hud_executed || glsl_pre_hud_executed;
+    if (!any_pre_hud_executed)
+        vk_reshade_poll(b);  // neither renderer completed a pre-HUD pass; retain the present fallback
 
     // Reuse a depth pair already captured before HUD. If pre-HUD ran only colour effects
     // while another presentation shader needs depth, capture the still-preserved candidate now.
     const bool shader_needs_depth = vk_present_shader_needs_depth();
     const bool pre_hud_depth_captured =
-        reshade_pre_hud_executed && vk_present_depth_pre_hud_available();
+        any_pre_hud_executed && vk_present_depth_pre_hud_available();
     if (shader_needs_depth) {
         if (pre_hud_depth_captured) {
             extern void vk_present_depth_frame_boundary(void);
@@ -1919,8 +1969,8 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_present_depth_reset();
     }
-    if (!reshade_pre_hud_executed)
-        b = vk_reshade_execute(vk_cmd(), b);  // original present fallback, only if pre-HUD did not execute
+    if (!any_pre_hud_executed)
+        b = vk_reshade_execute(vk_cmd(), b);  // original present fallback, only if no pre-HUD renderer executed
     overlay_user_textures_prepare(user_tex_view);
 #ifdef __ANDROID__
     if (vk_framegen_enabled()) present_made(b, (double)t->width / t->height);  // FRAMEGEN: (framegen.c)
@@ -1961,7 +2011,7 @@ void backend_present(NvnTexture *t) {
     } else {
         vk_submit_extra(VK_NULL_HANDLE, VK_NULL_HANDLE);
     }
-    if (reshade_pre_hud_executed)
+    if (any_pre_hud_executed)
         vk_present_depth_reset();  // no stale pre-HUD depth pair may leak into the next game frame
     g_frames++;
     g_present_count = g_frames;

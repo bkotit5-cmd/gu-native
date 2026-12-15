@@ -72,6 +72,8 @@ PATCHES = {
     # Quest photo request (sScreenShot, 0xa6f97c: `mov r1, #1` before the store to +0x2c that asks for the capture): the
     # renderer doesn't skip draws for building shaders while the one-off capture is drawn (exec.c, PHOTO_FRAMES)
     ('main', 0xa6f9ac): (0xE3A01001, '{ extern void backend_photo_requested(void); backend_photo_requested(); c->r[1] = 1; }'),
+    # Akantor's tail swipe: scale its per-update quarter-turn by step / 2 (the 30 fps update size).
+    ('main', 0x103e0d0): (0xEE810A00, '{ extern float emturn_per_update(uint32_t, float, float); c->v.f[0] = emturn_per_update(c->r[4], c->v.f[2], c->v.f[0]); }'),
 }
 
 # Monster jump physics (runtime/hle/emjump.c): the stores of `pos += vel; vel += acc; acc.y += -0.2`, done once per

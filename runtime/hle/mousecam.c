@@ -2,6 +2,7 @@
 // (past a round dead zone of about 39% tilt, faster with more tilt), so a mouse fed into it can't make small precise
 // turns; here each count moved turns the camera by a fixed angle (MOUSECAM_DEG_PER_COUNT x [Mouse]
 // MouseSensitivity), as in a PC game.
+// CameraUp / Down / Left / Right are separate held inputs, scaled by [Controls] CameraKeySpeed (degrees/s).
 //
 // The quest camera (uQuestCamera, 0xb00 bytes) keeps its angles as 16-bit units (0x10000 = a full turn): +0x9e8 /
 // +0x9ec the pitch / yaw it heads for, +0x9e0 / +0x9e4 where it is (smoothed toward those each update), +0x9d8 /
@@ -78,6 +79,14 @@ void mousecam_add(float dx, float dy) {
 }
 
 static int clamp_pitch(int p) { return p < -PITCH_MAX ? -PITCH_MAX : p > PITCH_MAX ? PITCH_MAX : p; }
+
+// Match a stick's change to the camera's eased angles without disturbing an older camera transition.
+static void stick_unsmoothed(uint32_t cam, uint32_t yaw_to0, uint32_t pitch_to0) {
+    int dy = (int16_t)(uint16_t)(LD32(cam + QC_YAW_TO) - yaw_to0);
+    int dp = (int16_t)LD32(cam + QC_PITCH_TO) - (int16_t)pitch_to0;
+    if (dy) ST32(cam + QC_YAW_NOW, (LD32(cam + QC_YAW_NOW) + (uint32_t)dy) & 0xffffu);
+    if (dp) ST32(cam + QC_PITCH_NOW, (uint32_t)clamp_pitch((int16_t)LD32(cam + QC_PITCH_NOW) + dp) & 0xffffu);
+}
 
 bool touch_lock_active(void);  // (runtime/touch.cpp: the lock-on is on and the player is not turning the camera)
 bool touch_lock_on(void);      // (the lock-on is on, in a hunt, no menu open: whatever the camera is doing)
@@ -473,7 +482,12 @@ static void camera_stick(Cpu *c) {
     // MH4U port's): two of them pulling the camera each its way made it shake (#128)
     static uint32_t left_yaw = ~0u;  // (the heading as this hook left it, after its own turns)
     uint32_t yaw_in = sane(cam) ? LD32(cam + QC_YAW_TO) & 0xffffu : 0;
+    bool unsmoothed = sane(cam) && !config_live_stick_camera_smoothing() &&
+                      !touch_lock_player_aims() && !touch_lock_assist() && !touch_lock_assist_waiting();
+    uint32_t yaw_to0 = unsmoothed ? LD32(cam + QC_YAW_TO) : 0;
+    uint32_t pitch_to0 = unsmoothed ? LD32(cam + QC_PITCH_TO) : 0;
     fnhook_call_original(c, FN_CAMERA_STICK);
+    if (unsmoothed) stick_unsmoothed(cam, yaw_to0, pitch_to0);
     camlog(cam);
     uint64_t now = plat_now_ns(), seen = g_seen_ns;
     g_seen_ns = now;
@@ -494,7 +508,25 @@ static void camera_stick(Cpu *c) {
         float dt = (now - seen) / 1e9f;
         lock_follow(cam, dt > 0.1f ? 0.1f : dt);
     }
-    mouse_turn(cam, invert, dx, dy, !seen || now - seen >= ACTIVE_NS);
+    bool fresh = !seen || now - seen >= ACTIVE_NS;
+    uint32_t keys = input_camera_keys_get();
+    if (!fresh && keys && sane(cam)) {
+        // Camera key bindings turn at a fixed angular speed, not as a simulated full-tilt stick. Convert their
+        // elapsed-time angle to the mouse-look delta so the game's inversion and fractional-turn handling stay shared.
+        const float units_per_degree = 65536.0f / 360.0f;
+        float elapsed = (float)(now - seen) * 1e-9f;
+        float speed = (float)config_live_camera_key_speed() * units_per_degree * elapsed;
+        float key_yaw = ((keys & INPUT_CAMERA_LEFT) ? speed : 0.0f) -
+                        ((keys & INPUT_CAMERA_RIGHT) ? speed : 0.0f);
+        float key_pitch = (((keys & INPUT_CAMERA_UP) ? speed : 0.0f) -
+                           ((keys & INPUT_CAMERA_DOWN) ? speed : 0.0f)) * 0.375f;
+        float units_per_count = MOUSECAM_DEG_PER_COUNT * units_per_degree * config_live_mouse_sensitivity();
+        if (units_per_count > 0.0f) {
+            dx -= key_yaw / units_per_count;
+            dy -= key_pitch / units_per_count;
+        }
+    }
+    mouse_turn(cam, invert, dx, dy, fresh);
     shake(cam);
     left_yaw = sane(cam) ? LD32(cam + QC_YAW_TO) & 0xffffu : ~0u;
 }

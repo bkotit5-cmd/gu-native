@@ -71,6 +71,7 @@ struct Port {
     std::function<bool(const std::string &text)> hub_send;
     std::function<std::string()> default_name;  // the hunter's name, or the room nickname
     std::function<void(const char *)> log;
+    std::function<std::string(const std::string &)> shown;  // display-safe names/text for this port
 };
 
 void init(const Port &port);

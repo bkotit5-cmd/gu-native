@@ -252,7 +252,6 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 static void wr16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
-
 // A NetworkInfo from the network (LAN, hub server, host), before the game sees it: the game trusts it as it came from
 // the system. Counts and sizes in range, strings terminated, node ids = their index (free entries all zero, as ours).
 static bool info_sane(uint8_t *info) {
@@ -769,7 +768,8 @@ static bool lobby_server(char *out) {
 // the card is up; a search that found nothing would end there), a created hub is listed once it is closed
 static bool online_ok(const char *srv, int wait_ms) {
     for (uint64_t end = plat_now_ns() + (uint64_t)wait_ms * 1000000ull;;) {
-        if (settings_panel_online_ok(srv)) return true;
+        if (settings_panel_online_ok(srv))
+            return true;
         if (plat_now_ns() >= end) break;
         plat_sleep_until_ns(plat_now_ns() + 100000000ull);
     }
@@ -1533,7 +1533,7 @@ HLE_FUNC("_ZN2nn3ldn10InitializeEv", ldn_initialize) { NTRACE();
     ONCE("[ldn] local play over IP: host port %d, join %s (state event %x)\n", g_config.ldn_port,
          g_config.ldn_join[0] ? g_config.ldn_join : "(LAN search only)", L.ev_r);
     const XBackend *xb = xplay_backend();
-    if (xb && settings_panel_online_ok(NULL)) {  // (into the room / server now, as an emulator's player sits in one)
+    if (xb && settings_panel_online_ok(NULL)) {
         LOG("[ldn] crossplay: %s\n", xb->name);
         xb->ready(0);
     }

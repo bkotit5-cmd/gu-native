@@ -24,14 +24,14 @@ static Config saved, startup;
 static bool have_saved, runtime_ready, runtime_no_msaa, runtime_no_fxaa;
 static SDL_AtomicInt volume = {100}, confirm_exit = {1}, language = {0}, mute_in_background, window_focused = {1};
 static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, live_fxaa = {1}, live_msaa = {1},
-                     live_vsync = {1}, live_face, live_menu_confirm, live_background = {1}, live_combo, live_chat_key,
+                     live_vsync = {1}, live_face, live_stick_camera_smoothing = {1}, live_camera_key_speed = {165}, live_menu_confirm, live_background = {1}, live_combo, live_chat_key,
                      live_fxaa_mode, live_smooth, live_discord, live_discord_hunter, live_binds[BINDS][BIND_KEYS],
                      live_touch, live_touch_hud, live_touch_show[TB_COUNT], live_touch_combo[TOUCH_COMBOS], live_touch_combo_pad[TOUCH_COMBOS], live_touch_cam, live_touch_opacity, live_lock_on = {1}, live_gyro_aim, live_gyro_sens, live_mouse_menus = {1},
                      live_touch_vibration = {1}, live_phone_rumble = {1}, live_show_stats, live_pause_bg = {1}, live_pause_menu = {1},
-                     live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_effects = {1}, live_reverb = {1},
+                     live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_near_leaves, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
-                     live_reshade_hud_protect, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
+                     live_reshade_hud_protect, live_performance_monitor, live_movesync_log, live_movesync_enabled = {1}, live_fsr1_sharp;
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -101,6 +101,8 @@ static XplayLive live_xplay;  // (under live_ldn_lock too: config_live_crossplay
 // A save updates changed hot fields only. Saving the volume must not silently
 // remove an unchanged FOV/FPS override supplied by the development environment.
 static void publish_live(const Config *c, bool all) {
+    if (all || c->performance_monitor != saved.performance_monitor)
+        SDL_SetAtomicInt(&live_performance_monitor, c->performance_monitor);
     if (all || c->movesync_log != saved.movesync_log) SDL_SetAtomicInt(&live_movesync_log, c->movesync_log);
     if (all || c->movesync_enabled != saved.movesync_enabled)
         SDL_SetAtomicInt(&live_movesync_enabled, c->movesync_enabled);
@@ -112,6 +114,10 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->msaa != saved.msaa) SDL_SetAtomicInt(&live_msaa, c->msaa);
     if (all || c->vsync != saved.vsync) SDL_SetAtomicInt(&live_vsync, c->vsync);
     if (all || c->face_buttons != saved.face_buttons) SDL_SetAtomicInt(&live_face, c->face_buttons);
+    if (all || c->stick_camera_smoothing != saved.stick_camera_smoothing)
+        SDL_SetAtomicInt(&live_stick_camera_smoothing, c->stick_camera_smoothing);
+    if (all || c->camera_key_speed != saved.camera_key_speed)
+        SDL_SetAtomicInt(&live_camera_key_speed, c->camera_key_speed);
     if (all || c->menu_confirm != saved.menu_confirm) SDL_SetAtomicInt(&live_menu_confirm, c->menu_confirm);
     if (all || c->background_input != saved.background_input) SDL_SetAtomicInt(&live_background, c->background_input);
     if (all || c->combo_window != saved.combo_window) SDL_SetAtomicInt(&live_combo, c->combo_window);
@@ -147,6 +153,7 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->upscale_sharp != saved.upscale_sharp) SDL_SetAtomicInt(&live_upscale_sharp, c->upscale_sharp);
     if (all || c->fsr1_sharpness != saved.fsr1_sharpness) set_float(&live_fsr1_sharp, c->fsr1_sharpness);
     if (all || c->grass != saved.grass) SDL_SetAtomicInt(&live_grass, c->grass);
+    if (all || c->near_leaves != saved.near_leaves) SDL_SetAtomicInt(&live_near_leaves, c->near_leaves);
     if (all || c->flex_cancel != saved.flex_cancel) SDL_SetAtomicInt(&live_flex_cancel, c->flex_cancel);
     if (all || c->sharpen_cancel != saved.sharpen_cancel) SDL_SetAtomicInt(&live_sharpen_cancel, c->sharpen_cancel);
     if (all || c->rewards_no_limit != saved.rewards_no_limit) SDL_SetAtomicInt(&live_rewards_no_limit, c->rewards_no_limit);
@@ -187,9 +194,11 @@ static void publish_live(const Config *c, bool all) {
 }
 // Counts the live settings' publishes (a save, the start): what is drawn from them may change when it moves
 int config_live_generation(void) { return SDL_GetAtomicInt(&live_gen); }
+int config_live_performance_monitor(void) { return SDL_GetAtomicInt(&live_performance_monitor); }
 int config_live_movesync_log(void) { return SDL_GetAtomicInt(&live_movesync_log); }
 int config_live_movesync_enabled(void) { return SDL_GetAtomicInt(&live_movesync_enabled); }
 void config_store_loaded(const Config *c) {
+    diag_performance_monitor_set(c->performance_monitor != 0);
     diag_detailed_log_set(c->detailed_log != 0);
     hitch_detailed_log_set(c->detailed_log != 0);
     publish_live(c, !have_saved);
@@ -227,6 +236,8 @@ int config_live_msaa(void) { return runtime_no_msaa ? 1 : SDL_GetAtomicInt(&live
 int config_live_vsync(void) { return SDL_GetAtomicInt(&live_vsync); }
 int config_live_menu_confirm(void) { return SDL_GetAtomicInt(&live_menu_confirm); }
 int config_live_face_buttons(void) { return SDL_GetAtomicInt(&live_face); }
+int config_live_stick_camera_smoothing(void) { return SDL_GetAtomicInt(&live_stick_camera_smoothing); }
+int config_live_camera_key_speed(void) { return SDL_GetAtomicInt(&live_camera_key_speed); }
 int config_live_background_input(void) { return SDL_GetAtomicInt(&live_background); }
 int config_live_combo_window(void) { return SDL_GetAtomicInt(&live_combo); }
 int config_live_chat_key(void) { return SDL_GetAtomicInt(&live_chat_key); }
@@ -284,6 +295,7 @@ int config_live_frame_gen(void) { return SDL_GetAtomicInt(&live_frame_gen); }
 int config_live_upscale_sharp(void) { return SDL_GetAtomicInt(&live_upscale_sharp); }
 void config_upscale_test(int sharp) { SDL_SetAtomicInt(&live_upscale_sharp, sharp >= 0 && sharp <= UPSCALE_FSR1 ? sharp : UPSCALE_SMOOTH); }
 int config_live_grass(void) { return SDL_GetAtomicInt(&live_grass); }
+int config_live_near_leaves(void) { return SDL_GetAtomicInt(&live_near_leaves); }
 int config_live_effects(void) { return SDL_GetAtomicInt(&live_effects); }
 int config_live_reverb(void) { return SDL_GetAtomicInt(&live_reverb); }
 // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c and fsr.c read it each frame)
@@ -304,11 +316,12 @@ bool config_hud_preview(const Config *draft) {
 void config_hud_test(int shrink) { SDL_SetAtomicInt(&live_hud_shrink, shrink); }
 int config_live_online_notice(void) { return SDL_GetAtomicInt(&live_online_notice); }
 int config_live_lag_compensation(void) { return SDL_GetAtomicInt(&live_lag_compensation); }
-// (config.c: a test run's MHGU_SHADOWS, MHGU_BLOOM, MHGU_GRASS, MHGU_FPS_LIMIT, after the file: live, not saved)
+// (config.c: test-run overrides MHGU_SHADOWS, MHGU_BLOOM, MHGU_GRASS, MHGU_NEARLEAVES and MHGU_FPS_LIMIT)
 void config_live_test(const Config *c) {
     SDL_SetAtomicInt(&live_shadows, c->shadows);
     SDL_SetAtomicInt(&live_bloom, c->bloom);
     SDL_SetAtomicInt(&live_grass, c->grass);
+    SDL_SetAtomicInt(&live_near_leaves, c->near_leaves);
     SDL_SetAtomicInt(&live_effects, c->effects);
     set_float(&live_fps, (float)c->fps);
 }

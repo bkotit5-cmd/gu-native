@@ -11,6 +11,8 @@ int romfs_prescan(const char *base_dir);
 // Builds the image from base_dir and the given overlay folders (later ones win; files they add are added).
 bool romfs_open(const char *base_dir, const char *const *overlays, int noverlays);
 uint64_t romfs_size(void);
+// Mod loading phase for the startup overlay: reading (total=0) or applying a mod (done of total).
+bool romfs_mods_progress(int *done, int *total);
 // The game's image looks cut short (under 12.0 GB, or files of 0 bytes): its size in GB and how many empty files
 bool romfs_incomplete(double *gb, int *empty);
 // Reads image bytes [off, off+size) into dst. Returns the bytes read (short only past the end).

@@ -142,11 +142,14 @@ static void station_join(Cpu *c, uint32_t w, const XplPeer *p) {
     uint32_t in = w + W_INFO + 0x98 * st, in2 = w + W_INFO2 + 0xa8 * st;
     memset(G2H(in), 0, 0x98);
     memset(G2H(in2), 0, 0xa8);
-    put_str(in + 0xc, in + 0x14, p->name, 0x20);
+    char name[0x21], nick[0x21];
+    xpl_gu_fold_utf8(p->name, name, sizeof name);
+    xpl_gu_fold_utf8(p->nick[0] ? p->nick : p->name, nick, sizeof nick);
+    put_str(in + 0xc, in + 0x14, name, 0x20);
     ST8(in + 0x68, 1);
     ST64(in + 0x80, p->uid);
     ST32(in2 + 4, st + 1);
-    put_str(in2 + 0x14, in2 + 0x1c, p->nick[0] ? p->nick : p->name, 0x20);
+    put_str(in2 + 0x14, in2 + 0x1c, nick, 0x20);
     ST64(in2 + 0xa0, cid);
     ST32(w + W_COUNT, LD32(w + W_COUNT) + 1);
     Regs s;
@@ -184,15 +187,7 @@ static void drain_events(Cpu *c, uint32_t w) {
 
 // UTF-16 (the hub block's names) to UTF-8, ASCII and Latin-1 kept, other characters as '?'
 static void u16_to_utf8(uint32_t a, int max, char *out, size_t cap) {
-    size_t o = 0;
-    for (int i = 0; i < max && o + 3 < cap; i++) {
-        uint16_t ch = LD16(a + 2 * i);
-        if (!ch) break;
-        if (ch < 0x80) out[o++] = (char)ch;
-        else if (ch < 0x800) out[o++] = (char)(0xc0 | ch >> 6), out[o++] = (char)(0x80 | (ch & 0x3f));
-        else out[o++] = '?';
-    }
-    out[o] = 0;
+    xpl_utf16_to_utf8((const uint8_t *)G2H(a), max, out, cap);
 }
 static void me_peer(uint32_t w, XplPeer *p, bool host) {
     memset(p, 0, sizeof *p);
@@ -341,7 +336,9 @@ static void exe_search(Cpu *c) {
         ST32(e + 0x164, cnt);
         ST32(e + 0x168, mx);
         ST32(e + 0x178, choice_ptr[i]);
-        for (int k = 0; k < 0x1f && l->nick[k]; k++) ST8(e + 0x184 + k, l->nick[k]);
+        char nick[0x20];
+        xpl_gu_fold_utf8(l->nick, nick, sizeof nick);
+        for (int k = 0; k < 0x1f && nick[k]; k++) ST8(e + 0x184 + k, nick[k]);
         ST32(e + 0x1a4 + 0x34, 0x40);
         ST32(e + 0x1a4 + 0x38, 0x13);
         ST32(e + 0x1a4 + 0x3c, 0x0e000000);

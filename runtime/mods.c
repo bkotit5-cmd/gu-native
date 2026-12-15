@@ -1,6 +1,7 @@
 // Mod folders (mods.h).
 #include "mods.h"
 #include "modorder.h"
+#include "forge.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "interp.h"
@@ -25,8 +27,30 @@ void mods_make_dir(void) {
 }
 
 #define MAX_MODS 256
+#define MOVESYNC_MAX_COMPONENTS 512
 static char *g_names[MAX_MODS];
 static int g_nmods = -1;
+
+typedef struct {
+    char name[320];
+    char sha256_prefix[17];
+    int files;
+    uint64_t bytes;
+} MoveSyncFingerprintComponent;
+
+static MoveSyncFingerprintComponent g_movesync_components[MOVESYNC_MAX_COMPONENTS];
+static int g_movesync_component_count;
+static char g_movesync_aggregate[65];
+static int g_movesync_fingerprint_mods, g_movesync_fingerprint_plugins, g_movesync_fingerprint_files;
+static uint64_t g_movesync_fingerprint_bytes;
+static bool g_movesync_fingerprint_valid;
+
+// Only Forge plugins explicitly listed by an enabled mod's movesync.txt affect the visual-sync fingerprint.
+// Unlisted HUD, skin, and quality-of-life plugins must not block peers with the same moveset.
+#define MOVESYNC_PLUGIN_NAME_MAX 256
+static char g_movesync_plugin_names[MOVESYNC_MAX_COMPONENTS][MOVESYNC_PLUGIN_NAME_MAX];
+static bool g_movesync_plugin_seen[MOVESYNC_MAX_COMPONENTS];
+static int g_movesync_plugin_name_count;
 
 static void list_mods(void) {
     if (g_nmods >= 0) return;
@@ -47,6 +71,13 @@ bool mods_loaded(const char *name) {  // (the list made at the start, fixed from
     for (int i = 0; i < g_nmods; i++)
         if (!strcmp(g_names[i], name)) return true;
     return false;
+}
+
+int mods_load_order_index(const char *name) {
+    if (!name) return -1;
+    for (int i = 0; i < g_nmods; i++)
+        if (!strcmp(g_names[i], name)) return i;
+    return -1;
 }
 
 int mods_romfs_layers(const char **out, int max) {
@@ -165,7 +196,7 @@ static int retarget(uint32_t a, uint32_t *w) {
 // and every function they touch runs in the interpreter from now on (dispatch_interpret, as a cheat's changes do),
 // which reads them there.
 void mods_patch_code(void) {
-    int words = 0, fns = 0, moved = 0, failed = 0;
+    int words = 0, fns = 0, moved = 0, failed = 0, refused = 0;
     for (int i = 0; i < npending; i++) {
         Pending *p = &pending[i];
         const Module *m = p->m;
@@ -191,6 +222,7 @@ void mods_patch_code(void) {
             last = entry;
             int r = dispatch_interpret(entry, next ? next : m->base + m->text_off + m->text_size);
             fns += r > 0;
+            refused += r < 0;
             if (r < 0) LOG("[mods] %s: %s: the function at %s+%x can't run in the interpreter: the patch at %s+%x has no effect\n",
                            p->mod, p->file, m->name, entry - m->base, m->name, a - m->base);
         }
@@ -200,10 +232,13 @@ void mods_patch_code(void) {
         LOG("[mods] %s: %s: %d word(s) of code patched, %d function(s) run in the interpreter now", p->mod, p->file,
             words, fns);
         if (moved || failed) LOG(", %d jump(s) / offset(s) into a moved subsdk retargeted%s", moved, failed ? " (some failed)" : "");
+        if (refused)
+            LOG(", %d function(s) refused: the interpreter is full (%d run in it), their patches have no effect",
+                refused, dispatch_interpreted_count());
         LOG("\n");
         diag_log_detail("[mods] code patch %s/%s: %d words, %d functions interpreted, %d jumps retargeted, %d failed retargets\n",
                         p->mod, p->file, words, fns, moved, failed);
-        words = fns = moved = failed = 0;
+        words = fns = moved = failed = refused = 0;
     }
     free(pending);
     pending = NULL, npending = pending_cap = 0;
@@ -375,9 +410,9 @@ void mods_patch_module(Module *m, const uint8_t build_id[32]) {
 
 
 // ------------------------------------------------------------------ multiplayer moveset fingerprint
-// Hash only content that can affect a hunter's moves: player command tables, motion/quest/weapon ARC assets,
-// Forge plugins, and exefs patches. Armor/texture-only folders and shaders are deliberately excluded. Folder names
-// and unrelated mods are not part of the fingerprint; the relative load order of move-affecting mods is preserved.
+// Hash standard hunter command/motion/quest/weapon ARC assets automatically. Custom Forge plugins and ExeFS patches
+// are included only when the mod declares their paths in movesync.txt; blindly hashing every plugin rejected peers
+// whose only differences were cosmetic, HUD, or quality-of-life plugins. Move-mod relative load order is preserved.
 #define MOVESYNC_HASH_FILES 8192
 #define MOVESYNC_HASH_BYTES (512ull * 1024ull * 1024ull)
 #define MOVESYNC_HASH_DEPTH 24
@@ -388,13 +423,56 @@ static int cmp_name_ptr(const void *a, const void *b) {
     return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+// Forge only loads NROs directly inside this directory. A movesync.txt entry for
+// one of those files is redundant because the effective loaded NRO is hashed below.
+static bool movesync_is_forge_plugin_rel(const char *rel) {
+    static const char prefix[] = "romfs/nativeNX/plugins/";
+    if (!rel || strncasecmp(rel, prefix, sizeof prefix - 1)) return false;
+    const char *name = rel + sizeof prefix - 1;
+    if (!*name || strchr(name, '/')) return false;
+    const char *dot = strrchr(name, '.');
+    return dot && !strcasecmp(dot, ".nro");
+}
+
+static bool movesync_hash_file(Sha256 *hash, const char *path, const char *rel,
+                              int *files, uint64_t *bytes) {
+    struct stat st;
+    if (stat(path, &st) || !S_ISREG(st.st_mode)) return false;
+    if (st.st_size < 0 || *bytes > MOVESYNC_HASH_BYTES ||
+        (uint64_t)st.st_size > MOVESYNC_HASH_BYTES - *bytes || *files >= MOVESYNC_HASH_FILES) return false;
+    const uint8_t marker = 0x46;
+    uint8_t size_le[8];
+    uint64_t sz = (uint64_t)st.st_size;
+    for (int k = 0; k < 8; k++) size_le[k] = (uint8_t)(sz >> (8 * k));
+    sha256_update(hash, &marker, 1);
+    sha256_update(hash, rel, strlen(rel) + 1);
+    sha256_update(hash, size_le, sizeof size_le);
+
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t buf[65536];
+    uint64_t read_total = 0;
+    bool ok = true;
+    while (ok) {
+        size_t got = fread(buf, 1, sizeof buf, f);
+        if (got) { sha256_update(hash, buf, got); read_total += got; }
+        if (got < sizeof buf) { if (ferror(f)) ok = false; break; }
+    }
+    fclose(f);
+    if (!ok || read_total != sz) return false;
+    (*files)++;
+    *bytes += sz;
+    return true;
+}
+
 static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, int depth,
                                int *files, uint64_t *bytes) {
-    if (depth > MOVESYNC_HASH_DEPTH || *files > MOVESYNC_HASH_FILES || *bytes > MOVESYNC_HASH_BYTES) return false;
+    if (depth > MOVESYNC_HASH_DEPTH || *files > MOVESYNC_HASH_FILES ||
+        *bytes > MOVESYNC_HASH_BYTES) return false;
     DIR *d = opendir(dir);
     if (!d) {
         struct stat st;
-        return stat(dir, &st) != 0 && errno == ENOENT;  // a missing optional subtree is fine; other errors are not
+        return stat(dir, &st) != 0 && errno == ENOENT;
     }
     char **names = NULL;
     int n = 0, cap = 0;
@@ -413,7 +491,6 @@ static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, i
     }
     closedir(d);
     if (ok) qsort(names, (size_t)n, sizeof *names, cmp_name_ptr);
-
     for (int i = 0; ok && i < n; i++) {
         char path[1800], child[1800];
         int pn = snprintf(path, sizeof path, "%s/%s", dir, names[i]);
@@ -421,80 +498,288 @@ static bool movesync_hash_tree(Sha256 *hash, const char *dir, const char *rel, i
         if (pn < 0 || (size_t)pn >= sizeof path || rn < 0 || (size_t)rn >= sizeof child) { ok = false; break; }
         struct stat st;
         if (stat(path, &st)) { ok = false; break; }
-        if (S_ISDIR(st.st_mode)) {
+        if (S_ISDIR(st.st_mode))
             ok = movesync_hash_tree(hash, path, child, depth + 1, files, bytes);
-            continue;
+        else if (S_ISREG(st.st_mode)) {
+            if (movesync_is_forge_plugin_rel(child)) continue;  // hashed from Forge's effective loaded-plugin list
+            ok = movesync_hash_file(hash, path, child, files, bytes);
         }
-        if (!S_ISREG(st.st_mode)) continue;
-        if (st.st_size < 0 || (uint64_t)st.st_size > MOVESYNC_HASH_BYTES - *bytes ||
-            *files >= MOVESYNC_HASH_FILES) { ok = false; break; }
-
-        // Include a type marker, normalized relative path, and size before the file bytes.
-        const uint8_t marker = 0x46;
-        uint8_t size_le[8];
-        uint64_t sz = (uint64_t)st.st_size;
-        for (int k = 0; k < 8; k++) size_le[k] = (uint8_t)(sz >> (8 * k));
-        sha256_update(hash, &marker, 1);
-        sha256_update(hash, child, strlen(child) + 1);
-        sha256_update(hash, size_le, sizeof size_le);
-
-        FILE *f = fopen(path, "rb");
-        if (!f) { ok = false; break; }
-        uint8_t buf[65536];
-        uint64_t read_total = 0;
-        while (ok) {
-            size_t got = fread(buf, 1, sizeof buf, f);
-            if (got) {
-                sha256_update(hash, buf, got);
-                read_total += got;
-            }
-            if (got < sizeof buf) {
-                if (ferror(f)) ok = false;
-                break;
-            }
-        }
-        fclose(f);
-        if (!ok || read_total != sz) { ok = false; break; }
-        (*files)++;
-        *bytes += sz;
     }
     for (int i = 0; i < n; i++) free(names[i]);
     free(names);
     return ok;
 }
 
-bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
+// ArcBarber layout is nativeNX/partial/<group>/<path under nativeNX>. Only the same
+// hunter-motion ARC roots used above participate in Move Sync compatibility.
+static bool movesync_hash_partial(Sha256 *hash, const char *partial, int *files, uint64_t *bytes) {
+    static const char *const parts[] = {
+        "arc/player/cmd", "arc/player/mot", "arc/player/quest", "arc/player/weapon", "arc/weapon"
+    };
+    DIR *d = opendir(partial);
+    if (!d) {
+        struct stat st;
+        return stat(partial, &st) != 0 && errno == ENOENT;
+    }
+
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *e;
+    bool ok = true;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (n == cap) {
+            int next = cap ? cap * 2 : 16;
+            char **v = realloc(names, sizeof *v * (size_t)next);
+            if (!v) { ok = false; break; }
+            names = v, cap = next;
+        }
+        names[n] = strdup(e->d_name);
+        if (!names[n++]) { ok = false; break; }
+    }
+    closedir(d);
+    if (ok) qsort(names, (size_t)n, sizeof *names, cmp_name_ptr);
+
+    for (int i = 0; ok && i < n; i++) {
+        char group[1800];
+        int gn = snprintf(group, sizeof group, "%s/%s", partial, names[i]);
+        if (gn < 0 || (size_t)gn >= sizeof group) { ok = false; break; }
+        struct stat st;
+        if (stat(group, &st)) { ok = false; break; }
+        if (!S_ISDIR(st.st_mode)) { ok = false; break; }
+        for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
+            char path[2200], rel[900];
+            int pn = snprintf(path, sizeof path, "%s/%s", group, parts[k]);
+            int rn = snprintf(rel, sizeof rel, "nativeNX/partial/%s/%s", names[i], parts[k]);
+            if (pn < 0 || (size_t)pn >= sizeof path || rn < 0 || (size_t)rn >= sizeof rel)
+                ok = false;
+            else
+                ok = movesync_hash_tree(hash, path, rel, 0, files, bytes);
+        }
+    }
+    for (int i = 0; i < n; i++) free(names[i]);
+    free(names);
+    return ok;
+}
+
+// Extra executable content that changes hunter motion must be declared in <mod>/movesync.txt.
+// Each non-comment line is a path relative to the mod folder, e.g. romfs/nativeNX/plugins/my_moves.nro
+// or exefs/my_moves.pchtxt. Entries are sorted before hashing.
+#define MOVESYNC_MANIFEST_MAX 128
+#define MOVESYNC_MANIFEST_LINE 512
+
+static bool movesync_note_plugin_manifest(const char *rel) {
+    const char *base = strrchr(rel, '/');
+    const char *name = base ? base + 1 : rel;
+    size_t n = strlen(name);
+    if (!n || n >= MOVESYNC_PLUGIN_NAME_MAX) return false;
+    for (int i = 0; i < g_movesync_plugin_name_count; i++)
+        if (!strcasecmp(g_movesync_plugin_names[i], name)) return true;
+    if (g_movesync_plugin_name_count >= MOVESYNC_MAX_COMPONENTS) return false;
+    memcpy(g_movesync_plugin_names[g_movesync_plugin_name_count], name, n + 1);
+    g_movesync_plugin_seen[g_movesync_plugin_name_count] = false;
+    g_movesync_plugin_name_count++;
+    return true;
+}
+
+static int movesync_declared_plugin_index(const char *name) {
+    for (int i = 0; i < g_movesync_plugin_name_count; i++)
+        if (!strcasecmp(g_movesync_plugin_names[i], name)) return i;
+    return -1;
+}
+
+static bool movesync_manifest_path(char *path) {
+    if (!path || !*path || path[0] == '/' || path[0] == '\\' || strchr(path, ':')) return false;
+    for (char *p = path; *p; p++) {
+        if (*p == '\\') *p = '/';
+        if ((unsigned char)*p < 0x20 || *p == 0x7f) return false;
+    }
+    const char *part = path;
+    for (const char *p = path;; p++) {
+        if (*p == '/' || !*p) {
+            size_t n = (size_t)(p - part);
+            if (!n || (n == 1 && part[0] == '.') ||
+                (n == 2 && part[0] == '.' && part[1] == '.')) return false;
+            if (!*p) break;
+            part = p + 1;
+        }
+    }
+    return true;
+}
+
+static bool movesync_hash_manifest(Sha256 *hash, const char *mod, int *files, uint64_t *bytes) {
+    char manifest[1400];
+    int npath = snprintf(manifest, sizeof manifest, "%s/movesync.txt", mod);
+    if (npath < 0 || (size_t)npath >= sizeof manifest) return false;
+    FILE *f = fopen(manifest, "re");
+    if (!f) return errno == ENOENT;
+
+    char *entries[MOVESYNC_MANIFEST_MAX] = {0};
+    int count = 0;
+    bool ok = true;
+    char line[MOVESYNC_MANIFEST_LINE];
+    while (fgets(line, sizeof line, f)) {
+        size_t len = strlen(line);
+        if (len && line[len - 1] != '\n' && !feof(f)) { ok = false; break; }
+        while (len && (line[len - 1] == '\n' || line[len - 1] == '\r' ||
+                       isspace((unsigned char)line[len - 1]))) line[--len] = 0;
+        char *entry = line;
+        while (*entry && isspace((unsigned char)*entry)) entry++;
+        if (!*entry || *entry == '#' || *entry == ';') continue;
+        if (!movesync_manifest_path(entry)) { ok = false; break; }
+        if (movesync_is_forge_plugin_rel(entry)) {
+            if (!movesync_note_plugin_manifest(entry)) { ok = false; break; }
+            continue;  // hash the effective loaded NRO below, in Forge's actual load order
+        }
+        if (count >= MOVESYNC_MANIFEST_MAX) { ok = false; break; }
+        entries[count] = strdup(entry);
+        if (!entries[count++]) { ok = false; break; }
+    }
+    if (ferror(f)) ok = false;
+    fclose(f);
+    if (ok) qsort(entries, (size_t)count, sizeof *entries, cmp_name_ptr);
+    for (int i = 0; ok && i < count; i++) {
+        if (i && !strcmp(entries[i], entries[i - 1])) continue;
+        char path[1800];
+        int pn = snprintf(path, sizeof path, "%s/%s", mod, entries[i]);
+        if (pn < 0 || (size_t)pn >= sizeof path) { ok = false; break; }
+        struct stat st;
+        if (stat(path, &st)) { ok = false; break; }
+        if (S_ISDIR(st.st_mode))
+            ok = movesync_hash_tree(hash, path, entries[i], 0, files, bytes);
+        else if (S_ISREG(st.st_mode))
+            ok = movesync_hash_file(hash, path, entries[i], files, bytes);
+        else
+            ok = false;
+    }
+    for (int i = 0; i < count; i++) free(entries[i]);
+    return ok;
+}
+
+// Fingerprint only the effective loaded Forge plugins declared in enabled mods' movesync.txt manifests.
+// Hash the complete raw NRO bytes in Forge's actual plugin load order; unrelated plugins are ignored.
+// rgs_probe.nro is diagnostic-only and intentionally does not gate visual motion sync.
+static bool movesync_hash_loaded_plugins(Sha256 *all, int *included, int *total_files,
+                                         uint64_t *total_bytes, bool log_details) {
+    int count = forge_movesync_plugin_count();
+    if (count < 0) return false;
+    for (int i = 0; i < count; i++) {
+        const char *path = forge_movesync_plugin_path(i);
+        const char *base = path ? strrchr(path, '/') : NULL;
+        const char *name = base ? base + 1 : path;
+        if (!path || !name || !*name) return false;
+        if (!strcasecmp(name, "rgs_probe.nro")) continue;
+        int declared = movesync_declared_plugin_index(name);
+        if (declared < 0) continue;
+
+        char rel[384];
+        int rn = snprintf(rel, sizeof rel, "forge/plugins/%s", name);
+        if (rn < 0 || (size_t)rn >= sizeof rel) return false;
+
+        Sha256 one;
+        sha256_init(&one);
+        int files = 0;
+        uint64_t bytes = 0;
+        if (!movesync_hash_file(&one, path, rel, &files, &bytes)) {
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] cannot fingerprint loaded Forge plugin %s; visual sync disabled\n", name);
+            else if (log_details)
+                LOG("[movesync] cannot fingerprint loaded Forge plugin %s; visual sync disabled\n", name);
+            return false;
+        }
+        if (files > MOVESYNC_HASH_TOTAL_FILES - *total_files ||
+            bytes > MOVESYNC_HASH_TOTAL_BYTES - *total_bytes ||
+            g_movesync_component_count >= MOVESYNC_MAX_COMPONENTS) {
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] loaded Forge plugin fingerprint limit exceeded at %s; visual sync disabled\n", name);
+            else if (log_details)
+                LOG("[movesync] loaded Forge plugin fingerprint limit exceeded at %s; visual sync disabled\n", name);
+            return false;
+        }
+
+        char part[65];
+        sha256_hex(&one, part);
+        MoveSyncFingerprintComponent *component =
+            &g_movesync_components[g_movesync_component_count++];
+        snprintf(component->name, sizeof component->name, "plugin:%s", name);
+        snprintf(component->sha256_prefix, sizeof component->sha256_prefix, "%.16s", part);
+        component->files = files;
+        component->bytes = bytes;
+
+        uint8_t order[4] = {(uint8_t)*included, (uint8_t)(*included >> 8),
+                            (uint8_t)(*included >> 16), (uint8_t)(*included >> 24)};
+        sha256_update(all, order, sizeof order);
+        sha256_update(all, part, sizeof part);
+        (*included)++;
+        (*total_files) += files;
+        (*total_bytes) += bytes;
+        g_movesync_fingerprint_plugins++;
+        g_movesync_plugin_seen[declared] = true;
+    }
+    for (int i = 0; i < g_movesync_plugin_name_count; i++) {
+        if (!g_movesync_plugin_seen[i]) {
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] declared Forge plugin %s is not in the effective loaded-plugin list; visual sync disabled\n",
+                                g_movesync_plugin_names[i]);
+            else if (log_details)
+                LOG("[movesync] declared Forge plugin %s is not in the effective loaded-plugin list; visual sync disabled\n",
+                    g_movesync_plugin_names[i]);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
     if (!out || !has_mods) return false;
     out[0] = 0;
     *has_mods = false;
+    g_movesync_component_count = 0;
+    g_movesync_aggregate[0] = 0;
+    g_movesync_fingerprint_mods = 0;
+    g_movesync_fingerprint_plugins = 0;
+    g_movesync_fingerprint_files = 0;
+    g_movesync_fingerprint_bytes = 0;
+    g_movesync_fingerprint_valid = false;
+    g_movesync_plugin_name_count = 0;
+    memset(g_movesync_plugin_names, 0, sizeof g_movesync_plugin_names);
+    memset(g_movesync_plugin_seen, 0, sizeof g_movesync_plugin_seen);
     list_mods();
-
     Sha256 all;
     sha256_init(&all);
-    int included = 0, total_files = 0;
+    int included = 0, mod_components = 0, total_files = 0;
     uint64_t total_bytes = 0;
     for (int i = 0; i < g_nmods; i++) {
-        char mod[1100], rom[1100], nx[1100], exefs[1100];
-        snprintf(mod, sizeof mod, "%s/%s", mods_dir(), g_names[i]);
+        char mod[1100], rom[1100], nx[1100];
+        int mn = snprintf(mod, sizeof mod, "%s/%s", mods_dir(), g_names[i]);
+        if (mn < 0 || (size_t)mn >= sizeof mod) return false;
         Sha256 one;
         sha256_init(&one);
         int files = 0;
         uint64_t bytes = 0;
         bool ok = true;
-
         if (mods_romfs_of(g_names[i], rom, sizeof rom) &&
             mods_find_dir(rom, "nativeNX", 3, nx, sizeof nx)) {
             static const char *parts[] = {"player/cmd", "player/mot", "player/quest", "player/weapon", "weapon"};
             char p[1400], rel[256];
             for (size_t k = 0; ok && k < sizeof parts / sizeof parts[0]; k++) {
-                snprintf(p, sizeof p, "%s/arc/%s", nx, parts[k]);
-                snprintf(rel, sizeof rel, "nativeNX/arc/%s", parts[k]);
-                ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
+                int pn = snprintf(p, sizeof p, "%s/arc/%s", nx, parts[k]);
+                int rn = snprintf(rel, sizeof rel, "nativeNX/arc/%s", parts[k]);
+                if (pn < 0 || (size_t)pn >= sizeof p || rn < 0 || (size_t)rn >= sizeof rel)
+                    ok = false;
+                else
+                    ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
             }
-            snprintf(p, sizeof p, "%s/plugins", nx);
-            if (ok) ok = movesync_hash_tree(&one, p, "nativeNX/plugins", 0, &files, &bytes);
+            // ArcBarber partial archives mirror nativeNX paths below nativeNX/partial/<group>.
+            // Hash only hunter-motion ARC paths; unrelated partial textures must not reject Move Sync.
+            if (ok) {
+                int pn = snprintf(p, sizeof p, "%s/partial", nx);
+                if (pn < 0 || (size_t)pn >= sizeof p)
+                    ok = false;
+                else
+                    ok = movesync_hash_partial(&one, p, &files, &bytes);
+            }
         }
-        // Some legacy mods place the same assets directly under romfs/arc/player.
         if (ok && mods_romfs_of(g_names[i], rom, sizeof rom)) {
             static const char *parts[] = {"player/cmd", "player/mot", "player/quest", "player/weapon", "weapon"};
             char p[1400], rel[256];
@@ -504,35 +789,76 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods) {
                 ok = movesync_hash_tree(&one, p, rel, 0, &files, &bytes);
             }
         }
-        if (ok && mods_find_dir(mod, "exefs", 3, exefs, sizeof exefs))
-            ok = movesync_hash_tree(&one, exefs, "exefs", 0, &files, &bytes);
+        // Forge NRO binaries are fingerprinted automatically from the effective loaded-plugin list below.
+        // movesync.txt remains for non-NRO sidecar data and ExeFS patches.
+        if (ok) ok = movesync_hash_manifest(&one, mod, &files, &bytes);
         if (!ok) {
-            LOG("[movesync] cannot fingerprint %s (scan limit, unreadable file, or path too long); visual sync disabled\n",
-                g_names[i]);
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",
+                                g_names[i]);
+            else if (log_details)
+                LOG("[movesync] cannot fingerprint %s (invalid movesync.txt, scan limit, unreadable file, or path too long); visual sync disabled\n",
+                    g_names[i]);
             return false;
         }
         if (!files) continue;
         if (files > MOVESYNC_HASH_TOTAL_FILES - total_files ||
             bytes > MOVESYNC_HASH_TOTAL_BYTES - total_bytes) {
-            LOG("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
+            if (diag_detailed_log_enabled())
+                diag_log_detail("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
+            else if (log_details)
+                LOG("[movesync] total move-mod fingerprint scan limit exceeded; visual sync disabled\n");
             return false;
         }
         total_files += files;
         total_bytes += bytes;
-
         char part[65];
         sha256_hex(&one, part);
-        // Compact ordinal preserves relative order among move-affecting mods only. Do not hash the original
-        // enabled-mod index or folder name: adding/renaming an unrelated cosmetic mod must not break compatibility.
+        if (g_movesync_component_count < MAX_MODS) {
+            MoveSyncFingerprintComponent *component =
+                &g_movesync_components[g_movesync_component_count++];
+            snprintf(component->name, sizeof component->name, "%s", g_names[i]);
+            snprintf(component->sha256_prefix, sizeof component->sha256_prefix, "%.16s", part);
+            component->files = files;
+            component->bytes = bytes;
+        }
         uint8_t order[4] = {(uint8_t)included, (uint8_t)(included >> 8),
                             (uint8_t)(included >> 16), (uint8_t)(included >> 24)};
         sha256_update(&all, order, sizeof order);
         sha256_update(&all, part, sizeof part);
         included++;
+        mod_components++;
+    }
+    if (!movesync_hash_loaded_plugins(&all, &included, &total_files, &total_bytes, log_details)) {
+        if (diag_detailed_log_enabled())
+            diag_log_detail("[movesync] loaded Forge plugin fingerprint is incomplete; visual sync disabled\n");
+        else if (log_details)
+            LOG("[movesync] loaded Forge plugin fingerprint is incomplete; visual sync disabled\n");
+        return false;
     }
     sha256_hex(&all, out);
     *has_mods = included != 0;
-    LOG("[movesync] fingerprinted %d move-affecting mod(s)%s\n", included,
-        *has_mods ? "" : "; no move data or Forge plugins found");
+    snprintf(g_movesync_aggregate, sizeof g_movesync_aggregate, "%s", out);
+    g_movesync_fingerprint_mods = mod_components;
+    g_movesync_fingerprint_files = total_files;
+    g_movesync_fingerprint_bytes = total_bytes;
+    g_movesync_fingerprint_valid = true;
+    if (log_details) mods_movesync_fingerprint_log();
     return true;
+}
+
+void mods_movesync_fingerprint_log(void) {
+    if (!g_movesync_fingerprint_valid) {
+        LOG("[movesync] local fingerprint details are unavailable (fingerprint scan did not complete)\n");
+        return;
+    }
+    LOG("[movesync] local fingerprint=%.*s; %d move-data mod(s), %d Forge plugin(s), %d file(s), %.1f MiB\n",
+        16, g_movesync_aggregate, g_movesync_fingerprint_mods, g_movesync_fingerprint_plugins,
+        g_movesync_fingerprint_files, g_movesync_fingerprint_bytes / 1048576.0);
+    for (int i = 0; i < g_movesync_component_count; i++) {
+        const MoveSyncFingerprintComponent *component = &g_movesync_components[i];
+        LOG("[movesync] fingerprint component %s: %d file(s), %.1f MiB, sha256=%s\n",
+            component->name, component->files, component->bytes / 1048576.0,
+            component->sha256_prefix);
+    }
 }

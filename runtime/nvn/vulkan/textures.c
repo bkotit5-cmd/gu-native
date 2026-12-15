@@ -518,7 +518,8 @@ static void create_image(NvnTexture *t, TexBackend *b) {
     b->mip_skip = 0;
     bool depthfmt = renderer_format_is_depth(t->format);
     if (depthfmt) vf = depth_format(t->format, vf);  // (a depth format stays one: below, only what it can do is asked)
-    else if (!format_supports(vf, need)) {
+    else if (!format_supports(vf, need) ||
+             (!g_vk.astc && vf >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && vf <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK)) {
         bool astc = vf >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && vf <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
         const FormatInfo *fi = t->layout.fmt;
         int bcn = vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC1_RGBA_SRGB_BLOCK ? BCN_BC1
@@ -713,8 +714,11 @@ static TexBackend *tex_backend(NvnTexture *t) {
     return b;
 }
 
+void backend_texture_table_lock(void) { vk_lock(); }
+void backend_texture_table_unlock(void) { vk_unlock(); }
+
 void backend_texture_destroyed(NvnTexture *t) {
-    vk_lock();
+    // Caller holds the table lock through the backend resource release and free(t).
     uint64_t t0 = HITCH_ON ? plat_now_ns() : 0;
     TexBackend *b = t->backend;
     if (b) {
@@ -725,7 +729,6 @@ void backend_texture_destroyed(NvnTexture *t) {
     }
     t->backend = NULL;
     if (HITCH_ON) hitch_add(HC_TEX_DESTROY, plat_now_ns() - t0, 0);
-    vk_unlock();
 }
 
 // ================================================================== page write tracking
@@ -783,7 +786,21 @@ static uint32_t pages_written(uint64_t addr, uint64_t size, uint32_t since) {
 static uint64_t hash_full(const uint8_t *p, uint64_t n) {
     uint64_t h0 = 0x9E3779B97F4A7C15ull ^ n, h1 = 0xC2B2AE3D27D4EB4Full, h2 = 0x165667B19E3779F9ull, h3 = 0x27D4EB2F165667C5ull;
     uint64_t i = 0;
-    for (; i + 32 <= n; i += 32) {
+    // Two 32-byte groups per iteration reduce loop/control overhead on the hot
+    // full-texture hash path. Each lane is updated in the same byte order as before.
+    for (; n - i >= 64; i += 64) {
+        uint64_t v[8];
+        memcpy(v, p + i, 64);
+        h0 = (h0 ^ v[0]) * 0x100000001B3ull; h0 ^= h0 >> 29;
+        h1 = (h1 ^ v[1]) * 0x100000001B3ull; h1 ^= h1 >> 29;
+        h2 = (h2 ^ v[2]) * 0x100000001B3ull; h2 ^= h2 >> 29;
+        h3 = (h3 ^ v[3]) * 0x100000001B3ull; h3 ^= h3 >> 29;
+        h0 = (h0 ^ v[4]) * 0x100000001B3ull; h0 ^= h0 >> 29;
+        h1 = (h1 ^ v[5]) * 0x100000001B3ull; h1 ^= h1 >> 29;
+        h2 = (h2 ^ v[6]) * 0x100000001B3ull; h2 ^= h2 >> 29;
+        h3 = (h3 ^ v[7]) * 0x100000001B3ull; h3 ^= h3 >> 29;
+    }
+    for (; n - i >= 32; i += 32) {
         uint64_t v[4];
         memcpy(v, p + i, 32);
         h0 = (h0 ^ v[0]) * 0x100000001B3ull; h0 ^= h0 >> 29;
@@ -881,6 +898,7 @@ static uint64_t decoded_cache_bytes, decoded_cache_budget = 64ull << 20;
 static uint32_t decoded_cache_entries;
 static _Atomic uint64_t decoded_cache_hits, decoded_cache_misses, decoded_cache_evictions;
 static _Atomic uint64_t decoded_cache_bytes_reused, decoded_cache_ns_saved, decoded_cache_skipped_large;
+static _Atomic bool decoded_cache_pressure;
 #define DECODE_CACHE_MAX_ENTRY (16ull << 20)
 #define DECODE_CACHE_MAX_ENTRIES 256
 
@@ -899,6 +917,35 @@ static void decoded_cache_init(void) {
         diag_log_detail("[tex-cache] decoded CPU cache: %llu MiB budget, %llu MiB maximum entry (MHGU_TEX_DECODE_CACHE_MB)\n",
                         (unsigned long long)(decoded_cache_budget >> 20),
                         (unsigned long long)(DECODE_CACHE_MAX_ENTRY >> 20));
+}
+
+// Android's system-memory monitor calls this on pressure transitions. Cached pixels are only an optimisation:
+// decoded Vulkan images remain owned by their textures, while this copy is discarded to return host RAM promptly.
+void vk_tex_decode_cache_pressure(bool pressure) {
+    bool previous = atomic_exchange_explicit(&decoded_cache_pressure, pressure, memory_order_acq_rel);
+    if (previous == pressure) return;
+    if (!pressure) {
+        diag_log_detail("[tex-cache] Android memory pressure cleared; decoded CPU cache may repopulate\n");
+        return;
+    }
+
+    pthread_mutex_lock(&decoded_cache_lock);
+    DecodedCacheEntry *drop = decoded_cache;
+    uint64_t bytes = decoded_cache_bytes;
+    uint32_t entries = decoded_cache_entries;
+    decoded_cache = NULL;
+    decoded_cache_bytes = 0;
+    decoded_cache_entries = 0;
+    pthread_mutex_unlock(&decoded_cache_lock);
+
+    while (drop) {
+        DecodedCacheEntry *next = drop->next;
+        free(drop->pixels);
+        free(drop);
+        drop = next;
+    }
+    diag_log_detail("[tex-cache] Android memory pressure: cleared %u decoded entries (%.2f MiB); cache paused until memory recovers\n",
+                    entries, bytes / 1048576.0);
 }
 
 static uint64_t decoded_cache_key(const UpJob *j, uint64_t source_hash) {
@@ -940,6 +987,7 @@ static bool decoded_cache_get(const UpJob *j, uint64_t key) {
 }
 
 static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) {
+    if (atomic_load_explicit(&decoded_cache_pressure, memory_order_acquire)) return;
     uint64_t bytes = j->output_bytes;
     if (!bytes || bytes > DECODE_CACHE_MAX_ENTRY || bytes > decoded_cache_budget) {
         atomic_fetch_add_explicit(&decoded_cache_skipped_large, 1, memory_order_relaxed);
@@ -952,6 +1000,11 @@ static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) 
     fresh->key = key, fresh->bytes = bytes, fresh->decode_ns = decode_ns, fresh->pixels = pixels;
 
     pthread_mutex_lock(&decoded_cache_lock);
+    if (atomic_load_explicit(&decoded_cache_pressure, memory_order_relaxed)) {
+        pthread_mutex_unlock(&decoded_cache_lock);
+        free(fresh->pixels), free(fresh);
+        return;
+    }
     for (DecodedCacheEntry *e = decoded_cache; e; e = e->next) {
         if (e->key == key && e->bytes == bytes) {
             pthread_mutex_unlock(&decoded_cache_lock);
@@ -1004,8 +1057,8 @@ static void run_job(const UpJob *j) {
     }
     bool detail = diag_detailed_log_enabled() && software_decode;
     if (software_decode) pthread_once(&decoded_cache_once, decoded_cache_init);
-    bool cacheable = software_decode && j->output_bytes && j->output_bytes <= DECODE_CACHE_MAX_ENTRY &&
-                     j->output_bytes <= decoded_cache_budget;
+    bool cacheable = software_decode && !atomic_load_explicit(&decoded_cache_pressure, memory_order_acquire) &&
+                     j->output_bytes && j->output_bytes <= DECODE_CACHE_MAX_ENTRY && j->output_bytes <= decoded_cache_budget;
     if (software_decode && decoded_cache_budget && j->output_bytes &&
         (j->output_bytes > DECODE_CACHE_MAX_ENTRY || j->output_bytes > decoded_cache_budget))
         atomic_fetch_add_explicit(&decoded_cache_skipped_large, 1, memory_order_relaxed);
@@ -1021,14 +1074,23 @@ static void run_job(const UpJob *j) {
         return;
     }
     uint64_t row = (uint64_t)j->wb * j->bpb, n = (uint64_t)j->wb * j->hb * j->d;
-    uint8_t *lin = j->conv == CV_NONE ? j->dst : malloc(row * j->hb * j->d + 1);
+    // Tightly packed linear input is already in the decoder's expected layout: read it in place instead of
+    // allocating a temporary buffer and copying every compressed block. Padded linear and block-linear
+    // inputs still get a contiguous scratch buffer before conversion / decode.
+    bool direct_source = j->conv != CV_NONE && j->stride && j->stride == row;
+    bool own_lin = j->conv != CV_NONE && !direct_source;
+    uint8_t *lin = j->conv == CV_NONE ? j->dst
+                 : direct_source ? (uint8_t *)j->src
+                                 : malloc(row * j->hb * j->d + 1);
     if (!lin) {
         diag_log_detail("[tex] CPU decode skipped: temporary allocation failed (%ux%u, %llu source bytes)\n",
                         j->w, j->h, (unsigned long long)j->len);
         return;  // (out of memory: the level keeps what it had)
     }
-    if (j->stride) for (uint32_t y = 0; y < j->hb; y++) memcpy(lin + y * row, j->src + (uint64_t)y * j->stride, row);
-    else tegra_deswizzle(j->src, lin, j->wb, j->hb, j->d, j->bpb, j->bh, j->bd);
+    if (j->stride && lin != j->src)
+        for (uint32_t y = 0; y < j->hb; y++) memcpy(lin + y * row, j->src + (uint64_t)y * j->stride, row);
+    else if (!j->stride)
+        tegra_deswizzle(j->src, lin, j->wb, j->hb, j->d, j->bpb, j->bh, j->bd);
     if (j->conv == CV_RGB8) {
         uint8_t *o = j->dst;
         for (uint64_t i = 0; i < n; i++) { o[i * 4] = lin[i * 3]; o[i * 4 + 1] = lin[i * 3 + 1]; o[i * 4 + 2] = lin[i * 3 + 2]; o[i * 4 + 3] = 255; }
@@ -1037,7 +1099,7 @@ static void run_job(const UpJob *j) {
     } else if (j->conv == CV_ASTC) {
         astc_decode_ldr(lin, j->w, j->h, j->abw, j->abh, j->srgb, j->dst);
     }
-    if (lin != j->dst) free(lin);
+    if (own_lin) free(lin);
     uint64_t elapsed = (detail || cacheable) ? plat_now_ns() - detail_t0 : 0;
     if (cacheable) decoded_cache_put(j, cache_key, elapsed);
     if (software_decode && decoded_cache_budget) decoded_cache_report();
@@ -1063,8 +1125,9 @@ static void run_job(const UpJob *j) {
 // nothing is drawn early or half uploaded. The same data: a write the CPU makes later in the same list (ClearBuffer,
 // CopyBufferToBuffer, UpdateUniformBuffer) over memory a queued band has yet to read waits for the bands first
 // (vk_upload_jobs_guard), so the draw before it sees the old contents. A texture under UP_ASYNC is done on the spot, as
-// before: queuing it costs more than it saves. So is one decoded on the CPU (a BCn fallback, ASTC): bcn.c already spreads
-// a big one over threads of its own, and three decodes at once would hold three times its buffers (a phone's memory).
+// before: queuing it costs more than it saves. So is one decoded on the CPU (a BCn fallback, ASTC): bcn.c and astc.c
+// each spread large decodes over a small worker pool. Queueing several large CPU decodes together would multiply
+// transient output/staging memory and CPU pressure on a phone.
 // MHGU_TEX_ASYNC=0: everything on the spot (for comparisons).
 #define UP_WORKERS 3         // (besides the render thread, as bcn.c's)
 #define UP_ASYNC (256u << 10)
@@ -1899,7 +1962,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
             uint64_t uptime = nvn_texslot_uptime_ns();
             uint64_t age_ms = history && uptime >= slot.register_uptime_ns
                 ? (uptime - slot.register_uptime_ns) / 1000000ull : 0;
-            LOG("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
+            diag_log_detail("[tex] type mismatch #%u want=%d have=%d stage=%d shader_slot=%d handle=%016llx "
                 "guest_pool=%08x host_pool=%p descriptor_slot=%u entry=%p entry_texture=%p history_texture=%p view_texture=%p "
                 "guest_thread=%x texture=%ux%ux%u target=%u fmt=%#x layers=%u base_type=%d gpu_owned=%u dynamic=%u "
                 "history=%u entry_matches_history=%u texture_id=%llu live=%d live_known=%u finalize_event=%llu "
@@ -1950,7 +2013,7 @@ static inline __attribute__((always_inline)) VkImageView vk_view_context(
         }
     } else {
         static int nlog;
-        if (nlog++ < 30) LOG("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n",
+        if (nlog++ < 30) diag_log_detail("[tex] type mismatch: want %d have %d (%ux%ux%u target %u fmt %#x layers %u)\n",
                              want, have, t->width, t->height, t->depth, t->target, t->format, b->layers);
     }
     return vk_dummy_view(want_textype);
@@ -1993,6 +2056,49 @@ VkImageView vk_dummy_view(int textype) {
     b->layers = cube ? 6 : 1;
     views[textype] = vk_image_view(b, vt, b->format, 0, 1, 0, cube ? 6 : 1, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT);
     return views[textype];
+}
+
+// [Performance] Shadows Off: a skipped shadow atlas is sampled as depth 1.0, so no shadow is cast and the old atlas
+// memory is never read. One image/view is retained per format and 2D view kind for the renderer's lifetime.
+VkImageView vk_far_depth_view(VkFormat fmt, VkImageAspectFlags aspect, int textype) {
+    static struct { VkFormat format; int type; TexBackend backend; VkImageView view; } far[8];
+    static int nfar;
+    VkImageViewType vt = view_type_for(textype);
+    if (vt != VK_IMAGE_VIEW_TYPE_2D && vt != VK_IMAGE_VIEW_TYPE_2D_ARRAY) return VK_NULL_HANDLE;
+    for (int i = 0; i < nfar; i++)
+        if (far[i].format == fmt && far[i].type == (int)vt) return far[i].view;
+    if (nfar >= (int)(sizeof far / sizeof far[0])) return VK_NULL_HANDLE;
+
+    VkImageAspectFlags all = aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
+    if (!(all & VK_IMAGE_ASPECT_DEPTH_BIT)) return VK_NULL_HANDLE;
+    const VkImageUsageFlags want = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImageUsageFlags usage = vk_usage_supported(fmt, want);
+    if ((usage & want) != want) return VK_NULL_HANDLE;
+
+    TexBackend *b = &far[nfar].backend;
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = fmt,
+                            .extent = {1, 1, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage};
+    if (vk_create_image(&ci, &b->image, &b->mem) != VK_SUCCESS) return VK_NULL_HANDLE;
+
+    VkCommandBuffer cb = vk_upload_cmd();
+    vk_image_init_layout(cb, b->image, all);
+    VkClearDepthStencilValue clear = {1.0f, 0};
+    VkImageSubresourceRange range = {all, 0, 1, 0, 1};
+    vkCmdClearDepthStencilImage(cb, b->image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    vk_full_barrier(cb);
+
+    b->format = fmt;
+    b->width = b->height = b->depth = b->layers = b->levels = b->samples = 1;
+    b->aspect = all;
+    b->base_type = VK_IMAGE_VIEW_TYPE_2D;
+    b->gpu_owned = b->uploaded = true;
+    far[nfar].format = fmt;
+    far[nfar].type = (int)vt;
+    far[nfar].view = vk_image_view(b, vt, fmt, 0, 1, 0, 1, IDENTITY, VK_IMAGE_ASPECT_DEPTH_BIT);
+    if (far[nfar].view)
+        LOG("[vk] shadows off: shadow atlas sampled from a 1x1 far-depth view (format %d)\n", fmt);
+    return far[nfar++].view;
 }
 
 // ================================================================== samplers

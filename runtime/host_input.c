@@ -3,9 +3,9 @@
 // Keyboard and mouse: the keys and mouse buttons of the settings' [Keybinds] (runtime/config.c; by default WASD left
 //   stick, Left Shift held: half tilt, walking; left click = X, right click = A, Space = B, R / middle click = Y, Q = L,
 //   E = R, Tab = ZL, T = ZR, Enter = Plus, Backspace = Minus, arrow keys = d-pad, Ctrl = left stick click, Alt = right
-//   stick click, I / K / J / L = the right stick all the way up / down / left / right: the camera; Combo1Key.. a combined
-//   button's buttons, [Touch] Combo1..), mouse movement the camera (in a hunt its angles directly, elsewhere the right
-//   stick; click in the window to capture the mouse, Esc releases it), wheel up / down = item bar left / right (ItemLeft
+//   stick click, I / K / J / L = the hunt camera directly ([Controls] CameraKeySpeed; up / down at 3/8 of side speed);
+//   Combo1Key.. a combined button's buttons, [Touch] Combo1..), mouse movement the camera (in a hunt its angles directly,
+//   elsewhere the right stick; click in the window to capture the mouse, Esc releases it), wheel up / down = item bar left / right (ItemLeft
 //   / ItemRight: in a hunt, one item per press or notch without holding L, runtime/hle/itembar.c). In the game's menus
 //   and dialogs ([Controls] MouseMenus: a talk, a message, a yes / no) the mouse is free and shown and points and clicks
 //   instead: left click A (on the row or cell under it, else on what has the focus), right click B, the wheel scrolls,
@@ -327,7 +327,10 @@ static void control_poll(void) {
                 continue;
             }
 #endif
-            if (!strcmp(cmd, "gpuprof")) { extern volatile int g_gpuprof_request; g_gpuprof_request = 1; continue; }
+            if (!strcmp(cmd, "gpuprof")) {
+                if (diag_detailed_log_enabled()) { extern volatile int g_gpuprof_request; g_gpuprof_request = 1; }
+                continue;
+            }
             if (!strcmp(cmd, "colour")) {  // colour <hue> <temperature> <tint> <brightness> <contrast> <saturation> <gamma>:
                 int v[7] = {0};            // the colour filter as if set in the menu (tests: runtime/colour_filter.h);
                 int n = sscanf(line, "%*s %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
@@ -1519,14 +1522,15 @@ void host_input_update(void) {
     int k = bind_held(BIND_WALK, true) ? 16000 : 32767;
     if (kx && ky) k = k * 7071 / 10000;  // diagonals: same length as straight
     lx += kx * k, ly += ky * k;
-    int cx = bind_held(BIND_CAM_RIGHT, true) - bind_held(BIND_CAM_LEFT, true);  // (the camera's keys: the right stick
-    int cy = bind_held(BIND_CAM_UP, true) - bind_held(BIND_CAM_DOWN, true);     // all the way, the hunt camera's turn)
-    int ck = cx && cy ? 23170 : 32767;
-    rx += cx * ck, ry += cy * ck;
+    uint32_t camera_keys = (bind_held(BIND_CAM_LEFT, true) ? INPUT_CAMERA_LEFT : 0u) |
+                           (bind_held(BIND_CAM_RIGHT, true) ? INPUT_CAMERA_RIGHT : 0u) |
+                           (bind_held(BIND_CAM_UP, true) ? INPUT_CAMERA_UP : 0u) |
+                           (bind_held(BIND_CAM_DOWN, true) ? INPUT_CAMERA_DOWN : 0u);
+    input_camera_keys_set(camera_keys);
     float tdx = 0, tdy = 0;  // (the touch controls: buttons, the stick, and a drag that turns the camera as the mouse)
     bool real_pad = real_pad_connected();
     SDL_SetAtomicInt(&real_pad_seen, real_pad);
-    touch_input(real_pad, typing, &b, &lx, &ly, &tdx, &tdy);  // (a real controller open hides them)
+    touch_input(real_pad, typing, &b, &lx, &ly, &rx, &ry, &tdx, &tdy);  // (a real controller open hides them; held R3 can steer as the right stick)
     touch_right_stick(&rx, &ry);  // (a Hunter Art tapped that the game's controls put on the right stick)
     if (tdx != 0 || tdy != 0) mouse_dx += tdx, mouse_dy += tdy, touch_cam_ns = plat_now_ns();
     gyro_update();  // (aiming a bow or a bowgun: the gyroscope's turn, as a drag)

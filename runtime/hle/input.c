@@ -11,16 +11,21 @@
 #include "mousemenu.h"
 #include "../net/discord.h"
 #include "../net/net.h"
+#include "../mods.h"
 
 static volatile uint64_t g_buttons;
 static volatile uint64_t g_menu_only, g_menu_next;  // (input_stage_menu_only: of g_buttons, the menu pad's alone)
 static volatile int32_t g_sticks[4];  // lx, ly, rx, ry (-32767..32767, y up)
 static volatile uint64_t g_held_back;  // (input_menu_held_back: of the last read, the menu pad's not given as the d-pad)
+static volatile uint32_t g_camera_keys;  // [Keybinds] camera directions, consumed by the hunt camera
 static int64_t sampling;
 
 volatile uint64_t g_a_pressed_ns;
 
 void input_stage_menu_only(uint64_t buttons) { g_menu_next = buttons; }
+
+void input_camera_keys_set(uint32_t keys) { __atomic_store_n(&g_camera_keys, keys & 0x0fu, __ATOMIC_RELEASE); }
+uint32_t input_camera_keys_get(void) { return __atomic_load_n(&g_camera_keys, __ATOMIC_ACQUIRE); }
 
 void input_set(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {
     if ((buttons & ~g_buttons) & (1ull << BTN_A)) g_a_pressed_ns = plat_now_ns();
@@ -92,10 +97,11 @@ uint64_t input_npad_state(int32_t sticks[4]) {
 static void fill_state(Cpu *c) {
     emsync_tick();  // (multiplayer small monster sync: on the game's thread, once a frame is plenty)
     hpscale_tick();  // (the hub host's [Monster HP] settings to the others)
+    villagehub_tick(c);  // release the Chinese Village quest text bundle when leaving the Hub / Pub
     hitsync_tick();  // (native Local Play hit reports and integrity checks)
     movesync_tick(c);  // (visual motion state for peers with identical move-affecting mods)
     chat_tick(c);  // (a line typed after "/": sent as a shoutout is, runtime/hle/chat.c)
-    presence_tick();  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
+    presence_tick(c);  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
     uint8_t *s = ARGP(0);
     uint32_t id = LD32(ARG(1));
     memset(s, 0, 40);

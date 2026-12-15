@@ -97,6 +97,14 @@ JNIEXPORT void JNICALL Java_com_mhgu_recomp_ShaderImportActivity_nativeShaderFil
     if (import_summary) (*env)->ReleaseStringUTFChars(env, summary, import_summary);
 }
 
+JNIEXPORT void JNICALL Java_com_mhgu_recomp_ShaderPresetExportActivity_nativeShaderPresetExportDiagnostic(
+        JNIEnv *env, jclass cls, jstring message) {
+    (void)cls;
+    const char *detail = message ? (*env)->GetStringUTFChars(env, message, NULL) : NULL;
+    diag_log_detail("[shader][reshade][export][detail] %s\n", detail ? detail : "<empty>");
+    if (detail) (*env)->ReleaseStringUTFChars(env, message, detail);
+}
+
 // ---- guest address space
 static uint64_t g_lo, g_hi;
 #define COMMIT_CHUNK 0x10000ull

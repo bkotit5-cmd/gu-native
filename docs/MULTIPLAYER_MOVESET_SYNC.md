@@ -9,7 +9,8 @@ The normal MHGU network protocol continues to own player placement, action updat
 - Motion ID
 - Starting animation frame
 - Playback rate
-- A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
+- Up to eight ordered motion events in each batch, with a 500 ms retransmission window and receive-side deduplication
+- A bounded FIFO per remote hunter; obsolete events are discarded and pending events expire after 750 ms
 - The hunter's current action state and action number, used as a safety gate
 
 The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. This also observes wrappers that call the original through the port's function-hook trampoline, rather than only seeing the wrapper's unmodified input. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
@@ -22,15 +23,31 @@ The feature has its own **System > Your game > Move Sync** On/Off setting. It is
 
 ## Matching mods are required
 
-A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting mod content. The fingerprint includes, in effective load order:
+A peer is allowed to send motion state only after both games report the same SHA-256 fingerprint of their enabled move-affecting content, in effective mod load order. Both clients must also run the same MoveSync protocol; protocol 5 is not compatible with protocol 4 or earlier builds.
 
-- Player command, motion, quest, and weapon ARC content (including weapon ARC assets)
-- Forge plugins under nativeNX/plugins
-- ExeFS patches and code modules
+The fingerprint includes the standard hunter move data:
+- Player command ARC assets
+- Player motion ARC assets
+- Player quest and weapon ARC assets
+- Weapon ARC assets
 
-The fingerprint uses the content and relative order of mods that actually contain move-affecting data. It does not include mod folder names or the positions of unrelated cosmetic-only mods, so renaming a folder or adding a texture-only mod does not create a false mismatch. A true content/order mismatch, unreadable file, or scan-limit failure disables visual motion synchronization for that peer. It does not block multiplayer or alter the normal game network protocol.
+Forge `.nro` plugins are included **only when a move-affecting mod declares the plugin path in that mod's `movesync.txt`**. MoveSync hashes the complete bytes of the effective NRO selected after Forge applies its RomFS layer/override rules, in Forge's actual plugin load order. Other loaded plugins are ignored, so differences in HUD, skin, graphics, or unrelated quality-of-life plugins do not block peers using the same moveset. A declared plugin that is not present in Forge's effective loaded-plugin list fails closed and disables visual sync, rather than silently accepting an incomplete fingerprint. The diagnostic-only `rgs_probe.nro` remains excluded.
 
-The first version scans at most 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. The limits deliberately fail closed rather than accepting an incomplete fingerprint.
+A mod that stores additional motion data outside its NRO, or changes hunter motion through an ExeFS patch, should still declare those non-NRO files in `movesync.txt` at that mod folder's root. Each non-comment line is a path relative to that mod folder. For example:
+
+```text
+# External motion assets used by a plugin
+romfs/nativeNX/moves/custom_motions/
+
+# Or an ExeFS patch that changes hunter motion
+exefs/my_moves.pchtxt
+```
+
+A directory may be listed to include all files beneath it. NRO files directly under `romfs/nativeNX/plugins/` are matched by filename to the effective loaded plugin; the actual loaded binary is hashed in Forge's plugin load order. The manifest and its listed files are read when MoveSync initializes; restart the game on both devices after adding or changing external data or the manifest. Non-plugin entries are sorted before hashing, so line order does not matter. The log prints one component for each move-data mod and each included Forge plugin, including file count, size, and short SHA-256 prefix; compare these lines on both devices to find the differing plugin or asset. Missing manifest paths, invalid paths, unreadable files, or scan-limit failures fail closed and are reported explicitly.
+
+The fingerprint preserves the relative order of mods that contribute move data and Forge's effective plugin load order. A content or load-order mismatch disables visual motion synchronization for that peer, but it does not block multiplayer or alter the normal game network protocol.
+
+The scan is limited to 8,192 files and 512 MiB per mod, with an aggregate cap of 16,384 files and 768 MiB across enabled mods. Motion events are retransmitted for 500 ms at most, and queued events expire after 750 ms. These limits deliberately fail closed rather than accepting an incomplete fingerprint.
 
 ## Automatic support and adapter boundary
 
@@ -42,11 +59,11 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Enable **System > Your game > MoveSync log** to record the peer compatibility handshake (including short fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, action-state waits, already-matching remote motions, stale packet drops, and remote motion applications/failures. This diagnostic toggle is independent of the **Move Sync** feature toggle and Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
+Enable **System > Your game > MoveSync log** to record the local fingerprint, each move-data mod and loaded Forge plugin component hash, the peer compatibility handshake (including 16-character fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, sequence-rejected stale/duplicate/out-of-order packets (`REJECT`, rate-limited per peer and sequence), action-state waits, already-matching remote motions, expired pending motion drops, and remote motion applications/failures. The fingerprint component list is cached during startup; enabling MoveSync Log later prints that cached breakdown without rescanning mod files during gameplay. When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 5 is intentionally incompatible with protocol 4 or earlier: update every multiplayer client to the same MHGU Recomp build. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving. This diagnostic toggle is independent of the **Move Sync** feature toggle and Detailed log, defaults to Off, and takes effect when settings are saved without restarting the game. Developers can still use `MHGU_LOG_MOVESYNC=1` as an environment-variable override. A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
 
 A useful two-player test is:
 
-1. Install the exact same versions of the moveset mod and its dependencies on both clients.
+1. Install the same MHGU Recomp build (MoveSync protocol 5) and the exact same versions of the moveset mod and its dependencies on both clients.
 2. Join the same quest or hub and confirm both clients log that the peer has matching move mods.
 3. Perform each custom move on player 1 and check the remote hunter on player 2, then reverse roles.
 4. Repeat with a changed mod file or disabled mod. The clients should report a fingerprint mismatch and leave normal multiplayer behavior unchanged.

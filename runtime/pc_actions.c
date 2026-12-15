@@ -19,6 +19,7 @@
 #include "app_actions.h"
 #include "cheats.h"
 #include "config.h"
+#include "diag.h"
 #include "gamefolder.h"
 #include "mods.h"
 #include "overlay.h"
@@ -825,6 +826,114 @@ void pc_import_shader(void) {
     static SDL_DialogFileFilter filters[1];  // (kept until the dialog answers)
     filters[0] = (SDL_DialogFileFilter){T("GLSL, ReShade FX and preset (.glsl, .fx, .ini)"), "glsl;fx;ini"};
     SDL_ShowOpenFileDialog(shader_picked, NULL, ui_window(), filters, 1, NULL, false);
+}
+
+// ---- ReShade preset export: the exact selected INI; its FX library and textures remain separate.
+static char g_reshade_export_source[1400];
+static char g_reshade_export_default[512];
+
+static void reshade_export_notice(const char *text) {
+    overlay_notice(T("Export ReShade preset"), text ? text : "");
+    diag_log_detail("[shader][reshade][export][detail] %s\n", text ? text : "");
+}
+
+static bool safe_reshade_preset_path(const char *name) {
+    if (!name || !*name || strlen(name) > 480 || name[0] == '/' || name[0] == '\\') return false;
+    const char *segment = name, *leaf = name;
+    for (const char *p = name;; ++p) {
+        if (*p == '/' || *p == '\\' || *p == '\0') {
+            size_t length = (size_t)(p - segment);
+            if (!length || (length == 1 && segment[0] == '.') ||
+                (length == 2 && segment[0] == '.' && segment[1] == '.')) return false;
+            if (*p == '\0') break;
+            segment = p + 1;
+            leaf = segment;
+        } else if ((unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f || *p == ':') {
+            return false;
+        }
+    }
+    size_t leaf_length = strlen(leaf);
+    return leaf_length > 4 && SDL_strcasecmp(leaf + leaf_length - 4, ".ini") == 0;
+}
+
+static void SDLCALL reshade_preset_export_picked(void *ud, const char *const *list, int filter) {
+    (void)ud, (void)filter;
+    if (!list) {
+        reshade_export_notice(SDL_GetError());
+        return;
+    }
+    if (!list[0]) return;  // cancelled
+
+    char output[1400], message[1500];
+    size_t length = SDL_strlen(list[0]);
+    if (!length || length >= sizeof output - 5) {
+        reshade_export_notice("The selected destination path is too long.");
+        return;
+    }
+    snprintf(output, sizeof output, "%s", list[0]);
+    if (length < 4 || SDL_strcasecmp(output + length - 4, ".ini") != 0)
+        strcat(output, ".ini");
+    if (SDL_strcasecmp(output, g_reshade_export_source) == 0) {
+        reshade_export_notice("Choose a destination outside the app's preset folder.");
+        return;
+    }
+    char temporary[1500];
+    int temporary_length = snprintf(temporary, sizeof temporary, "%s.mhgu-%llx.tmp", output,
+                                    (unsigned long long)SDL_GetTicksNS());
+    if (temporary_length <= 0 || (size_t)temporary_length >= sizeof temporary) {
+        reshade_export_notice("The temporary export path is too long.");
+        return;
+    }
+    if (!SDL_CopyFile(g_reshade_export_source, temporary)) {
+        snprintf(message, sizeof message, "%s", SDL_GetError());
+        SDL_RemovePath(temporary);
+        reshade_export_notice(message);
+        return;
+    }
+    if (!SDL_RenamePath(temporary, output)) {
+        snprintf(message, sizeof message, "%s", SDL_GetError());
+        SDL_RemovePath(temporary);
+        reshade_export_notice(message);
+        return;
+    }
+    snprintf(message, sizeof message, "Done: %s", output);
+    reshade_export_notice(message);
+}
+
+void pc_export_reshade_preset(const char *name) {
+    if (!safe_reshade_preset_path(name)) {
+        reshade_export_notice("The selected preset name is invalid.");
+        return;
+    }
+
+    const char *home = getenv("MHGU_HOME");
+    char shader_root[1100];
+    int root_length = home && *home
+        ? snprintf(shader_root, sizeof shader_root, "%s/shaders", home)
+        : snprintf(shader_root, sizeof shader_root, "%s", "shaders");
+    if (root_length <= 0 || (size_t)root_length >= sizeof shader_root) {
+        reshade_export_notice("The shader folder path is too long.");
+        return;
+    }
+    int source_length = snprintf(g_reshade_export_source, sizeof g_reshade_export_source,
+                                 "%s/presets/%s", shader_root, name);
+    if (source_length <= 0 || (size_t)source_length >= sizeof g_reshade_export_source) {
+        reshade_export_notice("The selected preset path is too long.");
+        return;
+    }
+    if (!exists(g_reshade_export_source, SDL_PATHTYPE_FILE)) {
+        reshade_export_notice("The selected preset INI could not be found.");
+        return;
+    }
+
+    const char *leaf = name;
+    for (const char *p = name; *p; ++p)
+        if (*p == '/' || *p == '\\') leaf = p + 1;
+    snprintf(g_reshade_export_default, sizeof g_reshade_export_default, "%s", leaf);
+    static SDL_DialogFileFilter filters[1];  // kept until the asynchronous dialog completes
+    filters[0] = (SDL_DialogFileFilter){T("ReShade preset (.ini)"), "ini"};
+    SDL_ShowSaveFileDialog(reshade_preset_export_picked, NULL, ui_window(), filters, 1,
+                           g_reshade_export_default);
 }
 
 // ---- the layout editor's Add pictures: the player's own pictures for the touch buttons (PNG or BMP, which the runtime

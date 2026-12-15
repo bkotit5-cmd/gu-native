@@ -61,7 +61,7 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 #else
 #define CONFIG_DEFAULT_FXAA 1
 #endif
-#define CONFIG_DEFAULT_VALUES DISPLAY_BORDERLESS, CONFIG_DEFAULT_SIZE, 0, 0, 60, 1, 1, CONFIG_DEFAULT_FXAA, FACE_POSITION, 39500, "", 0, 1, 1, {{1, 1, 1, 1}, 2}, 1.0f, 0.0f, 1.0f, UI_CENTER, 1, 100, 0, 0, 100, MENU_CONFIRM_ORIGINAL, 1, 0, FSR_NATIVE, 0.8f, 1, 0.9f, 1, FSR_UP_3, UPDATES_ON, 1, 1.0f, 0, COMBO_LENIENT, "", "", "/", FXAA_ORIGINAL, 0, DEFAULT_BINDS, THEME_HUNTER, 1, 1, 1, TOUCH_AUTO, 1, 1.0f, 0.8f, 100, 1, 1, 0, 1, 0, 1, \
+#define CONFIG_DEFAULT_VALUES DISPLAY_BORDERLESS, CONFIG_DEFAULT_SIZE, 0, 0, 60, 1, 1, CONFIG_DEFAULT_FXAA, FACE_POSITION, 1, 165, 39500, "", 0, 1, 1, {{1, 1, 1, 1}, 2}, 1.0f, 0.0f, 1.0f, UI_CENTER, 1, 100, 0, 0, 100, MENU_CONFIRM_ORIGINAL, 1, 0, FSR_NATIVE, 0.8f, 1, 0.9f, 1, FSR_UP_3, UPDATES_ON, 1, 1.0f, 0, COMBO_LENIENT, "", "", "/", FXAA_ORIGINAL, 0, DEFAULT_BINDS, THEME_HUNTER, 1, 1, 1, TOUCH_AUTO, 1, 1.0f, 0.8f, 100, 1, 1, 0, 1, 0, 1, \
     1, 0, 1, 1, TOUCH_SHOW_DEFAULT, 0, {{0}}, {PADB_NONE}, "Auto", 0, 1, 1, 1, 0, 1, {{0}}, {{0}}, 0, 1.0f, 1, 0
 // (in Config's order, config.h: a new field there needs its value here, in its place - shadows, adreno_fix, bloom, reverb before
 // touch_show: without them the touch buttons' defaults moved two places and most buttons were off; after touch_show the
@@ -71,9 +71,9 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
 Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
-                   .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1};
+                   .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
 Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
-                                            .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1}; return c; }
+                                            .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
 float g_fov_scale = 1.0f;
@@ -223,6 +223,16 @@ static const char DEFAULT_INI[] =
     "; Default: 1.0\n"
     "DrawDistance = 1.0\n"
     "\n"
+    "; Even out the village walking animation's root motion. Applied only to the known original motion data.\n"
+    "; Default: On\n"
+    "FixWalkCycle = On\n"
+    "\n"
+    "; Uses fallback paths for ASTC textures, custom border colours, timeline semaphores and shader 64-bit math, and\n"
+    "; requests Vulkan robustness2 protection when the driver supports it. Try only if Vulkan causes device-lost crashes\n"
+    "; or rendering instability. It can reduce performance and takes effect after restarting the app.\n"
+    "; Default: Off\n"
+    "CompatibilityMode = Off\n"
+    "\n"
     "; Renders the picture with 16 bits per colour instead of 8, so dark skies and soft glows show no colour bands.\n"
     "; Costs GPU time: about 1 ms a frame at 1600x1000, more at higher resolutions\n"
     "; Default: Off\n"
@@ -329,6 +339,10 @@ static const char DEFAULT_INI[] =
     "; Default: On\n"
     "Grass = On\n"
     "\n"
+    "; Leaves, ferns and other cutout plants very close to the camera fade away. Off: drawn as always\n"
+    "; Default: Off\n"
+    "NearLeaves = Off\n"
+    "\n"
     "; The game's particle effects: hits, sparks, fire, breath, dust, rain. Off: faster on a weak GPU, but the effects\n"
     "; that warn of a monster's attack go too\n"
     "; Default: On\n"
@@ -356,6 +370,13 @@ static const char DEFAULT_INI[] =
     "; Position, Label\n"
     "; Default: Position\n"
     "FaceButtons = Position\n"
+    "\n"
+    "; The hunt camera eases after a stick turn. Off: the camera turns immediately with the stick.\n"
+    "; Default: On\n"
+    "StickCameraSmoothing = On\n"
+    "; Speed of CameraUp / Down / Left / Right while held, in degrees per second. Up and down turn at 3/8 of this speed.\n"
+    "; Default: 165 (about the right stick at full tilt)\n"
+    "CameraKeySpeed = 165\n"
     "\n"
     "; Confirm button in the settings menu (F1, or Minus + Plus on a controller). The game's own menus are unchanged.\n"
     "; Original, South (bottom button), East (right button)\n"
@@ -443,6 +464,9 @@ static const char DEFAULT_INI[] =
     "; On: show the four separate D-pad direction buttons. Off: hide all four\n"
     "; Default: On\n"
     "ShowDpadIndividual = On\n"
+    "; On: show separate buttons for Hunter Arts 1, 2 and 3 in a hunt. Off: use the game HUD panel only\n"
+    "; Default: On\n"
+    "ShowArtButtons = Off\n"
     "ShowL = On\n"
     "ShowZL = On\n"
     "ShowZR = Off\n"
@@ -514,12 +538,13 @@ static const char DEFAULT_INI[] =
     "ArtsWithController = On\n"
     "\n"
     "; With a bow or a bowgun in hand, a layout of their own in a hunt, and which of its buttons show\n"
-    "ShowRanged = On\n"
-    "ShowFire = On\n"
-    "ShowSecond = On\n"
-    "ShowAim = On\n"
+    "; Default: Off for the layout, fire, reload/melee, aim and ammo arrows\n"
+    "ShowRanged = Off\n"
+    "ShowFire = Off\n"
+    "ShowSecond = Off\n"
+    "ShowAim = Off\n"
     "ShowRangedSpecial = On\n"
-    "ShowAmmo = On\n"
+    "ShowAmmo = Off\n"
     "\n"
     "; Arrows beside the item bar. A swipe on the bar turns it too\n"
     "; Default: On\n"
@@ -659,6 +684,7 @@ static const char DEFAULT_INI[] =
     "; Native Local Play only; all players should use compatible builds.\n"
     "; Default: On\n"
     "LagCompensation = On\n"
+    "\n"
     "\n"
     "; Play in the same hub with the MHXX port. Takes effect after restarting the app.\n"
     "; Same Wi-Fi: direct LAN without a hub server. Across the internet: use the shared community crossplay server.\n"
@@ -812,6 +838,11 @@ static const char DEFAULT_INI[] =
     "; Extra diagnostics for Forge/ImGui, mods/plugins/imports, textures, Vulkan/FSR/frame generation, audio, input/touch, multiplayer and save/filesystem operations.\n"
     "; Default: Off\n"
     "DetailedLog = Off\n"
+    "\n"
+    "; Low-overhead performance summaries, independent of DetailedLog.\n"
+    "; Samples renderer and CPU timing every few seconds, writes a summary every 30 seconds and thermal data every minute.\n"
+    "; Default: Off\n"
+    "PerformanceMonitor = Off\n"
     "\n"
     "; Extra multiplayer moveset synchronization diagnostics, independent of DetailedLog.\n"
     "; Default: Off\n"
@@ -998,6 +1029,8 @@ const ConfigSetting g_settings[] = {
     {"Upscaler", "Reactive", SET_FLOAT, F(fsr_reactive), 0, 0.0f, 1.0f, NULL, NULL, true, ERR_FSR},
     ON_OFF("Upscaler", "AnimSurf", fsr_animsurf, true),
     {"Graphics", "DrawDistance", SET_FLOAT, F(draw_distance), 0, 0.0f, 10.0f, NULL, NULL, false, ERR_DRAW},
+    ON_OFF("Graphics", "FixWalkCycle", fix_walk_cycle, true),
+    ON_OFF("Graphics", "CompatibilityMode", compat_mode, true),
     ON_OFF("Graphics", "SmoothGradients", smooth_gradients, false),
     ON_OFF("Graphics", "FrameGen", frame_gen, false),
     ON_OFF("Graphics", "FullTextures", full_textures, true),
@@ -1025,6 +1058,7 @@ const ConfigSetting g_settings[] = {
      ERR_MISC},
     ON_OFF("Performance", "Shadows", shadows, false),
     ON_OFF("Performance", "Grass", grass, false),
+    ON_OFF("Performance", "NearLeaves", near_leaves, false),
     ON_OFF("Performance", "Effects", effects, false),
     ON_OFF("Performance", "Bloom", bloom, false),
     {"Performance", "AdrenoFix", SET_CHOICE, F(adreno_fix), 0, 0, 0, "Auto,Off", NULL, true, ERR_MISC},
@@ -1036,6 +1070,8 @@ const ConfigSetting g_settings[] = {
 #endif
     {"Controls", "FaceButtons", SET_CHOICE, F(face_buttons), 0, 0, 0, "Position|positional,Label|labels|xbox",
      NULL, false, ERR_MISC},
+    ON_OFF("Controls", "StickCameraSmoothing", stick_camera_smoothing, false),
+    {"Controls", "CameraKeySpeed", SET_INT, F(camera_key_speed), 0, 10, 720, NULL, NULL, false, ERR_MISC},
     {"Controls", "MenuConfirm", SET_CHOICE, F(menu_confirm), 0, 0, 0, "Original,South,East", NULL, false, ERR_CONFIRM},
     ON_OFF("Controls", "BackgroundInput", background_input, false),
     {"Controls", "ComboInputWindow", SET_CHOICE, F(combo_window), 0, 0, 0, "Lenient,Strict", NULL, false, ERR_MISC},
@@ -1080,12 +1116,14 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Touch", "GuardSlide", touch_show[TB_GUARD_SLIDE], false),
     ON_OFF("Touch", "ShowLockOn", touch_show[TB_LOCKON], false),
     ON_OFF("Touch", "ShowMapButton", touch_show[TB_MAP_BUTTON], true),
+    ON_OFF("Touch", "ShowArtButtons", touch_show[TB_ART_BUTTONS], false),
     ON_OFF("Touch", "FloatingStick", touch_show[TB_FLOAT_STICK], false),
     ON_OFF("Touch", "ShowMenuLR", touch_show[TB_MENU_LR], false),
     ON_OFF("Touch", "DpadInMenus", touch_show[TB_DPAD_MENUS], false),
     ON_OFF("Touch", "ArtsWithController", touch_show[TB_ARTS_PAD], false),
     ON_OFF("Touch", "HoldToHide", touch_show[TB_HOLD_HIDE], false),
     ON_OFF("Touch", "SlideBoth", touch_show[TB_SLIDE_BOTH], false),
+    ON_OFF("Touch", "CameraRightHalf", touch_show[TB_CAM_RIGHT], false),
 #define COMBO(n) {"Touch", "Combo" #n, SET_TEXT, F(touch_combo[n - 1]), sizeof g_config.touch_combo[0], 0, 0, NULL, NULL, false, ERR_MISC}, \
     {"Touch", "Combo" #n "Pad", SET_CHOICE, F(touch_combo_pad[n - 1]), 0, 0, 0, \
      "None,L3,R3,Minus,Guide,Misc,Paddle1,Paddle2,Paddle3,Paddle4,Touchpad", NULL, false, ERR_MISC}
@@ -1115,7 +1153,7 @@ const ConfigSetting g_settings[] = {
     {"Multiplayer", "Key", SET_TEXT, F(ldn_key), sizeof g_config.ldn_key, 0, 0, NULL, NULL, false, ERR_SERVER},
     ON_OFF("Multiplayer", "SyncSmallMonsters", sync_small_monsters, true),
     ON_OFF("Multiplayer", "LagCompensation", lag_compensation, false),
-    ON_OFF("Multiplayer", "OnlineNoticeShown", online_notice, false),  // (written as the notice closes: settings_panel.cpp)
+    ON_OFF("Multiplayer", "OnlineNoticeShown", online_notice, false),
     // crossplay with emulators (runtime/net/net.h: XPLAY_*, xroom.c, ryuldn.c)
     ON_OFF("Multiplayer", "PlayWithMHXX", play_with_mhxx, true),  // MHGU <-> MHXX; restart required
     {"Multiplayer", "Crossplay", SET_CHOICE, F(crossplay), 0, 0, 0,
@@ -1157,6 +1195,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Application", "ThanksShown", thanks_shown, false),  // (written as the thank-you closes: settings_panel.cpp)
     {"Application", "Updates", SET_CHOICE, F(updates), 0, 0, 0, "Off|never|0,On|ask|auto|automatic|1", NULL, false, ERR_UPDATES},
     ON_OFF("Application", "DetailedLog", detailed_log, false),
+    ON_OFF("Application", "PerformanceMonitor", performance_monitor, false),
     ON_OFF("Application", "MoveSyncLog", movesync_log, false),
     ON_OFF("Application", "MoveSync", movesync_enabled, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
@@ -1761,6 +1800,8 @@ void config_load(void) {
     if ((e = getenv("MHGU_MSAA"))) g_config.msaa = atoi(e) >= 8 ? 8 : atoi(e) >= 4 ? 4 : atoi(e) >= 2 ? 2 : 1;
     if ((e = getenv("MHGU_FXAA"))) g_config.fxaa = atoi(e) != 0;
     if ((e = getenv("MHGU_RT16"))) g_config.smooth_gradients = atoi(e) != 0;
+    if ((e = getenv("MHGU_FIX_WALK")) && *e) g_config.fix_walk_cycle = atoi(e) != 0;
+    if ((e = getenv("MHGU_COMPAT")) && *e) g_config.compat_mode = atoi(e) != 0;
     if ((e = getenv("MHGU_BACKGROUND_INPUT"))) g_config.background_input = atoi(e) != 0;
     if ((e = getenv("MHGU_PAD_POSITIONAL"))) g_config.face_buttons = atoi(e) ? FACE_POSITION : FACE_LABEL;
     if ((e = getenv("MHGU_LDN_PORT")) && atoi(e) > 0) g_config.ldn_port = atoi(e);
@@ -1780,6 +1821,7 @@ void config_load(void) {
     if ((e = getenv("MHGU_LOWEND"))) g_config.low_end = atoi(e) < 0 ? 0 : atoi(e) > LOW_END_BRICK ? LOW_END_BRICK : atoi(e);
     if ((e = getenv("MHGU_BLOOM"))) g_config.bloom = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_GRASS"))) g_config.grass = atoi(e) != 0, config_live_test(&g_config);
+    if ((e = getenv("MHGU_NEARLEAVES"))) g_config.near_leaves = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_EFFECTS"))) g_config.effects = atoi(e) != 0, config_live_test(&g_config);
     if ((e = getenv("MHGU_FPS_LIMIT")) && atoi(e) >= FPS_MIN && atoi(e) <= FPS_MAX) g_config.fps = atoi(e), config_live_test(&g_config);
     if ((e = getenv("MHGU_SCALE")) && atoi(e) >= 10 && atoi(e) <= 100) g_config.render_scale = atoi(e);

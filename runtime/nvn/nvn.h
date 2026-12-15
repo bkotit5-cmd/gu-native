@@ -61,11 +61,9 @@ typedef struct NvnTexture {
     void *backend;  // renderer-side texture
     uint64_t debug_id;
     char label[64];
-    bool screenshot;  // a buffer of the game's sScreenShot (made while g_nvn_making_screenshot was set)
     uint32_t texel_writes;  // nvnTextureWriteTexels into it (a log line names who writes a texture that changes each frame)
+    bool screenshot;  // created while the guest is preparing a screenshot, not a regular game texture
 } NvnTexture;
-// Set by runtime/hle/camera_jitter.c on the thread making the game's screenshot buffers, while it does
-extern _Thread_local bool g_nvn_making_screenshot;
 
 typedef struct {
     uint32_t min_filter, mag_filter, wrap[3], compare_mode, compare_func, reduction;
@@ -82,9 +80,11 @@ typedef struct {
 } NvnTextureView;  // our layout of the guest NVNtextureView (0x28 bytes)
 
 typedef struct {
+    uint32_t sequence;  // odd while tex, texture_id and view are being replaced
     NvnTexture *tex;
     NvnTextureView view;
     bool has_view;
+    uint64_t texture_id;  // generation-safe identity; never dereference tex to check slot liveness
 } NvnTexEntry;
 
 typedef struct NvnDescPool {
@@ -129,6 +129,8 @@ enum {
 
 NvnTexture *nvn_texture_slot(uint32_t guest_pool, int id);
 int nvn_texture_slot_liveness(uint32_t guest_pool, int id);
+/* Caller holds backend_texture_table_lock(); returns 1 live, 0 empty/finalized, -1 unknown. */
+int nvn_texture_entry_get_live(const NvnTexEntry *entry, NvnTexture **out);
 bool nvn_texslot_diag_enabled(void);
 uint64_t nvn_texslot_uptime_ns(void);
 uint64_t nvn_texslot_event_sequence(void);
@@ -166,14 +168,28 @@ typedef struct NvnSync {
 
 // ---- command recording (stored in guest command memory)
 typedef struct {
-    uint64_t mem;    // current command memory chunk (guest address)
+    uint64_t mem;    // current command memory chunk (record address: cmd_ptr)
     uint64_t size;   // chunk size
     uint64_t used;   // bytes used in chunk
     uint64_t start;  // first record of the list being recorded
     uint64_t callback, callback_data;
     bool recording;
     uint64_t guest;  // the guest NVNcommandBuffer*
+    // Extra recording memory owned by the port (cmdbuf.c): slot + 1 (0: not allocated), whether recording into it,
+    // and the game's command chunk size / bytes used before switching to the extra room.
+    int ovf;
+    bool in_ovf;
+    uint64_t game_size, game_used;
 } NvnCmdBuf;
+
+// Command records may live in guest memory or in one of the port-owned overflow buffers. Overflow addresses
+// encode slot + 1 in the high 32 bits and the byte offset in the low 32 bits.
+#define CMD_OVF_SLOTS 8
+#define CMD_OVF_SIZE (8u << 20)
+extern uint8_t *g_cmd_ovf[CMD_OVF_SLOTS];
+static inline void *cmd_ptr(uint64_t a) {
+    return (a >> 32) ? (void *)(g_cmd_ovf[(a >> 32) - 1] + (uint32_t)a) : G2H((uint32_t)a);
+}
 
 // One recorded command: header, the call's integer and float arguments (as A(1..7) / AF(0..3)), then copied data.
 typedef struct {
@@ -219,7 +235,9 @@ typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t re
 void backend_init(void);
 void backend_execute(uint64_t handle);            // run a recorded command list (guest address of its first record)
 void backend_present(NvnTexture *tex);            // show a texture in the window
-void backend_texture_destroyed(NvnTexture *tex);
+void backend_texture_destroyed(NvnTexture *tex);  // caller holds backend_texture_table_lock()
+void backend_texture_table_lock(void);
+void backend_texture_table_unlock(void);
 void backend_pool_written(uint64_t addr, uint64_t size);
 void backend_program_created(const NvnProgram *p);  // nvnProgramSetShaders (the renderer may prepare it ahead of use)
 void backend_photo_requested(void);  // the game asked for its quest photo (tools/gen.py: 0xa6f97c): drawn in the next frames

@@ -49,15 +49,15 @@ enum {
 // stays in the game's menus, beside the menu pad) and ArtsWithController (a tap on a Hunter Art's panel performs it while
 // a controller hides the touch controls). HoldToHide (1.0.1): a long press where no control is hides the touch controls,
 // and another shows them again; SlideBoth (1.0.1): a thumb slid from a button onto another keeps both pressed
-// (runtime/touch.cpp slide_to)
+// (runtime/touch.cpp slide_to); CameraRightHalf (1.0.2, off): a drag turns the camera only on the screen's right half
 enum { TB_ATTACKS, TB_DODGE, TB_GUARD, TB_SHEATHE, TB_PLUS, TB_MINUS, TB_DPAD, TB_L, TB_ZL, TB_ZR, TB_L3, TB_R3, TB_STICK,
        TB_RANGED, TB_FIRE, TB_SECOND, TB_AIM, TB_RSPECIAL, TB_AMMO, TB_ITEM_ARROWS, TB_MENU_ZL, TB_MENU_ZR, TB_MENU_PAD,
        TB_STICK_RUN, TB_GUARD_SLIDE, TB_LOCKON, TB_FLOAT_STICK, TB_MENU_LR, TB_DPAD_MENUS, TB_ARTS_PAD, TB_HOLD_HIDE,
-       TB_SLIDE_BOTH, TB_MAP_BUTTON, TB_DPAD_INDIVIDUAL, TB_COUNT };
-// (the item bar's arrows on by default, as in the MH4U port; the Lock-on button too; the floating stick off; the menu
+       TB_SLIDE_BOTH, TB_CAM_RIGHT, TB_MAP_BUTTON, TB_DPAD_INDIVIDUAL, TB_ART_BUTTONS, TB_COUNT };
+// (the ranged layout and its main controls off by default; the item bar's arrows and Lock-on button on; the floating stick off; the menu
 // pad's L and R and the Hunter Arts' taps with a controller as up to 0.1.9.3, the D-pad in menus off: the menu pad takes
 // its place, as then; the long press that hides the controls on, and a slide between buttons off)
-#define TOUCH_SHOW_DEFAULT {1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 1}
+#define TOUCH_SHOW_DEFAULT {1, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0}
 #define TOUCH_COMBOS 15
 // a controller's buttons a combined button can be on (the less used ones)
 enum { PADB_NONE, PADB_L3, PADB_R3, PADB_MINUS, PADB_GUIDE, PADB_MISC, PADB_PADDLE1, PADB_PADDLE2, PADB_PADDLE3, PADB_PADDLE4,
@@ -78,6 +78,8 @@ typedef struct {
     int msaa;                 // samples of the 3D scene: 1 (off), 2, 4, 8
     int fxaa;                 // the game's own FXAA pass: 1 on, 0 off
     int face_buttons;         // FACE_*: controller face buttons by position (the Switch layout) or by their labels
+    int stick_camera_smoothing;  // [Controls] StickCameraSmoothing: 1 eases after stick turns; 0 turns immediately
+    int camera_key_speed;       // [Controls] CameraKeySpeed: degrees a second while CameraUp/Down/Left/Right is held
     int ldn_port;             // local play: the port a hosted hub listens on (TCP; UDP for LAN search)
     char ldn_join[256];       // local play: hosts to search besides the LAN (host[:port], comma separated)
     int sync_small_monsters;  // multiplayer: small monsters synced like large ones (runtime/net/emsync.c)
@@ -227,6 +229,10 @@ typedef struct {
     float fsr1_sharpness;      // [Display] FSR1Sharpness: FSR 1 RCAS sharpness, 0..1
     int full_textures;         // [Graphics] FullTextures: retain largest 3D texture mip levels on low-RAM Android devices
     int bcn_gpu_decode;        // [Graphics] BCGPUDecode: use Vulkan compute for BC1-BC5, CPU fallback when off
+    int performance_monitor;  // [Application] PerformanceMonitor: low-overhead periodic performance summaries
+    int fix_walk_cycle;       // [Graphics] FixWalkCycle: the village walk's root motion evened out as it loads (hle/walkcycle.c)
+    int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
+    int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -290,6 +296,7 @@ enum { FSR_UP_3, FSR_UP_4, FSR_UP_XESS };  // [Upscaler] Upscaler (a start-up se
 enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORMANCE };  // output / render: 1, 1.5, 1.7, 2, 3
 
 extern Config g_config;
+int config_live_performance_monitor(void); // [Application] PerformanceMonitor: low-overhead periodic performance sampling
 int config_live_movesync_log(void); // [Application] MoveSyncLog: read by the MoveSync network/game threads
 int config_live_movesync_enabled(void); // [Application] MoveSync: live feature switch
 extern uint32_t g_render_size[2];  // read by the game code (tools/gen.py PATCHES: its docked render size)
@@ -365,6 +372,8 @@ int config_live_fxaa(void);
 int config_live_msaa(void);
 int config_live_vsync(void);
 int config_live_face_buttons(void);
+int config_live_stick_camera_smoothing(void);
+int config_live_camera_key_speed(void);  // [Controls] CameraKeySpeed (degrees a second)
 int config_live_menu_confirm(void);
 int config_live_background_input(void);
 int config_live_combo_window(void);
@@ -399,7 +408,8 @@ int config_live_frame_gen(void);        // [Graphics] FrameGen (nvn/vulkan/frame
 int config_live_upscale_sharp(void);    // [Display] UpscaleFilter: UPSCALE_* (nvn/vulkan/fsr.c, exec.c)
 float config_live_fsr1_sharpness(void); // [Display] FSR1Sharpness (nvn/vulkan/exec.c)
 void config_upscale_test(int sharp);    // (tests: MHGU_CONTROL "upscale 0|1|2") as if saved, until the next save
-int config_live_grass(void);            // [Performance] Grass
+int config_live_grass(void);
+int config_live_near_leaves(void); // [Performance] NearLeaves: cutout foliage fade at the camera            // [Performance] Grass
 int config_live_effects(void);          // [Performance] Effects
 int config_live_reverb(void);           // [Audio] Reverb
 int config_live_ps1_filter(void);       // [Graphics] PS1Filter (nvn/vulkan/exec.c, ps1.c, fsr.c)

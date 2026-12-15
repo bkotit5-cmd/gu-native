@@ -13,6 +13,9 @@
 // files/gpu_drivers/: <folder>/<driver>.so, selected (its folder, then its library's file name), failed, trial
 #include <dlfcn.h>
 #include <link.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -121,4 +124,66 @@ bool gpu_driver_surface(SDL_Window *win, VkInstance inst, VkSurfaceKHR *out) {
     VkAndroidSurfaceCreateInfoKHR ci = {.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, .window = nw};
     VkResult r = vkCreateAndroidSurfaceKHR(inst, &ci, NULL, out);
     return r == VK_SUCCESS ? true : SDL_SetError("vkCreateAndroidSurfaceKHR: %d", r);
+}
+
+// Android's surface vote is a pacing hint, not an FPS limiter. Resolve the API dynamically so Android < 11
+// can use the API-30 fallback and older releases simply continue with the existing GameActivity frame cap.
+typedef int32_t (*SetFrameRateWithStrategy)(struct ANativeWindow *, float, int8_t, int8_t);
+typedef int32_t (*SetFrameRate)(struct ANativeWindow *, float, int8_t);
+static pthread_once_t frame_rate_once = PTHREAD_ONCE_INIT;
+static SetFrameRateWithStrategy frame_rate_with_strategy;
+static SetFrameRate frame_rate_simple;
+static pthread_mutex_t frame_rate_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct ANativeWindow *frame_rate_window;
+static float frame_rate_value = -1.0f;
+static void *android_native_lib;
+
+static void frame_rate_resolve(void) {
+    android_native_lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    if (!android_native_lib) return;
+    frame_rate_with_strategy = (SetFrameRateWithStrategy)dlsym(android_native_lib, "ANativeWindow_setFrameRateWithChangeStrategy");
+    frame_rate_simple = (SetFrameRate)dlsym(android_native_lib, "ANativeWindow_setFrameRate");
+}
+
+void gpu_frame_rate_vote(SDL_Window *win, float fps) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *e = getenv("MHGU_FRAME_RATE_VOTE");
+        enabled = !e || atoi(e) != 0;
+    }
+    if (!enabled || !win) return;
+
+    struct ANativeWindow *nw =
+        SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
+    if (!nw) return;
+    if (!(fps >= 0.0f && fps <= 1000.0f)) fps = 0.0f;
+
+    pthread_once(&frame_rate_once, frame_rate_resolve);
+    if (!frame_rate_with_strategy && !frame_rate_simple) {
+        static _Atomic int said;
+        if (!atomic_exchange(&said, 1))
+            LOG("[perf] Android surface frame-rate vote unavailable (API 30+ native window API not found)\n");
+        return;
+    }
+
+    pthread_mutex_lock(&frame_rate_lock);
+    if (frame_rate_window == nw && frame_rate_value == fps) {
+        pthread_mutex_unlock(&frame_rate_lock);
+        return;
+    }
+    int32_t result;
+    if (frame_rate_with_strategy) {
+        // DEFAULT is the Android-recommended compatibility for game content; ONLY_IF_SEAMLESS avoids blanking.
+        result = frame_rate_with_strategy(nw, fps, 0 /* DEFAULT */, 0 /* ONLY_IF_SEAMLESS */);
+    } else {
+        // API 30's simpler call uses ONLY_IF_SEAMLESS by definition.
+        result = frame_rate_simple(nw, fps, 0 /* DEFAULT */);
+    }
+    if (result == 0) frame_rate_window = nw, frame_rate_value = fps;
+    pthread_mutex_unlock(&frame_rate_lock);
+
+    if (result == 0)
+        LOG("[perf] Android surface frame-rate vote requested %.0f FPS (accepted by API; no throttling imposed)\n", fps);
+    else
+        LOG("[perf] Android surface frame-rate vote %.0f FPS failed: %d\n", fps, result);
 }

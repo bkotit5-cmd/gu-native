@@ -6,7 +6,18 @@
 // endpoints for that partition only (as astcenc and the spec's LDR profile do).
 #include "astc.h"
 
+#include "../diag.h"
+#include "../platform.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <SDL3/SDL_cpuinfo.h>
+#endif
 
 // Quantization levels QUANT_2 .. QUANT_256 (index 0..20): bits / trits / quints per level.
 static const uint8_t q_bits[21]   = {1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8};
@@ -363,13 +374,18 @@ static bool unpack_endpoints(int cem, const uint8_t *v, int e0[4], int e1[4]) {
 
 // ---- block ----
 
-static void fill_error(uint8_t *out, int texels) {
-    for (int i = 0; i < texels; i++) {
-        out[4 * i + 0] = 0xFF; out[4 * i + 1] = 0x00; out[4 * i + 2] = 0xFF; out[4 * i + 3] = 0xFF;
+static void fill_error(uint8_t *out, uint32_t bw, uint32_t bh, uint32_t out_stride) {
+    for (uint32_t y = 0; y < bh; y++) {
+        uint8_t *row = out + (size_t)y * out_stride;
+        for (uint32_t x = 0; x < bw; x++) {
+            row[4 * x + 0] = 0xFF; row[4 * x + 1] = 0x00;
+            row[4 * x + 2] = 0xFF; row[4 * x + 3] = 0xFF;
+        }
     }
 }
 
-bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
+static bool astc_decode_block_stride(const uint8_t block[16], uint32_t bw, uint32_t bh,
+                                     bool srgb, uint8_t *out, uint32_t out_stride) {
     if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return false;  // not an ASTC 2D footprint
     int texels = (int)(bw * bh);
     Bits128 b = {load64(block), load64(block + 8)};
@@ -383,7 +399,9 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
         bool all_ones = s0 == 0x1FFF && s1 == 0x1FFF && t0 == 0x1FFF && t1 == 0x1FFF;
         if ((s0 >= s1 || t0 >= t1) && !all_ones) goto error;
         uint8_t c[4] = {block[9], block[11], block[13], block[15]};  // top 8 bits of the UNORM16s
-        for (int i = 0; i < texels; i++) memcpy(out + 4 * i, c, 4);
+        for (uint32_t y = 0; y < bh; y++)
+            for (uint32_t x = 0; x < bw; x++)
+                memcpy(out + (size_t)y * out_stride + (size_t)x * 4, c, 4);
         return true;
     }
 
@@ -476,8 +494,8 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
     if (pcount > 1) part_init(&ps, (int)(b.lo >> 13 & 0x3FF), pcount);
     int small = texels < 32;
 
-    uint8_t *o = out;
     for (uint32_t y = 0; y < bh; y++) {
+        uint8_t *o = out + (size_t)y * out_stride;
         for (uint32_t x = 0; x < bw; x++, o += 4) {
             int fs = xf[x], ft = yf[y];
             int w11 = (fs * ft + 8) >> 4, w10 = fs - w11, w01 = ft - w11, w00 = 16 - fs - ft + w11;
@@ -498,27 +516,203 @@ bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool s
     return true;
 
 error:
-    fill_error(out, texels);
+    fill_error(out, bw, bh, out_stride);
     return false;
+}
+
+bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t *out) {
+    return astc_decode_block_stride(block, bw, bh, srgb, out, bw * 4);
+}
+
+// Large software ASTC uploads are decoded by a small persistent worker pool. Each worker claims
+// independent block rows and writes directly to the final image; only clipped edge blocks use a
+// private stack buffer. This avoids both a serial decode bottleneck and another full-texture copy.
+#define ASTC_WORKERS 3
+#define ASTC_BLOCK_ROWS 2
+#define ASTC_BIG_BLOCKS 4096u
+
+typedef struct {
+    const uint8_t *blocks;
+    uint8_t *out;
+    uint32_t width, height, bw, bh, bx, by;
+    bool srgb;
+    atomic_uint next;
+} AstcJob;
+
+static void astc_decode_rows(AstcJob *job) {
+    for (;;) {
+        uint32_t first = atomic_fetch_add_explicit(&job->next, ASTC_BLOCK_ROWS, memory_order_relaxed);
+        if (first >= job->by) return;
+        uint32_t remaining = job->by - first;
+        uint32_t end = first + (remaining < ASTC_BLOCK_ROWS ? remaining : ASTC_BLOCK_ROWS);
+        for (uint32_t j = first; j < end; j++) {
+            uint32_t y0 = j * job->bh;
+            uint32_t ch = job->height - y0 < job->bh ? job->height - y0 : job->bh;
+            for (uint32_t i = 0; i < job->bx; i++) {
+                const uint8_t *src = job->blocks + 16 * ((size_t)j * job->bx + i);
+                uint32_t x0 = i * job->bw;
+                uint32_t cw = job->width - x0 < job->bw ? job->width - x0 : job->bw;
+                // Full blocks write directly into their final image position; only right/bottom edge blocks need clipping.
+                bool full_block = cw == job->bw && ch == job->bh;
+                uint8_t tmp[12 * 12 * 4];
+                uint8_t *dst = full_block ? job->out + ((size_t)y0 * job->width + x0) * 4 : tmp;
+                uint32_t dst_stride = full_block ? job->width * 4 : job->bw * 4;
+                astc_decode_block_stride(src, job->bw, job->bh, job->srgb, dst, dst_stride);
+                if (!full_block) {
+                    for (uint32_t y = 0; y < ch; y++)
+                        memcpy(job->out + ((size_t)(y0 + y) * job->width + x0) * 4,
+                               tmp + y * job->bw * 4, cw * 4);
+                }
+            }
+        }
+    }
+}
+
+static struct {
+    pthread_mutex_t one, mu;
+    pthread_cond_t go, done;
+    AstcJob *job;
+    uint64_t seq;
+    int busy, started;
+} astc_pool = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER,
+               PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER};
+
+static void *astc_worker(void *unused) {
+    (void)unused;
+    {
+        static _Atomic int n;
+        char name[16];
+        snprintf(name, sizeof name, "astc-%d", atomic_fetch_add_explicit(&n, 1, memory_order_relaxed));
+        plat_thread_name(name);
+    }
+    uint64_t seen = 0;
+    pthread_mutex_lock(&astc_pool.mu);
+    for (;;) {
+        while (astc_pool.seq == seen) pthread_cond_wait(&astc_pool.go, &astc_pool.mu);
+        seen = astc_pool.seq;
+        AstcJob *job = astc_pool.job;
+        if (!job) continue;
+        astc_pool.busy++;
+        pthread_mutex_unlock(&astc_pool.mu);
+        astc_decode_rows(job);
+        pthread_mutex_lock(&astc_pool.mu);
+        if (!--astc_pool.busy) pthread_cond_signal(&astc_pool.done);
+    }
+    return NULL;
+}
+
+static void astc_workers_start(void) {
+    if (astc_pool.started) return;
+#ifdef _WIN32
+    long cores = SDL_GetNumLogicalCPUCores();
+#else
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    int wanted = cores > ASTC_WORKERS + 1 ? ASTC_WORKERS : cores > 1 ? (int)cores - 1 : 0;
+    for (int i = 0; i < wanted; i++) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, astc_worker, NULL)) break;
+        pthread_detach(thread);
+        astc_pool.started++;
+    }
+    if (!astc_pool.started) astc_pool.started = -1;
+}
+
+typedef struct {
+    atomic_uint_fast64_t calls, pool_path_calls, compressed_bytes, output_bytes, blocks, decode_ns, max_ns;
+    atomic_uint_fast64_t last_report_ns;
+} AstcDecodeStats;
+static AstcDecodeStats astc_stats;
+
+static void astc_decode_stats_record(uint32_t width, uint32_t height, uint32_t bx, uint32_t by,
+                                     uint64_t decode_ns, bool pool_path) {
+    if (!diag_detailed_log_enabled()) return;
+    uint64_t block_count = (uint64_t)bx * by;
+    atomic_fetch_add_explicit(&astc_stats.calls, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.pool_path_calls, pool_path ? 1 : 0, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.compressed_bytes, block_count * 16, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.output_bytes, (uint64_t)width * height * 4, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.blocks, block_count, memory_order_relaxed);
+    atomic_fetch_add_explicit(&astc_stats.decode_ns, decode_ns, memory_order_relaxed);
+    uint64_t maximum = atomic_load_explicit(&astc_stats.max_ns, memory_order_relaxed);
+    while (decode_ns > maximum &&
+           !atomic_compare_exchange_weak_explicit(&astc_stats.max_ns, &maximum, decode_ns,
+                                                  memory_order_relaxed, memory_order_relaxed)) {}
+
+    uint64_t now = plat_now_ns();
+    uint64_t last = atomic_load_explicit(&astc_stats.last_report_ns, memory_order_relaxed);
+    if (!last) {
+        (void)atomic_compare_exchange_strong_explicit(&astc_stats.last_report_ns, &last, now,
+                                                       memory_order_relaxed, memory_order_relaxed);
+        return;
+    }
+    if (now < last || now - last < 60000000000ull) return;
+    if (!atomic_compare_exchange_strong_explicit(&astc_stats.last_report_ns, &last, now,
+                                                 memory_order_relaxed, memory_order_relaxed)) return;
+
+    uint64_t calls = atomic_exchange_explicit(&astc_stats.calls, 0, memory_order_relaxed);
+    uint64_t pool_path_calls = atomic_exchange_explicit(&astc_stats.pool_path_calls, 0, memory_order_relaxed);
+    uint64_t compressed = atomic_exchange_explicit(&astc_stats.compressed_bytes, 0, memory_order_relaxed);
+    uint64_t output = atomic_exchange_explicit(&astc_stats.output_bytes, 0, memory_order_relaxed);
+    uint64_t blocks = atomic_exchange_explicit(&astc_stats.blocks, 0, memory_order_relaxed);
+    uint64_t total_ns = atomic_exchange_explicit(&astc_stats.decode_ns, 0, memory_order_relaxed);
+    uint64_t max_ns = atomic_exchange_explicit(&astc_stats.max_ns, 0, memory_order_relaxed);
+    double seconds = (now - last) / 1e9;
+    diag_log_detail("[tex] ASTC CPU decode %.0fs: %llu image(s), %llu blocks, %.2f MiB compressed -> %.2f MiB RGBA; "
+                    "avg %.3f/max %.3f ms, pool path %llu, caller-only %llu\n",
+                    seconds, (unsigned long long)calls, (unsigned long long)blocks,
+                    compressed / 1048576.0, output / 1048576.0,
+                    calls ? total_ns / 1e6 / calls : 0.0, max_ns / 1e6,
+                    (unsigned long long)pool_path_calls,
+                    (unsigned long long)(calls - (pool_path_calls < calls ? pool_path_calls : calls)));
+}
+
+static pthread_once_t astc_decode_config_once = PTHREAD_ONCE_INIT;
+static bool astc_decode_serial;
+
+static void astc_decode_config_init(void) {
+    astc_decode_serial = getenv("MHGU_ASTC_SERIAL") != NULL;
 }
 
 void astc_decode_ldr(const uint8_t *blocks, uint32_t width, uint32_t height, uint32_t bw, uint32_t bh,
                      bool srgb, uint8_t *rgba_out) {
-    if (bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
-    uint32_t bx = (width + bw - 1) / bw, by = (height + bh - 1) / bh;
-    uint8_t tmp[12 * 12 * 4];
-    for (uint32_t j = 0; j < by; j++) {
-        for (uint32_t i = 0; i < bx; i++) {
-            const uint8_t *src = blocks + 16 * ((size_t)j * bx + i);
-            uint32_t x0 = i * bw, y0 = j * bh;
-            uint32_t cw = width - x0 < bw ? width - x0 : bw, ch = height - y0 < bh ? height - y0 : bh;
-            // decode in place when the block's rows are contiguous in the output
-            uint8_t *dst = width == bw && ch == bh ? rgba_out + (size_t)y0 * width * 4 : tmp;
-            astc_decode_block(src, bw, bh, srgb, dst);
-            if (dst == tmp) {
-                for (uint32_t y = 0; y < ch; y++)
-                    memcpy(rgba_out + ((size_t)(y0 + y) * width + x0) * 4, tmp + y * bw * 4, cw * 4);
-            }
-        }
+    if (!blocks || !rgba_out || !width || !height || bw < 4 || bh < 4 || bw > 12 || bh > 12) return;
+    AstcJob job = {
+        .blocks = blocks, .out = rgba_out, .width = width, .height = height,
+        .bw = bw, .bh = bh, .bx = (width + bw - 1) / bw, .by = (height + bh - 1) / bh,
+        .srgb = srgb
+    };
+    atomic_init(&job.next, 0);
+    bool detail = diag_detailed_log_enabled();
+    uint64_t decode_start_ns = detail ? plat_now_ns() : 0;
+
+    // Thread creation/synchronization costs more than it saves for small images. A busy
+    // concurrent caller falls back to its own rows instead of waiting on the pool.
+    pthread_once(&astc_decode_config_once, astc_decode_config_init);
+    bool parallel = !astc_decode_serial && (uint64_t)job.bx * job.by >= ASTC_BIG_BLOCKS &&
+                    pthread_mutex_trylock(&astc_pool.one) == 0;
+    if (!parallel) {
+        astc_decode_rows(&job);
+        if (detail) astc_decode_stats_record(width, height, job.bx, job.by, plat_now_ns() - decode_start_ns, false);
+        return;
     }
+
+    astc_workers_start();
+    if (astc_pool.started > 0) {
+        pthread_mutex_lock(&astc_pool.mu);
+        astc_pool.job = &job;
+        astc_pool.seq++;
+        pthread_cond_broadcast(&astc_pool.go);
+        pthread_mutex_unlock(&astc_pool.mu);
+    }
+
+    astc_decode_rows(&job);
+    if (astc_pool.started > 0) {
+        pthread_mutex_lock(&astc_pool.mu);
+        astc_pool.job = NULL;
+        while (astc_pool.busy) pthread_cond_wait(&astc_pool.done, &astc_pool.mu);
+        pthread_mutex_unlock(&astc_pool.mu);
+    }
+    pthread_mutex_unlock(&astc_pool.one);
+    if (detail) astc_decode_stats_record(width, height, job.bx, job.by, plat_now_ns() - decode_start_ns, astc_pool.started > 0);
 }

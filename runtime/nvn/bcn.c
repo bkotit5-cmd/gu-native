@@ -42,6 +42,10 @@ static void block(int kind, const uint8_t *b, uint8_t *o, int pitch, uint32_t tb
         break;
     }
     case BCN_BC4U: case BCN_BC4S: {  // one channel: R, then G = B = 0, A = 1 (what sampling R8 returns)
+        if (tb == 1) {  // native R8 output: write the decoded channel directly into its final rows
+            bcdec_bc4(b, o, pitch, kind == BCN_BC4S);
+            break;
+        }
         uint8_t r[16];
         bcdec_bc4(b, r, 4, kind == BCN_BC4S);
         for (int y = 0; y < 4; y++)
@@ -53,6 +57,10 @@ static void block(int kind, const uint8_t *b, uint8_t *o, int pitch, uint32_t tb
         break;
     }
     case BCN_BC5U: case BCN_BC5S: {
+        if (tb == 2) {  // native RG8 output: write both decoded channels directly into their final rows
+            bcdec_bc5(b, o, pitch, kind == BCN_BC5S);
+            break;
+        }
         uint8_t rg[32];
         bcdec_bc5(b, rg, 8, kind == BCN_BC5S);
         for (int y = 0; y < 4; y++)
@@ -143,9 +151,11 @@ static void bcn_workers_start(void) {
 
 void bcn_decode(int kind, const uint8_t *blocks, uint32_t width, uint32_t height, uint8_t *out, uint32_t tb) {
     uint32_t bw = (width + 3) / 4, bh = (height + 3) / 4, bb = bcn_block_bytes(kind);
-    // whole blocks into a padded image, then the visible part into out (width x height, tightly packed)
+    // Aligned textures can be decoded straight into their final output: every block fits without edge clipping.
+    // Non-multiple-of-four dimensions retain the padded path so edge blocks never write past the destination.
+    bool direct = (width & 3u) == 0 && (height & 3u) == 0;
     uint32_t pw = bw * 4, pitch = pw * tb;
-    uint8_t *pad = malloc((size_t)pitch * bh * 4);
+    uint8_t *pad = direct ? out : malloc((size_t)pitch * bh * 4);
     if (!pad) return;
     BcnJob job = {.kind = kind, .blocks = blocks, .pad = pad, .bw = bw, .bh = bh, .bb = bb, .pitch = pitch, .tb = tb};
     atomic_init(&job.next, 0);
@@ -178,6 +188,9 @@ void bcn_decode(int kind, const uint8_t *blocks, uint32_t width, uint32_t height
         total += ns, worst = ns > worst ? ns : worst;
         if (++count % 50 == 0) LOG("[bcn] %d big textures: %.1f ms in all, the worst %.1f ms\n", count, total / 1e6, worst / 1e6);
     }
-    for (uint32_t y = 0; y < height; y++) memcpy(out + (size_t)y * width * tb, pad + (size_t)y * pitch, (size_t)width * tb);
-    free(pad);
+    if (!direct) {
+        for (uint32_t y = 0; y < height; y++)
+            memcpy(out + (size_t)y * width * tb, pad + (size_t)y * pitch, (size_t)width * tb);
+        free(pad);
+    }
 }
