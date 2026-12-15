@@ -39,13 +39,13 @@ For a mod that uses the bare nativeNX/ layout, list that actual path instead, fo
 
 You can select an entire mod folder by listing only its folder name, but that may fingerprint unrelated assets too. A plugin .nro can be selected individually or by selecting its containing nativeNX/plugins directory. When a selected .nro is found, Move Sync fingerprints the effective plugin binary Forge actually loaded after same-name RomFS overrides, not an inactive shadow copy. The diagnostic-only rgs_probe.nro is excluded.
 
-Paths must point inside an enabled mod folder. Absolute paths, drive paths, and .. traversal are rejected. The selected mod components are processed in the actual mod load order; directory contents are sorted for deterministic hashing. The selection file itself and any old per-mod movesync.txt files are not fingerprint inputs.
+Paths must point inside an enabled mod folder. Absolute paths, drive paths, and .. traversal are rejected. The selected mod components are processed in the actual mod load order; directory contents are sorted for deterministic hashing. Unselected mods are not fingerprinted, so add any mod folder that supplies or overrides a selected motion asset. The selection file itself and any old per-mod movesync.txt files are not fingerprint inputs.
 
 Both players must use:
 - The same Move Sync protocol/build.
 - The same selected paths in mods/movesync.txt.
 - Identical bytes for those selected files.
-- The same enabled mod versions and effective mod load order.
+- The same relative load order among the selected mod folders. If another mod overrides a selected motion asset, select the winning copy too.
 
 After changing mods/movesync.txt, changing selected assets, or changing the selected mod load order, restart the game on both devices so the fingerprint is rebuilt. A missing/invalid selected path, unloaded selected plugin, unreadable file, or scan-limit failure disables visual synchronization rather than accepting a partial fingerprint.
 
