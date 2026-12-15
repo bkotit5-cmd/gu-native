@@ -4033,6 +4033,11 @@ MENU_PAGE("mods/dlc", "DLC and event quests", "mods", 30);  // (1.0: the qol gro
 MENU_PAGE("mods/forge", "Forge", "mods", 40);               // (1.0: the mods group's, S44)
 MENU_PAGE("mods/textures", "Texture packs", "mods", 50);    // (1.0: S26)
 MENU_PAGE("system/menu", "This menu", "system", 20);
+MENU_PAGE("system/menu/movesync", "Move Sync mods", "system/menu", 20, {}, [](Row &r) {
+    const int selected = movesync_selected_mod_count();
+    r.value = selected ? fmt("%d selected", selected) : std::string(tr("None selected"));
+    r.help = tr("Choose which enabled mod folders contribute to the Move Sync fingerprint. Selecting a mod includes its whole folder. This is a manual selection; it never guesses which mods change moves.");
+});
 MENU_PAGE("system/game", "Your game", "system", 30);
 MENU_PAGE("system/code", "Game code", "system", 40);  // (1.0: the build group's, S46)
 
@@ -5220,6 +5225,43 @@ void reset_system_menu_10() {
     s.draft.menu_scale = f.menu_scale;
 }
 MENU_ENTRY("system/menu", 10, rows_system_menu_10, reset_system_menu_10);
+
+void rows_system_movesync_mods_10(std::vector<Row> &r) {
+    note(r, "movesync.selection.info",
+         tr("Select the mod folders whose contents affect hunter moves or animations. Each selected folder is fingerprinted recursively. Both players must select equivalent content and keep the same relative mod load order. Folder names may differ."));
+    if (mods.draft.empty()) {
+        note(r, "movesync.selection.empty", tr("No mod folders were found. Install a mod first."));
+        return;
+    }
+    int enabled = 0, selected = 0;
+    for (const ModEntry &mod : mods.draft) {
+        const std::string name = mod.name;
+        const bool chosen = movesync_mod_selected(name);
+        if (mod.on) {
+            enabled++;
+            selected += chosen;
+        }
+        Row row;
+        row.id = "movesync.mod." + name;
+        row.title = name;
+        row.value = mod.on ? tr(chosen ? "On" : "Off") : tr("Mod disabled");
+        row.toggle = chosen ? 1 : 0;
+        row.enabled = mod.on;
+        row.adjust = [name](int value) { movesync_mod_toggle(name, value > 0); };
+        row.activate = [name]() { movesync_mod_toggle(name, !movesync_mod_selected(name)); };
+        row.help = mod.on
+                       ? tr("Selects this entire mod folder for Move Sync. All files beneath it are fingerprinted; unrelated textures or HUD files can also cause a mismatch.")
+                       : tr("This mod is currently disabled. Enable it in Mods first, then select it here.");
+        r.push_back(std::move(row));
+    }
+    note(r, "movesync.selection.count",
+         fmt("%d of %d enabled mods selected. Press Save to write mods/movesync.txt.", selected, enabled));
+}
+void reset_system_movesync_mods_10() {
+    movesync_mods.draft.clear();
+}
+MENU_ENTRY("system/menu/movesync", 10, rows_system_movesync_mods_10, reset_system_movesync_mods_10);
+
 // System > Your game > Verify game files (runtime/verify.c; the MH4U port's same view and words): while it runs, its
 // progress, Cancel and Back (it goes on with the menu closed); then its report: what was found, what to do, Check again
 bool verify_busy(const VerifyState &v) { return v.stage == VERIFY_LISTING || v.stage == VERIFY_READING; }
