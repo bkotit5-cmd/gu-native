@@ -5201,7 +5201,7 @@ void rows_system_game_10(std::vector<Row> &r) {
     add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
     r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. With Detailed Log off, it writes a summary every 30 seconds and thermal data every 60 seconds. When Detailed Log is on, its richer renderer diagnostics take precedence. It does not enable per-frame hitch tracing.");
     add_bool(r, "log.partsync", "PartSync log", &s.draft.partsync_log, ini("PartSyncLog"));
-    r.back().help = tr("Records PartSync send, receive, apply and packet-drop events for large-monster part breaks. Independent of Detailed Log; enable this while testing Part Sync in native Local Play. It does not log every frame.");
+    r.back().help = tr("Records PartSync send, receive, apply and packet-drop events for large-monster part breaks. Detailed Log also includes these events. No per-frame output.");
     add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
     r.back().help = tr("Records peer compatibility fingerprints, local motion capture, outgoing/received packets, action-state waits, remote motion applications and failures. Enable this only while diagnosing moveset synchronization.");
     add_bool(r, "movesync.enabled", "Move Sync", &s.draft.movesync_enabled, ini("MoveSync"));
