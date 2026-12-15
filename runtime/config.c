@@ -70,9 +70,9 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake)
-Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
                    .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
-Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
                                             .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
@@ -684,7 +684,10 @@ static const char DEFAULT_INI[] =
     "; Native Local Play only; all players should use compatible builds.\n"
     "; Default: On\n"
     "LagCompensation = On\n"
-    "\n"
+    "; Share large-monster part-break state as soon as a break happens.\n"
+    "; Native Local Play only; crossplay keeps the original game's behavior.\n"
+    "; Default: On\n"
+    "PartSync = On\n"
     "\n"
     "; Play in the same hub with the MHXX port. Takes effect after restarting the app.\n"
     "; Same Wi-Fi: direct LAN without a hub server. Across the internet: use the shared community crossplay server.\n"
@@ -843,6 +846,10 @@ static const char DEFAULT_INI[] =
     "; Samples renderer and CPU timing every few seconds, writes a summary every 30 seconds and thermal data every minute.\n"
     "; Default: Off\n"
     "PerformanceMonitor = Off\n"
+    "\n"
+    "; Extra multiplayer monster part-break synchronization diagnostics, independent of DetailedLog.\n"
+    "; Default: Off\n"
+    "PartSyncLog = Off\n"
     "\n"
     "; Extra multiplayer moveset synchronization diagnostics, independent of DetailedLog.\n"
     "; Default: Off\n"
@@ -1153,6 +1160,7 @@ const ConfigSetting g_settings[] = {
     {"Multiplayer", "Key", SET_TEXT, F(ldn_key), sizeof g_config.ldn_key, 0, 0, NULL, NULL, false, ERR_SERVER},
     ON_OFF("Multiplayer", "SyncSmallMonsters", sync_small_monsters, true),
     ON_OFF("Multiplayer", "LagCompensation", lag_compensation, false),
+    ON_OFF("Multiplayer", "PartSync", part_sync, false),
     ON_OFF("Multiplayer", "OnlineNoticeShown", online_notice, false),
     // crossplay with emulators (runtime/net/net.h: XPLAY_*, xroom.c, ryuldn.c)
     ON_OFF("Multiplayer", "PlayWithMHXX", play_with_mhxx, true),  // MHGU <-> MHXX; restart required
@@ -1196,6 +1204,7 @@ const ConfigSetting g_settings[] = {
     {"Application", "Updates", SET_CHOICE, F(updates), 0, 0, 0, "Off|never|0,On|ask|auto|automatic|1", NULL, false, ERR_UPDATES},
     ON_OFF("Application", "DetailedLog", detailed_log, false),
     ON_OFF("Application", "PerformanceMonitor", performance_monitor, false),
+    ON_OFF("Application", "PartSyncLog", partsync_log, false),
     ON_OFF("Application", "MoveSyncLog", movesync_log, false),
     ON_OFF("Application", "MoveSync", movesync_enabled, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
