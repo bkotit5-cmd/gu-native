@@ -24,7 +24,7 @@ Move Sync uses one central allowlist:
 
 This file is placed directly in the mods/ folder, beside the individual mod folders. It is created automatically the first time Move Sync initializes. **Do not create a movesync.txt inside each mod folder.**
 
-Each non-comment line is a path relative to the mods/ folder. Only the listed files and directories participate in the fingerprint. A selected directory includes all files below it, recursively. Use specific motion-related paths to avoid including unrelated HUD, texture, or quality-of-life content.
+Each non-comment line is a path relative to the mods/ folder. The first path component must be the exact name of an enabled mod folder on that device; it is used only to locate the local folder and is **not included in the fingerprint**. The remaining relative paths and the selected file bytes are fingerprinted. Therefore, Player 1 and Player 2 may use different local mod-folder names while still matching. A selected directory includes all files below it, recursively. Use specific motion-related paths to avoid including unrelated HUD, texture, or quality-of-life content.
 
 Example:
 
@@ -37,15 +37,15 @@ For a mod that uses the bare nativeNX/ layout, list that actual path instead, fo
 
     SNS-Moveset/nativeNX/arc/player/mot
 
-You can select an entire mod folder by listing only its folder name, but that may fingerprint unrelated assets too. A plugin .nro can be selected individually or by selecting its containing nativeNX/plugins directory. When a selected .nro is found, Move Sync fingerprints the effective plugin binary Forge actually loaded after same-name RomFS overrides, not an inactive shadow copy. The diagnostic-only rgs_probe.nro is excluded.
+To select an entire mod folder, list only its local folder name. For example, Player 1 may put `SNS-Moveset` in mods/movesync.txt while Player 2 puts `My-SNS-Mod`. Both entries select the whole folder recursively. The folder names can differ, but the folder contents, internal relative paths, and selected-mod load order must correspond. Selecting a whole folder may fingerprint unrelated assets too. A plugin .nro can be selected individually or by selecting its containing nativeNX/plugins directory. When a selected .nro is found, Move Sync fingerprints the effective plugin binary Forge actually loaded after same-name RomFS overrides, not an inactive shadow copy. The diagnostic-only rgs_probe.nro is excluded.
 
 Paths must point inside an enabled mod folder. Absolute paths, drive paths, and .. traversal are rejected. The selected mod components are processed in the actual mod load order; directory contents are sorted for deterministic hashing. Unselected mods are not fingerprinted, so add any mod folder that supplies or overrides a selected motion asset. The selection file itself and any old per-mod movesync.txt files are not fingerprint inputs.
 
 Both players must use:
 - The same Move Sync protocol/build.
-- The same selected paths in mods/movesync.txt.
-- Identical bytes for those selected files.
-- The same relative load order among the selected mod folders. If another mod overrides a selected motion asset, select the winning copy too.
+- Equivalent selections in mods/movesync.txt: the local folder name may differ, but selected internal relative paths and file contents must match.
+- Identical bytes for the selected files.
+- The same relative load order among the selected mod folders. Folder names themselves do not need to match. If another mod overrides a selected motion asset, select the winning copy too.
 
 After changing mods/movesync.txt, changing selected assets, or changing the selected mod load order, restart the game on both devices so the fingerprint is rebuilt. A missing/invalid selected path, unloaded selected plugin, unreadable file, or scan-limit failure disables visual synchronization rather than accepting a partial fingerprint.
 
@@ -67,15 +67,15 @@ The function address is guarded against unexpected game code. If the expected ga
 
 Enable **System > Your game > MoveSync log** to record the local fingerprint, each selected path component hash, the peer compatibility handshake (including 16-character fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, sequence-rejected stale/duplicate/out-of-order packets (REJECT, rate-limited per peer and sequence), action-state waits, already-matching remote motions, expired pending motion drops, and remote motion applications/failures. The selected component list is cached during startup; enabling MoveSync Log later prints that cached breakdown without rescanning mod files during gameplay.
 
-When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 3 is intentionally incompatible with protocol 2: update every multiplayer client to the same MHGU Recomp build. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving.
+When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 4 is intentionally incompatible with protocol 3 and older versions because fingerprint path canonicalization changed; update every multiplayer client to the same MHGU Recomp build. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving.
 
 A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
 
 A useful two-player test is:
 
-1. Put the same selected paths in mods/movesync.txt on both devices.
-2. Install the same versions of the selected mods and dependencies, with the same effective mod load order.
-3. Join the same quest or hub and confirm both clients log that the peer has matching move mods.
+1. In each device's mods/movesync.txt, enter that device's own mod-folder name. The names may differ (for example, `SNS-Moveset` on Player 1 and `My-SNS-Mod` on Player 2).
+2. Install identical selected mod contents and dependencies, and keep the same relative load order.
+3. Join the same quest or hub. Confirm both clients report the same aggregate fingerprint and that each peer has matching move mods. Component log labels may show different local folder names; their SHA-256 prefixes should match.
 4. Perform each custom move on player 1 and check the remote hunter on player 2, then reverse roles.
 5. Temporarily change one selected file. The clients should report a fingerprint mismatch while normal multiplayer behavior remains unchanged.
 
