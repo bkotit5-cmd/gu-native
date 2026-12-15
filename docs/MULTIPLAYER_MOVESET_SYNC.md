@@ -9,7 +9,8 @@ The normal MHGU network protocol continues to own player placement, action updat
 - Motion ID
 - Starting animation frame
 - Playback rate
-- A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
+- Up to eight ordered motion events in each batch, with a 500 ms retransmission window and receive-side deduplication
+- A bounded FIFO per remote hunter; obsolete events are discarded and pending events expire after 750 ms
 - The hunter's current action state and action number, used as a safety gate
 
 The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. This also observes wrappers that call the original through the port's function-hook trampoline, rather than only seeing the wrapper's unmodified input. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
