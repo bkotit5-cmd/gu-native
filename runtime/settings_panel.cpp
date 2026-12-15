@@ -846,6 +846,7 @@ void load_cheats() {
 struct MoveSyncMods {
     std::vector<std::string> draft, saved;
 } movesync_mods;
+bool movesync_restart_pending;  // the runtime fingerprint is rebuilt at game startup
 
 std::string movesync_entry_mod(const std::string &entry) {
     size_t slash = entry.find('/');
@@ -4037,7 +4038,7 @@ MENU_PAGE("system/menu", "This menu", "system", 20);
 MENU_PAGE("system/menu/movesync", "Move Sync mods", "system/menu", 20, {}, [](Row &r) {
     const int selected = movesync_selected_mod_count();
     r.value = selected ? fmt("%d selected", selected) : std::string(tr("None selected"));
-    r.help = tr("Choose which enabled mod folders contribute to the Move Sync fingerprint. Selecting a mod includes its whole folder. This is a manual selection; it never guesses which mods change moves.");
+    r.help = tr("Choose which enabled mod folders contribute to the Move Sync fingerprint. Selecting a mod includes its whole folder. This is a manual selection; it never guesses which mods change moves. Press Save, then restart the game to rebuild the fingerprint.");
 });
 MENU_PAGE("system/game", "Your game", "system", 30);
 MENU_PAGE("system/code", "Game code", "system", 40);  // (1.0: the build group's, S46)
@@ -5229,7 +5230,7 @@ MENU_ENTRY("system/menu", 10, rows_system_menu_10, reset_system_menu_10);
 
 void rows_system_movesync_mods_10(std::vector<Row> &r) {
     note(r, "movesync.selection.info",
-         tr("Select the mod folders whose contents affect hunter moves or animations. Each selected folder is fingerprinted recursively. Both players must select equivalent content and keep the same relative mod load order. Folder names may differ."));
+         tr("Select the mod folders whose contents affect hunter moves or animations. Each selected folder is fingerprinted recursively. Both players must select equivalent content and keep the same relative mod load order. Folder names may differ. Press Save and restart the game to rebuild the fingerprint."));
     if (mods.draft.empty()) {
         note(r, "movesync.selection.empty", tr("No mod folders were found. Install a mod first."));
         return;
@@ -5256,7 +5257,7 @@ void rows_system_movesync_mods_10(std::vector<Row> &r) {
         r.push_back(std::move(row));
     }
     note(r, "movesync.selection.count",
-         fmt("%d of %d enabled mods selected. Press Save to write mods/movesync.txt.", selected, enabled));
+         fmt("%d of %d enabled mods selected. Press Save, then restart the game to apply.", selected, enabled));
 }
 void reset_system_movesync_mods_10() {
     movesync_mods.draft.clear();
@@ -5544,12 +5545,14 @@ bool save() {
     }
     // Rewrite the one central manifest when its selection changes or when a mod is enabled/disabled.
     // Disabled folders are omitted so the runtime never receives a stale selection for an unloaded mod.
-    if (movesync_mods_dirty() || mods_changed) {
+    const bool movesync_selection_changed = movesync_mods_dirty();
+    if (movesync_selection_changed || mods_changed) {
         if (!save_movesync_mods(error, sizeof error)) {
             s.error = settings_text(s.draft.language, error);
             return false;
         }
         movesync_mods.saved = movesync_mods.draft;
+        movesync_restart_pending = true;
     }
     if (cheats_dirty()) {
         std::unique_ptr<bool[]> on(new bool[cheat_tab.draft.size() + 1]);
@@ -7208,7 +7211,8 @@ std::string view_detail() {
                : "";
 }
 const char *saved_text() {
-    return tr((config_restart_required(&s.draft) || mods_restart()) ? "Saved - restart pending" : "Saved");
+    return tr((config_restart_required(&s.draft) || mods_restart() || movesync_restart_pending)
+                  ? "Saved - restart pending" : "Saved");
 }
 // What a row or a key asked for this frame (Save), and what the draft's changes undo (the "Saved" notice)
 void commands(const Config &before) {
@@ -7219,7 +7223,7 @@ void commands(const Config &before) {
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
             focus(current_page() == "shader" ? "save" : "reset");
     }
-    if (!equal(before, s.draft) && dirty())
+    if (dirty())
         s.saved_notice = false;
     if (ui_action_failed())
         s.error = tr("Restart failed. The game is still running.");
