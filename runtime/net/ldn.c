@@ -103,7 +103,7 @@ enum { DR_NONE, DR_BY_USER, DR_BY_SYSTEM, DR_DESTROYED_BY_USER, DR_DESTROYED_BY_
 // ---- link protocol
 #define PROTO_MAGIC "MHGL"
 #define PROTO_VERSION 2
-enum { F_HELLO = 1, F_INFO, F_WELCOME, F_REFUSE, F_PACKET, F_DESTROY, F_AUX };  // F_AUX: the port's own messages (emsync.c, hle/hpscale.c, the chat)
+enum { F_HELLO = 1, F_INFO, F_WELCOME, F_REFUSE, F_PACKET, F_DESTROY, F_AUX };  // F_AUX: emsync, hpscale, HitSync, PartSync, quest-end and chat
 typedef struct {
     char magic[4];
     uint16_t version;
@@ -641,11 +641,13 @@ static void *station_thread(void *arg) {
             link_received(slot, &p, buf + sizeof p, (uint32_t)n - sizeof p);
         } else if (type == F_AUX && n > 0) {  // to the host's own game and on to the other stations
             bool hit_message = hitsync_aux_received(buf, (uint32_t)n);
+            bool part_message = partsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
             questend_aux_received(buf, (uint32_t)n);
             bool chat_relay = chat_aux_received(buf, (uint32_t)n);  // invalid signed chat is not relayed
-            bool relay = ((uint8_t *)buf)[0] == 0xE7u ? hit_message : chat_relay;
+            uint8_t magic = ((uint8_t *)buf)[0];
+            bool relay = magic == 0xE7u ? hit_message : magic == 0xE8u ? part_message : chat_relay;
             if (relay)
                 for (int i = 1; i < MAX_NODES; i++)
                     if (i != slot && L.nodes[i].alive) link_send(&L.nodes[i], F_AUX, buf, (uint32_t)n, NULL, 0);
@@ -1242,6 +1244,7 @@ static void *uplink_thread(void *arg) {
             reason = (int)rd32(buf);
         } else if (type == F_AUX && n > 0) {
             hitsync_aux_received(buf, (uint32_t)n);
+            partsync_aux_received(buf, (uint32_t)n);
             emsync_aux_received(buf, (uint32_t)n);
             hpscale_aux_received(buf, (uint32_t)n);
             questend_aux_received(buf, (uint32_t)n);
