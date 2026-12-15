@@ -4914,11 +4914,14 @@ void rows_multiplayer_10(std::vector<Row> &r) {
     server_row(r);
     key_row(r);
     hub_check(r);
+    add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
+    r.back().help = tr("Shares locally confirmed hunter hits with the monster owner in native Local Play. This is independent of Part Sync.");
 }
 void reset_multiplayer_10() {
     Config f = config_defaults(), &c = s.draft;
     SDL_strlcpy(c.ldn_server, f.ldn_server, sizeof c.ldn_server);
     SDL_strlcpy(c.ldn_key, f.ldn_key, sizeof c.ldn_key);
+    c.lag_compensation = f.lag_compensation;
 }
 MENU_ENTRY("multiplayer", 10, rows_multiplayer_10, reset_multiplayer_10, no_crossplay);
 // (crossplay on: a line where the hubs' rows were, saying where they went)
@@ -4943,8 +4946,6 @@ void reset_multiplayer_lan_10() {
 MENU_ENTRY("multiplayer/lan", 10, rows_multiplayer_lan_10, reset_multiplayer_lan_10);
 void rows_multiplayer_hub_10(std::vector<Row> &r) {
     mhxx_off_note(r);
-    add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
-    r.back().help = tr("Shares locally confirmed hunter hits with the monster owner in native Local Play. This is independent of Part Sync.");
     add_bool(r, "partsync", "Part Sync", &s.draft.part_sync, ini("PartSync"));
     r.back().help = tr("Synchronizes large-monster part breaks immediately in native Local Play. This is independent of Lag Compensation; crossplay keeps the original game's behavior. Applies when saved; no restart required.");
     add_bool(r, "sync", "Sync small monsters", &s.draft.sync_small_monsters, ini("SyncSmallMonsters"));
@@ -4955,7 +4956,6 @@ void rows_multiplayer_hub_10(std::vector<Row> &r) {
 void reset_multiplayer_hub_10() {
     Config f = config_defaults();
     s.draft.sync_small_monsters = f.sync_small_monsters;
-    s.draft.lag_compensation = f.lag_compensation;
     s.draft.part_sync = f.part_sync;
     s.draft.village_in_hub = f.village_in_hub;
 }
