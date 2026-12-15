@@ -924,7 +924,8 @@ int movesync_selected_mod_count() {
     std::vector<std::string> names;
     for (const std::string &entry : movesync_mods.draft) {
         std::string name = movesync_entry_mod(entry);
-        if (std::find(names.begin(), names.end(), name) == names.end())
+        if (movesync_mod_enabled(name) &&
+            std::find(names.begin(), names.end(), name) == names.end())
             names.push_back(std::move(name));
     }
     return (int)names.size();
@@ -5245,7 +5246,7 @@ void rows_system_movesync_mods_10(std::vector<Row> &r) {
         row.id = "movesync.mod." + name;
         row.title = name;
         row.value = mod.on ? tr(chosen ? "On" : "Off") : tr("Mod disabled");
-        row.toggle = chosen ? 1 : 0;
+        row.toggle = mod.on && chosen ? 1 : 0;
         row.enabled = mod.on;
         row.adjust = [name](int value) { movesync_mod_toggle(name, value > 0); };
         row.activate = [name]() { movesync_mod_toggle(name, !movesync_mod_selected(name)); };
