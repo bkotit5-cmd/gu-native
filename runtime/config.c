@@ -69,7 +69,7 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // menus, the grass, the lock-on's buttons shown, the notice about playing online not shown yet, the pause in the menu, and
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
-// smoothing of a drag's turn and no camera shake)
+// smoothing of a drag's turn and no camera shake; PartSync is enabled separately below, its log off)
 Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
                    .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
 Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
@@ -847,7 +847,7 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "PerformanceMonitor = Off\n"
     "\n"
-    "; Extra multiplayer monster part-break synchronization diagnostics, independent of DetailedLog.\n"
+    "; Extra multiplayer monster part-break synchronization diagnostics; DetailedLog also includes these events.\n"
     "; Default: Off\n"
     "PartSyncLog = Off\n"
     "\n"
