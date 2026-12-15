@@ -45,13 +45,6 @@ static int g_movesync_fingerprint_mods, g_movesync_fingerprint_plugins, g_movesy
 static uint64_t g_movesync_fingerprint_bytes;
 static bool g_movesync_fingerprint_valid;
 
-// Only Forge plugins explicitly listed by an enabled mod's movesync.txt affect the visual-sync fingerprint.
-// Unlisted HUD, skin, and quality-of-life plugins must not block peers with the same moveset.
-#define MOVESYNC_PLUGIN_NAME_MAX 256
-static char g_movesync_plugin_names[MOVESYNC_MAX_COMPONENTS][MOVESYNC_PLUGIN_NAME_MAX];
-static bool g_movesync_plugin_seen[MOVESYNC_MAX_COMPONENTS];
-static int g_movesync_plugin_name_count;
-
 static void list_mods(void) {
     if (g_nmods >= 0) return;
     g_nmods = 0;
@@ -568,26 +561,6 @@ static bool movesync_hash_partial(Sha256 *hash, const char *partial, int *files,
 #define MOVESYNC_MANIFEST_MAX 128
 #define MOVESYNC_MANIFEST_LINE 512
 
-static bool movesync_note_plugin_manifest(const char *rel) {
-    const char *base = strrchr(rel, '/');
-    const char *name = base ? base + 1 : rel;
-    size_t n = strlen(name);
-    if (!n || n >= MOVESYNC_PLUGIN_NAME_MAX) return false;
-    for (int i = 0; i < g_movesync_plugin_name_count; i++)
-        if (!strcasecmp(g_movesync_plugin_names[i], name)) return true;
-    if (g_movesync_plugin_name_count >= MOVESYNC_MAX_COMPONENTS) return false;
-    memcpy(g_movesync_plugin_names[g_movesync_plugin_name_count], name, n + 1);
-    g_movesync_plugin_seen[g_movesync_plugin_name_count] = false;
-    g_movesync_plugin_name_count++;
-    return true;
-}
-
-static int movesync_declared_plugin_index(const char *name) {
-    for (int i = 0; i < g_movesync_plugin_name_count; i++)
-        if (!strcasecmp(g_movesync_plugin_names[i], name)) return i;
-    return -1;
-}
-
 static bool movesync_manifest_path(char *path) {
     if (!path || !*path || path[0] == '/' || path[0] == '\\' || strchr(path, ':')) return false;
     for (char *p = path; *p; p++) {
@@ -627,10 +600,7 @@ static bool movesync_hash_manifest(Sha256 *hash, const char *mod, int *files, ui
         while (*entry && isspace((unsigned char)*entry)) entry++;
         if (!*entry || *entry == '#' || *entry == ';') continue;
         if (!movesync_manifest_path(entry)) { ok = false; break; }
-        if (movesync_is_forge_plugin_rel(entry)) {
-            if (!movesync_note_plugin_manifest(entry)) { ok = false; break; }
-            continue;  // hash the effective loaded NRO below, in Forge's actual load order
-        }
+        if (movesync_is_forge_plugin_rel(entry)) continue;
         if (count >= MOVESYNC_MANIFEST_MAX) { ok = false; break; }
         entries[count] = strdup(entry);
         if (!entries[count++]) { ok = false; break; }
@@ -656,8 +626,8 @@ static bool movesync_hash_manifest(Sha256 *hash, const char *mod, int *files, ui
     return ok;
 }
 
-// Fingerprint only the effective loaded Forge plugins declared in enabled mods' movesync.txt manifests.
-// Hash the complete raw NRO bytes in Forge's actual plugin load order; unrelated plugins are ignored.
+// Fingerprint every Forge plugin file that was actually loaded after layer resolution.
+// The file name and complete raw NRO bytes are hashed in Forge's actual plugin load order.
 // rgs_probe.nro is diagnostic-only and intentionally does not gate visual motion sync.
 static bool movesync_hash_loaded_plugins(Sha256 *all, int *included, int *total_files,
                                          uint64_t *total_bytes, bool log_details) {
@@ -669,8 +639,6 @@ static bool movesync_hash_loaded_plugins(Sha256 *all, int *included, int *total_
         const char *name = base ? base + 1 : path;
         if (!path || !name || !*name) return false;
         if (!strcasecmp(name, "rgs_probe.nro")) continue;
-        int declared = movesync_declared_plugin_index(name);
-        if (declared < 0) continue;
 
         char rel[384];
         int rn = snprintf(rel, sizeof rel, "forge/plugins/%s", name);
@@ -714,18 +682,6 @@ static bool movesync_hash_loaded_plugins(Sha256 *all, int *included, int *total_
         (*total_files) += files;
         (*total_bytes) += bytes;
         g_movesync_fingerprint_plugins++;
-        g_movesync_plugin_seen[declared] = true;
-    }
-    for (int i = 0; i < g_movesync_plugin_name_count; i++) {
-        if (!g_movesync_plugin_seen[i]) {
-            if (diag_detailed_log_enabled())
-                diag_log_detail("[movesync] declared Forge plugin %s is not in the effective loaded-plugin list; visual sync disabled\n",
-                                g_movesync_plugin_names[i]);
-            else if (log_details)
-                LOG("[movesync] declared Forge plugin %s is not in the effective loaded-plugin list; visual sync disabled\n",
-                    g_movesync_plugin_names[i]);
-            return false;
-        }
     }
     return true;
 }
@@ -741,9 +697,6 @@ bool mods_movesync_fingerprint(char out[65], bool *has_mods, bool log_details) {
     g_movesync_fingerprint_files = 0;
     g_movesync_fingerprint_bytes = 0;
     g_movesync_fingerprint_valid = false;
-    g_movesync_plugin_name_count = 0;
-    memset(g_movesync_plugin_names, 0, sizeof g_movesync_plugin_names);
-    memset(g_movesync_plugin_seen, 0, sizeof g_movesync_plugin_seen);
     list_mods();
     Sha256 all;
     sha256_init(&all);
