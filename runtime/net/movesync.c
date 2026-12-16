@@ -56,7 +56,6 @@ static bool g_peer_compatible[4];
 static bool g_peer_status_logged[4];
 static uint64_t g_peer_seen[4];
 static uint32_t g_last_applied[4];
-static MotionState g_pending[4];
 static MotionState g_local;
 static int g_local_slot = -1;  // cached on the game thread; the network thread never reads game memory
 static uint32_t g_local_seq, g_last_sent_seq, g_session_nonce;
@@ -548,7 +547,7 @@ void movesync_tick(Cpu *c) {
             g_peer_seen[i] = 0;
             g_peer_compatible[i] = false;
             g_peer_status_logged[i] = false;
-            g_pending[i].valid = false;
+            memset(&g_pending[i], 0, sizeof g_pending[i]);
             g_last_applied[i] = 0;
             g_peer_nonce[i] = 0;
         }
