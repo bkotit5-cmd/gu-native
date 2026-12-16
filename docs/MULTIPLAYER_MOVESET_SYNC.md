@@ -14,6 +14,8 @@ The normal MHGU network protocol continues to own player placement, action updat
 
 The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
 
+A narrow visual-only adapter also covers the MHGU Rise-like drinking animation observed on MHGU 1.4.0. When the peer fingerprint matches, sender action 1/85 or 1/87 with motion 2243-2245 (and its 0xffff motion-clear event) may be applied while the remote hunter is still in item-use action 1/0, 1/85, or 1/87. This bridges the modded action number that the normal LDN action channel does not reproduce. It calls only the common motion function: it does not write the remote hunter's action state, movement, hit, or damage data. All other action mismatches continue to be rejected by the normal safety gate.
+
 The channel uses the port's virtual UDP transport. It does not depend on F_AUX.
 
 ## Select the fingerprint manually
