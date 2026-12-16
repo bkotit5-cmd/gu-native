@@ -69,7 +69,7 @@ static uint8_t g_wait_logged_reason[4];
 static uint32_t g_last_rejected_seq[4];
 static uint64_t g_last_rejected_log_at[4];
 static uint8_t g_last_rejected_reason[4];
-enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION, WAIT_ACTION_BYPASS };
+enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_ACTION_BYPASS };
 enum { REJECT_NONE, REJECT_STALE_APPLIED, REJECT_DUPLICATE_PENDING, REJECT_OLDER_THAN_PENDING };
 
 static bool movesync_log_enabled(void) {
@@ -348,7 +348,7 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         s.received_at = now;
         if (s.motion == 0xffffu) {
             if (movesync_log_enabled())
-                LOG("[movesync] CLEAR_SUPPRESSED slot=%u seq=%u: preserve the current visual animation\\n",
+                LOG("[movesync] CLEAR_SUPPRESSED slot=%u seq=%u: preserve the current visual animation\n",
                     slot, s.seq);
             pthread_mutex_unlock(&g_lock);
             return;
@@ -429,7 +429,7 @@ static void motion_observe_original(Cpu *c) {
                 g_local.valid = false;
                 g_local_changed_at = 0;
                 if (movesync_log_enabled())
-                    LOG("[movesync] CLEAR_SUPPRESSED local: stop retransmitting, keep the previous remote visual motion\\n");
+                    LOG("[movesync] CLEAR_SUPPRESSED local: stop retransmitting, keep the previous remote visual motion\n");
             } else {
                 MotionState s = {0};
                 s.valid = true;
@@ -446,13 +446,13 @@ static void motion_observe_original(Cpu *c) {
                 g_local_changed_at = now;
                 bool overflow = motion_queue_push(&g_outgoing, &s);
                 if (movesync_log_enabled()) {
-                    LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\\n",
+                    LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                         slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
                     if (rate_normalized)
-                        LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\\n",
+                        LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\n",
                             motion);
                     if (overflow)
-                        LOG("[movesync] TX_QUEUE_OVERFLOW: oldest local visual event dropped\\n");
+                        LOG("[movesync] TX_QUEUE_OVERFLOW: oldest local visual event dropped\n");
                 }
             }
         }
@@ -657,10 +657,10 @@ void movesync_tick(Cpu *c) {
 
         if (apply_motion(c, pl, &s)) {
             if (movesync_log_enabled()) {
-                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                LOG("[movesync] MOTION_CALL slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                     slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
                 if (!action_matches)
-                    LOG("[movesync] VISUAL_ONLY_APPLY slot=%d seq=%u: action state was not required to match\n",
+                    LOG("[movesync] VISUAL_ONLY_CALL slot=%d seq=%u: action state was not required to match\n",
                         slot, s.seq);
             }
             pthread_mutex_lock(&g_lock);
@@ -668,7 +668,7 @@ void movesync_tick(Cpu *c) {
                 g_last_applied[slot] = s.seq;
             pthread_mutex_unlock(&g_lock);
         } else if (movesync_log_enabled()) {
-            LOG("[movesync] APPLY_FAIL slot=%d seq=%u: guest stack is not writable\n", slot, s.seq);
+            LOG("[movesync] MOTION_CALL_BLOCKED slot=%d seq=%u: guest stack is not writable\n", slot, s.seq);
         }
     }
 }
