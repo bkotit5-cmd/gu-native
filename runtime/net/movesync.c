@@ -23,7 +23,8 @@
 #define PEER_TIMEOUT_NS 4000000000ull
 #define MOTION_SEND_NS 50000000ull
 #define MOTION_RETRY_NS 500000000ull
-#define MOTION_PENDING_NS 750000000ull
+#define MOTION_PENDING_NS 2500000000ull
+#define MOTION_QUEUE_CAP 64u
 #define MOTION_PORT MOVESYNC_PORT
 
 enum { M_HELLO = 1, M_MOTION = 2 };
@@ -39,11 +40,10 @@ typedef struct {
 } MotionState;
 
 typedef struct {
-    bool valid;
-    uint32_t motion;
-    float frame, rate;
-    uint64_t at;
-} LastPlay;
+    MotionState entries[MOTION_QUEUE_CAP];
+    uint32_t head;
+    uint32_t count;
+} MotionQueue;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_initialized, g_has_mods, g_log_override_set, g_log_override;
@@ -62,7 +62,8 @@ static int g_local_slot = -1;  // cached on the game thread; the network thread 
 static uint32_t g_local_seq, g_last_sent_seq, g_session_nonce;
 static uint32_t g_peer_nonce[4];
 static uint64_t g_last_hello, g_last_motion_send, g_local_changed_at;
-static LastPlay g_last_play[4];
+static MotionQueue g_outgoing;
+static MotionQueue g_pending[4];
 static uint32_t g_wait_logged_seq[4];
 static uint8_t g_wait_logged_reason[4];
 static uint32_t g_last_rejected_seq[4];
@@ -92,9 +93,9 @@ static void movesync_clear_session(void) {
     memset(g_peer_status_logged, 0, sizeof g_peer_status_logged);
     memset(g_peer_seen, 0, sizeof g_peer_seen);
     memset(g_peer_nonce, 0, sizeof g_peer_nonce);
+    memset(&g_outgoing, 0, sizeof g_outgoing);
     memset(g_pending, 0, sizeof g_pending);
     memset(g_last_applied, 0, sizeof g_last_applied);
-    memset(g_last_play, 0, sizeof g_last_play);
     memset(g_wait_logged_seq, 0, sizeof g_wait_logged_seq);
     memset(g_wait_logged_reason, 0, sizeof g_wait_logged_reason);
     memset(g_last_rejected_seq, 0, sizeof g_last_rejected_seq);
@@ -191,6 +192,44 @@ static bool seq_after(uint32_t a, uint32_t b) {
     return (int32_t)(a - b) > 0;
 }
 
+// FIFO helpers. Callers hold g_lock while accessing any motion queue.
+static uint32_t motion_queue_tail_seq(const MotionQueue *q) {
+    if (!q || !q->count) return 0;
+    uint32_t tail = (q->head + q->count - 1u) % MOTION_QUEUE_CAP;
+    return q->entries[tail].seq;
+}
+
+static bool motion_queue_push(MotionQueue *q, const MotionState *s) {
+    if (!q || !s) return false;
+    bool overflow = q->count >= MOTION_QUEUE_CAP;
+    if (overflow) {
+        q->head = (q->head + 1u) % MOTION_QUEUE_CAP;
+        q->count--;
+    }
+    uint32_t at = (q->head + q->count) % MOTION_QUEUE_CAP;
+    q->entries[at] = *s;
+    q->count++;
+    return overflow;
+}
+
+static bool motion_queue_front(const MotionQueue *q, MotionState *out) {
+    if (!q || !out || !q->count) return false;
+    *out = q->entries[q->head];
+    return true;
+}
+
+static bool motion_queue_pop_if_seq(MotionQueue *q, uint32_t seq) {
+    if (!q || !q->count || q->entries[q->head].seq != seq) return false;
+    q->head = (q->head + 1u) % MOTION_QUEUE_CAP;
+    q->count--;
+    return true;
+}
+
+static bool motion_queue_pop(MotionQueue *q, MotionState *out) {
+    if (!motion_queue_front(q, out)) return false;
+    return motion_queue_pop_if_seq(q, out->seq);
+}
+
 static void packet_header(uint8_t *p, uint8_t kind, int slot) {
     memcpy(p, MOTION_MAGIC, 4);
     p[4] = MOTION_VERSION;
@@ -268,18 +307,17 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         bool changed = new_session || g_peer_compatible[slot] != match;
         if (changed) g_peer_status_logged[slot] = false;
         if (new_session) {
-            g_pending[slot].valid = false;
+            memset(&g_pending[slot], 0, sizeof g_pending[slot]);
             g_last_applied[slot] = 0;
             g_last_rejected_seq[slot] = 0;
             g_last_rejected_log_at[slot] = 0;
             g_last_rejected_reason[slot] = REJECT_NONE;
-            memset(&g_last_play[slot], 0, sizeof g_last_play[slot]);
         }
         g_peer_nonce[slot] = nonce;
         g_peer_seen[slot] = now;
         g_peer_compatible[slot] = match;
         if (!match) {
-            g_pending[slot].valid = false;
+            memset(&g_pending[slot], 0, sizeof g_pending[slot]);
             g_last_applied[slot] = 0;
         }
         if (!g_peer_status_logged[slot] && movesync_log_enabled()) {
@@ -313,26 +351,39 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
             pthread_mutex_unlock(&g_lock);
             return;
         }
+        // A zero playback rate freezes the remote animation. Normalize only
+        // the visual copy received over MoveSync; never alter gameplay state.
+        if (s.motion != 0xffffu && s.rate > -0.001f && s.rate < 0.001f)
+            s.rate = 1.0f;
+
+        uint32_t pending_tail = motion_queue_tail_seq(&g_pending[slot]);
         bool newer_than_applied = seq_after(s.seq, g_last_applied[slot]);
-        bool newer_than_pending = !g_pending[slot].valid || seq_after(s.seq, g_pending[slot].seq);
+        bool newer_than_pending = !g_pending[slot].count ||
+                                  seq_after(s.seq, pending_tail);
         if (newer_than_applied && newer_than_pending) {
-            g_pending[slot] = s;
-            if (movesync_log_enabled()) LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
-                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+            bool overflow = motion_queue_push(&g_pending[slot], &s);
+            if (movesync_log_enabled()) {
+                LOG("[movesync] RX slot=%u act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u queued=%u\n",
+                    slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq,
+                    g_pending[slot].count);
+                if (overflow)
+                    LOG("[movesync] RX_QUEUE_OVERFLOW slot=%u: oldest visual event dropped\n", slot);
+            }
         } else if (movesync_log_enabled()) {
             uint8_t reason = !newer_than_applied ? REJECT_STALE_APPLIED
-                               : (s.seq == g_pending[slot].seq ? REJECT_DUPLICATE_PENDING
-                                                               : REJECT_OLDER_THAN_PENDING);
+                               : (s.seq == pending_tail ? REJECT_DUPLICATE_PENDING
+                                                        : REJECT_OLDER_THAN_PENDING);
             const char *why = reason == REJECT_STALE_APPLIED ? "stale-applied"
                             : reason == REJECT_DUPLICATE_PENDING ? "duplicate-pending"
                                                                   : "older-than-pending";
-            bool changed = g_last_rejected_seq[slot] != s.seq || g_last_rejected_reason[slot] != reason;
+            bool changed = g_last_rejected_seq[slot] != s.seq ||
+                           g_last_rejected_reason[slot] != reason;
             bool interval = now < g_last_rejected_log_at[slot] ||
                             now - g_last_rejected_log_at[slot] >= 1000000000ull;
             if (changed || interval) {
-                LOG("[movesync] REJECT slot=%u reason=%s seq=%u applied=%u pending=%u pending_valid=%d nonce=%u\n",
-                    slot, why, s.seq, g_last_applied[slot], g_pending[slot].seq,
-                    g_pending[slot].valid, g_peer_nonce[slot]);
+                LOG("[movesync] REJECT slot=%u reason=%s seq=%u applied=%u pending_tail=%u pending_count=%u nonce=%u\n",
+                    slot, why, s.seq, g_last_applied[slot], pending_tail,
+                    g_pending[slot].count, g_peer_nonce[slot]);
                 g_last_rejected_seq[slot] = s.seq;
                 g_last_rejected_reason[slot] = reason;
                 g_last_rejected_log_at[slot] = now;
@@ -363,9 +414,7 @@ static void motion_observe_original(Cpu *c) {
     if (slot >= 0 && (motion == 0xffffu ||
         (motion <= 0xffffu && args_ok && finite_float(frame) && finite_float(rate) &&
          frame >= -1.0f && frame <= 100000.0f && rate >= -8.0f && rate <= 8.0f))) {
-        LastPlay last = {true, motion, frame, rate, now};
         pthread_mutex_lock(&g_lock);
-        g_last_play[slot] = last;
         if (slot == me && g_has_mods) {
             MotionState s = {0};
             s.valid = true;
@@ -376,10 +425,21 @@ static void motion_observe_original(Cpu *c) {
             s.motion = motion;
             s.frame = frame;
             s.rate = rate;
+            bool rate_normalized = motion != 0xffffu &&
+                                   s.rate > -0.001f && s.rate < 0.001f;
+            if (rate_normalized) s.rate = 1.0f;
             g_local = s;
             g_local_changed_at = now;
-            if (movesync_log_enabled()) LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
-                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+            bool overflow = motion_queue_push(&g_outgoing, &s);
+            if (movesync_log_enabled()) {
+                LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                    slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+                if (rate_normalized)
+                    LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\n",
+                        motion);
+                if (overflow)
+                    LOG("[movesync] TX_QUEUE_OVERFLOW: oldest local visual event dropped\n");
+            }
         }
         pthread_mutex_unlock(&g_lock);
     }
@@ -444,10 +504,10 @@ void movesync_tick(Cpu *c) {
         memset(g_peer_compatible, 0, sizeof g_peer_compatible);
         memset(g_peer_status_logged, 0, sizeof g_peer_status_logged);
         memset(g_peer_seen, 0, sizeof g_peer_seen);
+        memset(&g_outgoing, 0, sizeof g_outgoing);
         memset(g_pending, 0, sizeof g_pending);
         memset(g_last_applied, 0, sizeof g_last_applied);
         memset(g_peer_nonce, 0, sizeof g_peer_nonce);
-        memset(g_last_play, 0, sizeof g_last_play);
         memset(g_wait_logged_seq, 0, sizeof g_wait_logged_seq);
         memset(g_wait_logged_reason, 0, sizeof g_wait_logged_reason);
         g_local.valid = false;
@@ -466,6 +526,9 @@ void movesync_tick(Cpu *c) {
 
     bool compatible[4];
     MotionState local;
+    MotionState outgoing = {0};
+    bool have_outgoing = false;
+    bool outgoing_backlog = false;
     uint64_t local_changed_at;
     pthread_mutex_lock(&g_lock);
     for (int i = 0; i < 4; i++) {
@@ -488,7 +551,6 @@ void movesync_tick(Cpu *c) {
             g_pending[i].valid = false;
             g_last_applied[i] = 0;
             g_peer_nonce[i] = 0;
-            memset(&g_last_play[i], 0, sizeof g_last_play[i]);
         }
     }
     local = g_local;
@@ -497,13 +559,36 @@ void movesync_tick(Cpu *c) {
 
     bool have_peer = false;
     for (int i = 0; i < 4; i++) if (i != me && compatible[i]) have_peer = true;
-    if (have_peer && local.valid && local_changed_at && now >= local_changed_at &&
-        now - local_changed_at <= MOTION_RETRY_NS &&
-        (local.seq != g_last_sent_seq || !g_last_motion_send || now - g_last_motion_send >= MOTION_SEND_NS)) {
+
+    if (have_peer) {
+        pthread_mutex_lock(&g_lock);
+        have_outgoing = motion_queue_pop(&g_outgoing, &outgoing);
+        outgoing_backlog = g_outgoing.count != 0;
+        pthread_mutex_unlock(&g_lock);
+    } else {
+        // Do not replay motions captured before a compatible peer joined.
+        pthread_mutex_lock(&g_lock);
+        memset(&g_outgoing, 0, sizeof g_outgoing);
+        pthread_mutex_unlock(&g_lock);
+    }
+
+    if (have_peer && have_outgoing) {
+        send_motion(me, &outgoing);
+        if (movesync_log_enabled())
+            LOG("[movesync] TX slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u queued\n",
+                me, outgoing.act_st, outgoing.act_no, outgoing.motion,
+                outgoing.frame, outgoing.rate, outgoing.seq);
+        g_last_sent_seq = outgoing.seq;
+        g_last_motion_send = now;
+    } else if (have_peer && !outgoing_backlog && local.valid &&
+               local_changed_at && now >= local_changed_at &&
+               now - local_changed_at <= MOTION_RETRY_NS &&
+               (local.seq != g_last_sent_seq || !g_last_motion_send ||
+                now - g_last_motion_send >= MOTION_SEND_NS)) {
         bool new_sequence = local.seq != g_last_sent_seq;
         send_motion(me, &local);
         if (new_sequence && movesync_log_enabled())
-            LOG("[movesync] TX slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+            LOG("[movesync] TX slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u retry\n",
                 me, local.act_st, local.act_no, local.motion, local.frame, local.rate, local.seq);
         g_last_sent_seq = local.seq;
         g_last_motion_send = now;
@@ -513,13 +598,14 @@ void movesync_tick(Cpu *c) {
         if (slot == me || !compatible[slot]) continue;
         MotionState s;
         pthread_mutex_lock(&g_lock);
-        s = g_pending[slot];
+        bool has_pending = motion_queue_front(&g_pending[slot], &s);
         pthread_mutex_unlock(&g_lock);
-        if (!s.valid) continue;
-        if (now - s.received_at > MOTION_PENDING_NS) {
-            if (movesync_log_enabled()) LOG("[movesync] drop stale motion from slot=%d seq=%u\n", slot, s.seq);
+        if (!has_pending) continue;
+        if (now >= s.received_at && now - s.received_at > MOTION_PENDING_NS) {
+            if (movesync_log_enabled())
+                LOG("[movesync] drop stale queued motion from slot=%d seq=%u\n", slot, s.seq);
             pthread_mutex_lock(&g_lock);
-            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) g_pending[slot].valid = false;
+            motion_queue_pop_if_seq(&g_pending[slot], s.seq);
             pthread_mutex_unlock(&g_lock);
             continue;
         }
@@ -554,21 +640,6 @@ void movesync_tick(Cpu *c) {
             g_wait_logged_reason[slot] = WAIT_NONE;
         }
 
-        pthread_mutex_lock(&g_lock);
-        LastPlay seen = g_last_play[slot];
-        pthread_mutex_unlock(&g_lock);
-        if (seen.valid && now - seen.at < 180000000ull && seen.motion == s.motion &&
-            abs_delta(seen.frame - s.frame) < 1.0f && abs_delta(seen.rate - s.rate) < 0.02f) {
-            pthread_mutex_lock(&g_lock);
-            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
-                g_last_applied[slot] = s.seq;
-                g_pending[slot].valid = false;
-            }
-            pthread_mutex_unlock(&g_lock);
-            if (movesync_log_enabled())
-                LOG("[movesync] SKIP slot=%d seq=%u: remote motion already matches\n", slot, s.seq);
-            continue;  // the matching mod already played this remote motion
-        }
         if (apply_motion(c, pl, &s)) {
             if (movesync_log_enabled()) {
                 LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
@@ -578,10 +649,8 @@ void movesync_tick(Cpu *c) {
                         slot, s.seq);
             }
             pthread_mutex_lock(&g_lock);
-            if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
+            if (motion_queue_pop_if_seq(&g_pending[slot], s.seq))
                 g_last_applied[slot] = s.seq;
-                g_pending[slot].valid = false;
-            }
             pthread_mutex_unlock(&g_lock);
         } else if (movesync_log_enabled()) {
             LOG("[movesync] APPLY_FAIL slot=%d seq=%u: guest stack is not writable\n", slot, s.seq);
