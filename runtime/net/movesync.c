@@ -415,12 +415,15 @@ static void motion_observe_original(Cpu *c) {
     float frame = args_ok ? from_bits(frame_bits) : 0.0f;
     float rate = args_ok ? from_bits(rate_bits) : 1.0f;
     if (motion == 0xffffu) frame = 0.0f, rate = 1.0f;
+    bool args_valid = args_ok && finite_float(frame) && finite_float(rate) &&
+                      frame >= -1.0f && frame <= 100000.0f &&
+                      rate >= -8.0f && rate <= 8.0f;
     int slot = slot_of(pl), me = local_slot();
     uint64_t now = plat_now_ns();
 
-    if (slot >= 0 && (motion == 0xffffu ||
-        (motion <= 0xffffu && args_ok && finite_float(frame) && finite_float(rate) &&
-         frame >= -1.0f && frame <= 100000.0f && rate >= -8.0f && rate <= 8.0f))) {
+    // Keep the motion ID even when the caller's stack arguments cannot be read.
+    // The synchronized visual copy can safely start at frame 0 with normal rate.
+    if (slot >= 0 && motion <= 0xffffu) {
         pthread_mutex_lock(&g_lock);
         if (slot == me && g_has_mods) {
             if (motion == 0xffffu) {
@@ -438,8 +441,10 @@ static void motion_observe_original(Cpu *c) {
                 s.act_st = LD16(pl + PL_ACT_ST);
                 s.act_no = LD16(pl + PL_ACT_NO);
                 s.motion = motion;
-                s.frame = frame;
-                s.rate = rate;
+                s.frame = args_valid ? frame : 0.0f;
+                s.rate = args_valid ? rate : 1.0f;
+                s.received_at = now;
+                bool args_fallback = !args_valid;
                 bool rate_normalized = s.rate > -0.001f && s.rate < 0.001f;
                 if (rate_normalized) s.rate = 1.0f;
                 g_local = s;
@@ -448,6 +453,9 @@ static void motion_observe_original(Cpu *c) {
                 if (movesync_log_enabled()) {
                     LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                         slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+                    if (args_fallback)
+                        LOG("[movesync] ARGS_FALLBACK motion=%u: stack frame/rate unavailable or invalid; use frame 0 rate 1.000\n",
+                            motion);
                     if (rate_normalized)
                         LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\n",
                             motion);
@@ -575,17 +583,20 @@ void movesync_tick(Cpu *c) {
     bool have_peer = false;
     for (int i = 0; i < 4; i++) if (i != me && compatible[i]) have_peer = true;
 
-    if (have_peer) {
-        pthread_mutex_lock(&g_lock);
-        have_outgoing = motion_queue_pop(&g_outgoing, &outgoing);
-        outgoing_backlog = g_outgoing.count != 0;
-        pthread_mutex_unlock(&g_lock);
-    } else {
-        // Do not replay motions captured before a compatible peer joined.
-        pthread_mutex_lock(&g_lock);
-        memset(&g_outgoing, 0, sizeof g_outgoing);
-        pthread_mutex_unlock(&g_lock);
+    pthread_mutex_lock(&g_lock);
+    MotionState queued_outgoing;
+    while (motion_queue_front(&g_outgoing, &queued_outgoing) &&
+           now >= queued_outgoing.received_at &&
+           now - queued_outgoing.received_at > MOTION_PENDING_NS) {
+        motion_queue_pop_if_seq(&g_outgoing, queued_outgoing.seq);
+        if (movesync_log_enabled())
+            LOG("[movesync] drop stale local queued motion seq=%u before peer playback\\n",
+                queued_outgoing.seq);
     }
+    if (have_peer)
+        have_outgoing = motion_queue_pop(&g_outgoing, &outgoing);
+    outgoing_backlog = g_outgoing.count != 0;
+    pthread_mutex_unlock(&g_lock);
 
     if (have_peer && have_outgoing) {
         send_motion(me, &outgoing);
