@@ -8,13 +8,14 @@ The normal MHGU network protocol continues to own player placement, action updat
 
 - Motion ID
 - Starting animation frame
-- Playback rate
-- A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
-- The sender's current action state and action number, retained for diagnostics; a mismatch no longer blocks visual-only motion playback after the peer passes fingerprint/session validation
+- Playback rate (a zero rate is changed to 1.0 in the remote visual copy so the animation can advance)
+- FIFO-queued motion events so rapid calls do not overwrite one another before transmission or playback
+- The sender's current action state and action number, retained for diagnostics; a mismatch does not block visual-only motion playback after the peer passes fingerprint/session validation
+- Clear/reset motion events (0xffff) are suppressed so they do not immediately cancel the custom animation
 
 The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
 
-MoveSync uses relaxed action validation for visual motion playback. Once a peer has passed the exact mod-fingerprint, protocol, session-nonce, and packet validation, an incoming valid motion is no longer blocked just because the receiving hunter's current action state or action number differs from the sender's. This covers modded drinking animations (including the observed actions 1/85 and 1/87 with motions 2243-2245) as well as other custom moves. The receiver still must have a valid remote hunter object and writable guest stack, and packet sequence/age, motion ID, frame, and playback-rate checks remain active. The feature calls only the common motion function: it does not write the remote hunter's gameplay action state, movement, hit, or damage data. A mismatched visual motion can temporarily override a flinch or other local animation, and normal game updates may still replace it.
+MoveSync prioritizes execution of visual motion calls over exact animation alignment. Once a peer has passed the exact mod-fingerprint, protocol, session-nonce, and packet validation, action-state or action-number differences do not block playback. This covers the observed Rise-like drinking sequence (actions 1/85 and 1/87, motions 2243-2245) as well as other custom moves. Outgoing and incoming motion events use FIFO queues (64 entries); the receiver processes queued events in order, and the queue retains pending events for up to 5 seconds. If a queue fills, its oldest visual event is dropped so newer events can continue. A zero playback rate is normalized to 1.0 only in the synchronized visual copy, not in the sender's own gameplay call. Motion-clear events (0xffff) are ignored so they cannot immediately stop the custom animation. The recent-motion SKIP optimization is disabled: every accepted queued event calls the common motion function. The receiver still needs a valid remote hunter object and writable guest stack, and packet/session, sequence, motion-ID, frame, and finite playback-rate validation remain active. The feature does not write the remote hunter's gameplay action state, movement, hit, or damage data. Visual motions may override flinches or look unusual, and normal game updates may still replace them. A MOTION_CALL log confirms the function was invoked; it cannot by itself guarantee that the game rendered the animation.
 
 The channel uses the port's virtual UDP transport. It does not depend on F_AUX.
 
@@ -53,7 +54,7 @@ Both players must use:
 
 After changing the Move Sync selection in the menu, editing mods/movesync.txt, changing selected assets, or changing the selected mod load order, press Save and restart the game on both devices so the fingerprint is rebuilt. A missing/invalid selected path, unloaded selected plugin, unreadable file, or scan-limit failure disables visual synchronization rather than accepting a partial fingerprint.
 
-The scan is limited to 8,192 files and 512 MiB per selected component, with an aggregate cap of 16,384 files and 768 MiB. Motion events are retransmitted for at most 500 ms, and queued events expire after 750 ms.
+The scan is limited to 8,192 files and 512 MiB per selected component, with an aggregate cap of 16,384 files and 768 MiB. The latest outgoing motion is retried for up to 500 ms; outgoing and incoming FIFO queues hold up to 64 events, and receiver-side events expire after 5 seconds.
 
 ## Enable / disable
 
@@ -69,11 +70,11 @@ The function address is guarded against unexpected game code. If the expected ga
 
 ## Diagnostics
 
-Enable **System > Your game > MoveSync log** to record the local fingerprint, each selected path component hash, the peer compatibility handshake (including 16-character fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, sequence-rejected stale/duplicate/out-of-order packets (REJECT, rate-limited per peer and sequence), action-mismatch bypass diagnostics, already-matching remote motions, expired pending motion drops, and remote motion applications/failures. The selected component list is cached during startup; enabling MoveSync Log later prints that cached breakdown without rescanning mod files during gameplay.
+Enable **System > Your game > MoveSync log** to record the local fingerprint, each selected path component hash, the peer compatibility handshake (including 16-character fingerprint prefixes on mismatch), local motion capture, outgoing and received packets, sequence-rejected stale/duplicate/out-of-order packets (REJECT, rate-limited per peer and sequence), action-mismatch bypass diagnostics, zero-rate normalizations, suppressed clear events, FIFO queue depth/overflow, expired queued events, and remote motion calls/failures. The selected component list is cached during startup; enabling MoveSync Log later prints that cached breakdown without rescanning mod files during gameplay.
 
-When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 4 is intentionally incompatible with protocol 3 and older versions because fingerprint path canonicalization changed; update every multiplayer client to the same MHGU Recomp build. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving.
+When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 5 is intentionally incompatible with protocol 4 and older versions; update every multiplayer client to the same MHGU Recomp build for the relaxed visual-playback and FIFO behavior. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving.
 
-A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync applied it). WAIT lines identify a missing remote hunter. ACTION_MISMATCH_BYPASS records a differing game action ID but does not block visual playback; VISUAL_ONLY_APPLY confirms that MoveSync called the motion function without changing the hunter's gameplay action state.
+A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then MOTION_CALL on the receiver. RATE_NORMALIZED confirms a zero playback rate was changed to 1.0 for the remote copy; CLEAR_SUPPRESSED confirms a reset event was ignored. ACTION_MISMATCH_BYPASS records a differing game action ID but does not block visual playback; VISUAL_ONLY_CALL confirms the motion function was called without changing the hunter's gameplay action state. WAIT lines now identify a missing remote hunter, not an action mismatch.
 
 A useful two-player test is:
 
