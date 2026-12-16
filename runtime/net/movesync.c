@@ -544,7 +544,7 @@ void movesync_tick(Cpu *c) {
             if (movesync_log_enabled() &&
                 (g_wait_logged_seq[slot] != s.seq ||
                  g_wait_logged_reason[slot] != WAIT_ACTION_BYPASS)) {
-                LOG("[movesync] ACTION_MISMATCH_BYPASS slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u; applying visual motion only\\n",
+                LOG("[movesync] ACTION_MISMATCH_BYPASS slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u; applying visual motion only\n",
                     slot, s.seq, remote_act_st, remote_act_no, s.act_st, s.act_no);
                 g_wait_logged_seq[slot] = s.seq;
                 g_wait_logged_reason[slot] = WAIT_ACTION_BYPASS;
@@ -571,10 +571,10 @@ void movesync_tick(Cpu *c) {
         }
         if (apply_motion(c, pl, &s)) {
             if (movesync_log_enabled()) {
-                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\\n",
+                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
                     slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
                 if (!action_matches)
-                    LOG("[movesync] VISUAL_ONLY_APPLY slot=%d seq=%u: action state was not required to match\\n",
+                    LOG("[movesync] VISUAL_ONLY_APPLY slot=%d seq=%u: action state was not required to match\n",
                         slot, s.seq);
             }
             pthread_mutex_lock(&g_lock);
