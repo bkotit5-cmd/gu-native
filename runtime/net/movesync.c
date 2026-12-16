@@ -68,7 +68,7 @@ static uint8_t g_wait_logged_reason[4];
 static uint32_t g_last_rejected_seq[4];
 static uint64_t g_last_rejected_log_at[4];
 static uint8_t g_last_rejected_reason[4];
-enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION };
+enum { WAIT_NONE, WAIT_REMOTE_PLAYER, WAIT_REMOTE_ACTION, WAIT_ACTION_BYPASS };
 enum { REJECT_NONE, REJECT_STALE_APPLIED, REJECT_DUPLICATE_PENDING, REJECT_OLDER_THAN_PENDING };
 
 static bool movesync_log_enabled(void) {
@@ -407,24 +407,6 @@ static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
     return true;
 }
 
-// Narrow visual-only adapter for the Rise-like drinking animation observed in MHGU 1.4.0.
-// The mod uses action 1/85 (then 1/87) and motions 2243-2245. The remote
-// hunter can remain in vanilla item-use action 1/0 because action numbers are
-// not reproduced by the normal LDN action channel. Only matching-fingerprint
-// peers can reach this path; no gameplay action or hit data is changed.
-static bool allow_drink_motion_action_bridge(const MotionState *s,
-                                             uint16_t remote_act_st,
-                                             uint16_t remote_act_no) {
-    if (!s || s->act_st != 1 || remote_act_st != 1) return false;
-
-    bool sender_drinking = s->act_no == 85 || s->act_no == 87;
-    bool receiver_drinking_context =
-        remote_act_no == 0 || remote_act_no == 85 || remote_act_no == 87;
-    bool drink_motion = s->motion == 0xffffu ||
-                        (s->motion >= 2243u && s->motion <= 2245u);
-    return sender_drinking && receiver_drinking_context && drink_motion;
-}
-
 void movesync_tick(Cpu *c) {
     if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !c) return;
 
@@ -555,20 +537,22 @@ void movesync_tick(Cpu *c) {
         uint16_t remote_act_st = LD16(pl + PL_ACT_ST);
         uint16_t remote_act_no = LD16(pl + PL_ACT_NO);
         bool action_matches = remote_act_st == s.act_st && remote_act_no == s.act_no;
-        bool drink_bridge = !action_matches &&
-                            allow_drink_motion_action_bridge(&s, remote_act_st, remote_act_no);
-        if (!action_matches && !drink_bridge) {
+        if (!action_matches) {
+            // Visual-only MoveSync data is allowed to cross differing game action IDs.
+            // The peer has already passed the exact mod fingerprint/session checks.
+            // Do not write action state, movement, hit, or damage data here.
             if (movesync_log_enabled() &&
-                (g_wait_logged_seq[slot] != s.seq || g_wait_logged_reason[slot] != WAIT_REMOTE_ACTION)) {
-                LOG("[movesync] WAIT slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u\n",
+                (g_wait_logged_seq[slot] != s.seq ||
+                 g_wait_logged_reason[slot] != WAIT_ACTION_BYPASS)) {
+                LOG("[movesync] ACTION_MISMATCH_BYPASS slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u; applying visual motion only\\n",
                     slot, s.seq, remote_act_st, remote_act_no, s.act_st, s.act_no);
                 g_wait_logged_seq[slot] = s.seq;
-                g_wait_logged_reason[slot] = WAIT_REMOTE_ACTION;
+                g_wait_logged_reason[slot] = WAIT_ACTION_BYPASS;
             }
-            continue;
+        } else {
+            g_wait_logged_seq[slot] = 0;
+            g_wait_logged_reason[slot] = WAIT_NONE;
         }
-        g_wait_logged_seq[slot] = 0;
-        g_wait_logged_reason[slot] = WAIT_NONE;
 
         pthread_mutex_lock(&g_lock);
         LastPlay seen = g_last_play[slot];
@@ -587,11 +571,11 @@ void movesync_tick(Cpu *c) {
         }
         if (apply_motion(c, pl, &s)) {
             if (movesync_log_enabled()) {
-                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\\n",
                     slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
-                if (drink_bridge)
-                    LOG("[movesync] BRIDGE_APPLY slot=%d: matched-fingerprint drinking motion=%u across action %u/%u -> %u/%u\n",
-                        slot, s.motion, s.act_st, s.act_no, remote_act_st, remote_act_no);
+                if (!action_matches)
+                    LOG("[movesync] VISUAL_ONLY_APPLY slot=%d seq=%u: action state was not required to match\\n",
+                        slot, s.seq);
             }
             pthread_mutex_lock(&g_lock);
             if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
