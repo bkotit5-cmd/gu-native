@@ -10,7 +10,7 @@ The normal MHGU network protocol continues to own player placement, action updat
 - Starting animation frame
 - Playback rate
 - A short retransmission window to tolerate a dropped UDP datagram without replaying an old move indefinitely
-- The hunter's current action state and action number, used as a safety gate
+- The sender's current action state and action number, retained for diagnostics; a mismatch no longer blocks visual-only motion playback after the peer passes fingerprint/session validation
 
 The receiving game applies the motion through the same game motion function to its remote hunter object. Capture happens at the original function boundary, after Forge/plugin wrappers have adjusted the arguments and immediately before the game routine runs. The channel is visual-only: it does not change movement position, hit registration, hit reports, monster HP, or damage.
 
@@ -73,7 +73,7 @@ Enable **System > Your game > MoveSync log** to record the local fingerprint, ea
 
 When the switch is Off, packet and fingerprint detail is suppressed; errors that prevent fingerprinting or hook installation remain in the normal log. Unsupported protocol versions are reported once per peer slot/session nonce rather than once per HELLO packet. Protocol 4 is intentionally incompatible with protocol 3 and older versions because fingerprint path canonicalization changed; update every multiplayer client to the same MHGU Recomp build. A fresh fingerprint mismatch remains an incompatible peer; it is not mislabeled as a timeout, and timeout is logged only after HELLO packets actually stop arriving.
 
-A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync had to apply it). WAIT lines identify a missing remote hunter or an action-state mismatch that prevented playback.
+A successful test should show a matching-peer handshake, a local capture, a TX on the sender, an RX on the receiver, then either SKIP (the remote mod already played the same motion) or APPLY (MoveSync applied it). WAIT lines identify a missing remote hunter. ACTION_MISMATCH_BYPASS records a differing game action ID but does not block visual playback; VISUAL_ONLY_APPLY confirms that MoveSync called the motion function without changing the hunter's gameplay action state.
 
 A useful two-player test is:
 
