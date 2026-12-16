@@ -1,6 +1,7 @@
 // Multiplayer visual moveset synchronization.
 // The game's normal network packets already carry hunter action IDs and transforms. This channel carries only
-// motion-play state for peers whose move-affecting mod content matches exactly; it never changes hit or damage data.
+// queued visual motion calls for peers whose move-affecting mod content matches exactly; it never changes hit or damage data.
+// Visual playback is deliberately permissive: action mismatches are advisory, zero rates are normalized, and clear events are ignored.
 #include <pthread.h>
 #include <string.h>
 
@@ -18,12 +19,12 @@
 #define PL_ACT_ST 0x2506u
 #define PL_ACT_NO 0x250au
 #define MOTION_MAGIC "MHMS"
-#define MOTION_VERSION 4u  // v4 fingerprints ignore each peer's local mod-folder name
+#define MOTION_VERSION 5u  // v5 adds relaxed visual playback and FIFO motion events
 #define HELLO_NS 1000000000ull
 #define PEER_TIMEOUT_NS 4000000000ull
 #define MOTION_SEND_NS 50000000ull
 #define MOTION_RETRY_NS 500000000ull
-#define MOTION_PENDING_NS 2500000000ull
+#define MOTION_PENDING_NS 5000000000ull
 #define MOTION_QUEUE_CAP 64u
 #define MOTION_PORT MOVESYNC_PORT
 
@@ -345,6 +346,13 @@ void movesync_packet_received(const VPacket *packet, const void *data, uint32_t 
         s.frame = from_bits(get32(p + 24));
         s.rate = from_bits(get32(p + 28));
         s.received_at = now;
+        if (s.motion == 0xffffu) {
+            if (movesync_log_enabled())
+                LOG("[movesync] CLEAR_SUPPRESSED slot=%u seq=%u: preserve the current visual animation\\n",
+                    slot, s.seq);
+            pthread_mutex_unlock(&g_lock);
+            return;
+        }
         if (s.motion > 0xffffu || !finite_float(s.frame) || !finite_float(s.rate) ||
             s.frame < -1.0f || s.frame > 100000.0f || s.rate < -8.0f || s.rate > 8.0f) {
             pthread_mutex_unlock(&g_lock);
@@ -415,29 +423,37 @@ static void motion_observe_original(Cpu *c) {
          frame >= -1.0f && frame <= 100000.0f && rate >= -8.0f && rate <= 8.0f))) {
         pthread_mutex_lock(&g_lock);
         if (slot == me && g_has_mods) {
-            MotionState s = {0};
-            s.valid = true;
-            s.seq = ++g_local_seq;
-            if (!s.seq) s.seq = ++g_local_seq;
-            s.act_st = LD16(pl + PL_ACT_ST);
-            s.act_no = LD16(pl + PL_ACT_NO);
-            s.motion = motion;
-            s.frame = frame;
-            s.rate = rate;
-            bool rate_normalized = motion != 0xffffu &&
-                                   s.rate > -0.001f && s.rate < 0.001f;
-            if (rate_normalized) s.rate = 1.0f;
-            g_local = s;
-            g_local_changed_at = now;
-            bool overflow = motion_queue_push(&g_outgoing, &s);
-            if (movesync_log_enabled()) {
-                LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
-                    slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
-                if (rate_normalized)
-                    LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\n",
-                        motion);
-                if (overflow)
-                    LOG("[movesync] TX_QUEUE_OVERFLOW: oldest local visual event dropped\n");
+            if (motion == 0xffffu) {
+                // Do not transmit clear/reset calls: they can stop the custom
+                // animation immediately after we have started it on the remote hunter.
+                g_local.valid = false;
+                g_local_changed_at = 0;
+                if (movesync_log_enabled())
+                    LOG("[movesync] CLEAR_SUPPRESSED local: stop retransmitting, keep the previous remote visual motion\\n");
+            } else {
+                MotionState s = {0};
+                s.valid = true;
+                s.seq = ++g_local_seq;
+                if (!s.seq) s.seq = ++g_local_seq;
+                s.act_st = LD16(pl + PL_ACT_ST);
+                s.act_no = LD16(pl + PL_ACT_NO);
+                s.motion = motion;
+                s.frame = frame;
+                s.rate = rate;
+                bool rate_normalized = s.rate > -0.001f && s.rate < 0.001f;
+                if (rate_normalized) s.rate = 1.0f;
+                g_local = s;
+                g_local_changed_at = now;
+                bool overflow = motion_queue_push(&g_outgoing, &s);
+                if (movesync_log_enabled()) {
+                    LOG("[movesync] local slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\\n",
+                        slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+                    if (rate_normalized)
+                        LOG("[movesync] RATE_NORMALIZED motion=%u: zero -> 1.000 for remote visual playback\\n",
+                            motion);
+                    if (overflow)
+                        LOG("[movesync] TX_QUEUE_OVERFLOW: oldest local visual event dropped\\n");
+                }
             }
         }
         pthread_mutex_unlock(&g_lock);
