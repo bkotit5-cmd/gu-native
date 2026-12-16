@@ -407,6 +407,24 @@ static bool apply_motion(Cpu *c, uint32_t pl, const MotionState *s) {
     return true;
 }
 
+// Narrow visual-only adapter for the Rise-like drinking animation observed in MHGU 1.4.0.
+// The mod uses action 1/85 (then 1/87) and motions 2243-2245. The remote
+// hunter can remain in vanilla item-use action 1/0 because action numbers are
+// not reproduced by the normal LDN action channel. Only matching-fingerprint
+// peers can reach this path; no gameplay action or hit data is changed.
+static bool allow_drink_motion_action_bridge(const MotionState *s,
+                                             uint16_t remote_act_st,
+                                             uint16_t remote_act_no) {
+    if (!s || s->act_st != 1 || remote_act_st != 1) return false;
+
+    bool sender_drinking = s->act_no == 85 || s->act_no == 87;
+    bool receiver_drinking_context =
+        remote_act_no == 0 || remote_act_no == 85 || remote_act_no == 87;
+    bool drink_motion = s->motion == 0xffffu ||
+                        (s->motion >= 2243u && s->motion <= 2245u);
+    return sender_drinking && receiver_drinking_context && drink_motion;
+}
+
 void movesync_tick(Cpu *c) {
     if (!__atomic_load_n(&g_initialized, __ATOMIC_ACQUIRE) || !c) return;
 
@@ -536,7 +554,10 @@ void movesync_tick(Cpu *c) {
         }
         uint16_t remote_act_st = LD16(pl + PL_ACT_ST);
         uint16_t remote_act_no = LD16(pl + PL_ACT_NO);
-        if (remote_act_st != s.act_st || remote_act_no != s.act_no) {
+        bool action_matches = remote_act_st == s.act_st && remote_act_no == s.act_no;
+        bool drink_bridge = !action_matches &&
+                            allow_drink_motion_action_bridge(&s, remote_act_st, remote_act_no);
+        if (!action_matches && !drink_bridge) {
             if (movesync_log_enabled() &&
                 (g_wait_logged_seq[slot] != s.seq || g_wait_logged_reason[slot] != WAIT_REMOTE_ACTION)) {
                 LOG("[movesync] WAIT slot=%d seq=%u: remote action=%u/%u, sender action=%u/%u\n",
@@ -565,8 +586,13 @@ void movesync_tick(Cpu *c) {
             continue;  // the matching mod already played this remote motion
         }
         if (apply_motion(c, pl, &s)) {
-            if (movesync_log_enabled()) LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
-                           slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+            if (movesync_log_enabled()) {
+                LOG("[movesync] APPLY slot=%d act=%u/%u motion=%u frame=%.2f rate=%.3f seq=%u\n",
+                    slot, s.act_st, s.act_no, s.motion, s.frame, s.rate, s.seq);
+                if (drink_bridge)
+                    LOG("[movesync] BRIDGE_APPLY slot=%d: matched-fingerprint drinking motion=%u across action %u/%u -> %u/%u\n",
+                        slot, s.motion, s.act_st, s.act_no, remote_act_st, remote_act_no);
+            }
             pthread_mutex_lock(&g_lock);
             if (g_pending[slot].valid && g_pending[slot].seq == s.seq) {
                 g_last_applied[slot] = s.seq;
