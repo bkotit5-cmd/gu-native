@@ -590,7 +590,7 @@ void movesync_tick(Cpu *c) {
            now - queued_outgoing.received_at > MOTION_PENDING_NS) {
         motion_queue_pop_if_seq(&g_outgoing, queued_outgoing.seq);
         if (movesync_log_enabled())
-            LOG("[movesync] drop stale local queued motion seq=%u before peer playback\\n",
+            LOG("[movesync] drop stale local queued motion seq=%u before peer playback\n",
                 queued_outgoing.seq);
     }
     if (have_peer)
