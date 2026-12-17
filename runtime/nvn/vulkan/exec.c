@@ -4555,8 +4555,26 @@ static struct { uint64_t key; Prog *prog; } prog_tab[PROG_TAB];
 
 static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (!(np->stage_mask & 1) || !(np->stage_mask & 2)) return NULL;
+
+    // Most scenes issue runs of draws with the same program and shader variant.
+    // Keep the immediately previous lookup so those draws avoid re-hashing and probing prog_tab.
+    static struct {
+        NvnProgram *np;
+        uint64_t code[2];
+        ShaderKey vkey;
+        uint8_t rt_kind[8], alpha_func, alpha_coverage;
+        Prog *prog;
+    } last;
+    uint64_t code0 = np->stages[0].code_addr, code1 = np->stages[1].code_addr;
+    if (last.prog && last.np == np && last.code[0] == code0 && last.code[1] == code1 &&
+        !memcmp(&last.vkey, vkey, sizeof *vkey) &&
+        !memcmp(last.rt_kind, fkey->rt_kind, sizeof last.rt_kind) &&
+        last.alpha_func == fkey->alpha_func && last.alpha_coverage == fkey->alpha_coverage)
+        return last.prog;
+
     uint64_t h = 0xcbf29ce484222325ull;
-    for (int i = 0; i < 2; i++) h = hash_words(h, &np->stages[i].code_addr, 8);
+    h = hash_words(h, &code0, 8);
+    h = hash_words(h, &code1, 8);
     h = hash_words(h, vkey, sizeof *vkey);
     h = hash_words(h, fkey->rt_kind, sizeof fkey->rt_kind);
     h = hash_words(h, &fkey->alpha_func, 1);
@@ -4564,7 +4582,15 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     if (!h) h = 1;
     uint32_t slot = (uint32_t)(h ^ (h >> 31)) & (PROG_TAB - 1);
     while (prog_tab[slot].key && prog_tab[slot].key != h) slot = (slot + 1) & (PROG_TAB - 1);
-    if (prog_tab[slot].key) return prog_tab[slot].prog;
+    if (prog_tab[slot].key) {
+        last.np = np;
+        last.code[0] = code0, last.code[1] = code1;
+        last.vkey = *vkey;
+        memcpy(last.rt_kind, fkey->rt_kind, sizeof last.rt_kind);
+        last.alpha_func = fkey->alpha_func, last.alpha_coverage = fkey->alpha_coverage;
+        last.prog = prog_tab[slot].prog;
+        return last.prog;
+    }
     progcache_init();
     uint64_t code[2], cmax[2], chash[2] = {0, 0}, ck = 0;
     for (int i = 0; i < 2; i++) {
@@ -4585,6 +4611,12 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
             prog_tab[slot].prog = q;
             stat_prog_cached++;
             prog_want(q);
+            last.np = np;
+            last.code[0] = code0, last.code[1] = code1;
+            last.vkey = *vkey;
+            memcpy(last.rt_kind, fkey->rt_kind, sizeof last.rt_kind);
+            last.alpha_func = fkey->alpha_func, last.alpha_coverage = fkey->alpha_coverage;
+            last.prog = q;
             return q;
         }
     }
@@ -4601,6 +4633,12 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     p->t_req = plat_now_ns();
     if (HITCH_ON) hitch_add(HC_PROG_NEW, 0, 0);
     run_translate(translate_program, p);
+    last.np = np;
+    last.code[0] = code0, last.code[1] = code1;
+    last.vkey = *vkey;
+    memcpy(last.rt_kind, fkey->rt_kind, sizeof last.rt_kind);
+    last.alpha_func = fkey->alpha_func, last.alpha_coverage = fkey->alpha_coverage;
+    last.prog = p;
     return p;
 }
 
