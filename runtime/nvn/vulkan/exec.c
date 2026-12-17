@@ -688,7 +688,7 @@ void renderer_wait_seq(uint64_t seq) {
 static VkDescriptorSet alloc_set_from_sub(Sub *s, VkDescriptorSetLayout layout) {
     for (;;) {
         if (s->cur_pool == s->npools) {
-            if (s->npools == 32) FATAL("descriptor pools exhausted\\n");
+            if (s->npools == 32) FATAL("descriptor pools exhausted\n");
             VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16384}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048},
                                             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
                                             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 512}, {VK_DESCRIPTOR_TYPE_SAMPLER, 512},
