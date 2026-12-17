@@ -195,6 +195,7 @@ typedef struct {
     uint64_t seq;
     VkDescriptorPool pools[32];
     int npools, cur_pool;
+    VkDescriptorPool reshade_pool;  // persistent until the submission-ring slot is torn down
     ReusedDescriptorSet reused_sets[REUSED_DESCRIPTOR_SETS];
 } Sub;
 static Sub subs[SUBS];
@@ -711,11 +712,42 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
     return alloc_set_from_sub(sub(), layout);
 }
 
+/* ReShade owns a bounded descriptor pool per submission-ring slot. Unlike the
+ * transient game pools, this pool survives slot reuse; sub() waits for the slot's
+ * prior fence before a cached set is updated. The pool holds the maximum 128 passes
+ * times the runtime's 96 bindings per set. */
+static VkDescriptorSet alloc_reshade_set_from_sub(Sub *s, VkDescriptorSetLayout layout) {
+    if (!s->reshade_pool) {
+        VkDescriptorPoolSize sizes[] = {
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 128 * 96},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128 * 96}
+        };
+        VkDescriptorPoolCreateInfo ci = {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+            .maxSets = REUSED_DESCRIPTOR_SETS,
+            .poolSizeCount = sizeof(sizes) / sizeof(sizes[0]),
+            .pPoolSizes = sizes
+        };
+        if (vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->reshade_pool) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+    }
+
+    VkDescriptorSetAllocateInfo ai = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = s->reshade_pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout
+    };
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    return vkAllocateDescriptorSets(g_vk.dev, &ai, &set) == VK_SUCCESS ? set : VK_NULL_HANDLE;
+}
+
 /* ReShade uses stable per-pass descriptor layouts and bindings. Cache one set per
- * pass/set slot in each submission-ring slot. The pool is reset only after that
- * slot's fence has completed, so updating a cached set cannot race an in-flight
- * submission. If the same pass is executed twice in one submission, allocate a
- * one-shot set instead: the first recorded draw may still reference its set. */
+ * pass/set slot in each submission-ring slot. If the same pass is executed twice
+ * in one submission, allocate a one-shot set so an earlier recorded draw keeps
+ * its descriptor contents until that submission completes. */
 VkDescriptorSet vk_alloc_set_reuse(const void *owner, uint32_t slot, VkDescriptorSetLayout layout) {
     Sub *s = sub();
     if (!owner) return alloc_set_from_sub(s, layout);
@@ -726,17 +758,32 @@ VkDescriptorSet vk_alloc_set_reuse(const void *owner, uint32_t slot, VkDescripto
         if (entry->owner == owner && entry->slot == slot) {
             if (entry->seq == s->seq)
                 return alloc_set_from_sub(s, layout);
-            VkDescriptorSet set = alloc_set_from_sub(s, layout);
-            *entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
-            return set;
+            if (entry->layout == layout) {
+                entry->seq = s->seq;
+                return entry->set;
+            }
+
+            /* This slot's prior submission has completed. Replace a stale layout safely. */
+            if (entry->set && s->reshade_pool)
+                (void)vkFreeDescriptorSets(g_vk.dev, s->reshade_pool, 1, &entry->set);
+            *entry = (ReusedDescriptorSet){0};
+            VkDescriptorSet set = alloc_reshade_set_from_sub(s, layout);
+            if (set) {
+                *entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
+                return set;
+            }
+            return alloc_set_from_sub(s, layout);
         }
         if (!entry->owner && !free_entry) free_entry = entry;
     }
 
-    VkDescriptorSet set = alloc_set_from_sub(s, layout);
-    if (free_entry)
-        *free_entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
-    return set;
+    VkDescriptorSet set = alloc_reshade_set_from_sub(s, layout);
+    if (set) {
+        if (free_entry)
+            *free_entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
+        return set;
+    }
+    return alloc_set_from_sub(s, layout);
 }
 
 // ================================================================== transient memory ring
