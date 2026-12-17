@@ -10692,6 +10692,21 @@ void backend_execute(uint64_t handle) {
             pm_start = now;
             pm_last_frame = current_frame;
             pm_last_image_bytes = stat_img_bytes;
+            // Start a clean observation window when the toggle is enabled again.
+            pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
+            pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
+            pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
+            pm_jobs = pm_job_ns = pm_job_max = 0;
+            atomic_exchange_explicit(&stat_pm_gpu_ns, 0, memory_order_relaxed);
+            atomic_exchange_explicit(&stat_pm_gpu_max, 0, memory_order_relaxed);
+            atomic_exchange_explicit(&stat_pm_gpu_samples, 0, memory_order_relaxed);
+            atomic_exchange_explicit(&stat_pm_gpu_dropped, 0, memory_order_relaxed);
+            atomic_exchange_explicit(&stat_pm_oom_retries, 0, memory_order_relaxed);
+            for (int i = 0; i < 3; i++) {
+                atomic_exchange(&stat_job_n[i], 0);
+                atomic_exchange(&stat_job_ns[i], 0);
+                atomic_exchange(&stat_job_max[i], 0);
+            }
         } else {
             pm_frames += current_frame - pm_last_frame;
             pm_last_frame = current_frame;
