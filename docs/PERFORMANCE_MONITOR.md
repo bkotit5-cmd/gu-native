@@ -6,9 +6,12 @@ When enabled with Detailed Log off:
 - The Vulkan execution thread samples frame intervals and renderer counters in short internal windows.
 - One `[perf-monitor] 30s` line is written every 30 seconds with FPS, frame-time percentiles, renderer CPU time, CPU-side GPU wait time, upload time, draw/pass counts, shader/pipeline builds, vertex-cache traffic, and copied image data. GPU wait is time the CPU spends waiting for a submission/fence; it is not the GPU's execution duration.
 - Android records busiest-thread CPU work in a separate 30-second summary.
-- Android thermal status/headroom, battery temperature, and readable CPU/GPU clocks are sampled once per minute on the existing low-priority performance worker.
+- Android thermal status/headroom, battery temperature, and readable CPU/GPU clocks are sampled on the existing low-priority performance worker.
+- While enabled, Android keeps a 30-second history sample containing average/min/max FPS, average frame time, peak frame gap, battery temperature, Android thermal status/headroom, and app resident RAM. Open **System > Thermal history** to view trend sparklines and the eight most recent samples. The in-memory ring holds up to 120 samples (about 60 minutes) and resets when the app process restarts.
 
 When Detailed Log is on, its richer renderer diagnostics take precedence and the compact `[perf-monitor]` renderer summary is suppressed. Performance Monitor does not enable per-frame `[hitch]` tracing, per-texture diagnostics, mod/plugin profiling, or Detailed Log event tracing.
+
+The history's temperature is the **battery sensor**, not a direct SoC temperature. Android thermal status and headroom are indicators of thermal pressure; they do not prove that a CPU or GPU clock was throttled. If a device denies access to a sensor or memory value, that sample is shown as unavailable.
 
 The setting is saved in `mhgurecomp.ini` as:
 

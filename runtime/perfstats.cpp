@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 
@@ -204,7 +205,7 @@ extern "C" void perfstats_poll(void) {
     static bool failed;
     static jclass cls;
     static jmethodID m_temp, m_status, m_headroom;
-    if (failed || !config_live_show_stats()) return;
+    if (failed || (!config_live_show_stats() && !config_live_performance_monitor())) return;
     uint64_t now = SDL_GetTicksNS();
     if (last && now - last < 2000000000ull) return;
     last = now;
@@ -258,8 +259,85 @@ extern "C" volatile uint64_t g_framegen_presents;  // (nvn/vulkan/framegen.c: th
 // frame, the overlay built or its copy drawn again (runtime/overlay.cpp, MHGU_PERF_OVERLAY_REUSE)
 static uint64_t m_last, m_win_t0, m_win_n0, m_sec_t0, m_win_g0;
 static float m_fps = -1, m_avg_ms, m_worst_cur, m_worst_ms, m_shown;
+
+#ifdef __ANDROID__
+static PerfHistorySample g_history[PERF_HISTORY_MAX];
+static unsigned g_history_next, g_history_count;
+static uint64_t g_history_start_ns, g_history_last_sample_ns;
+static double g_history_fps_sum, g_history_frame_sum;
+static float g_history_fps_min = FLT_MAX, g_history_fps_max, g_history_frame_peak, g_history_worst_peak;
+static unsigned g_history_windows;
+
+static uint32_t app_rss_mb(void) {
+    FILE *f = fopen("/proc/self/status", "r");
+    if (!f) return 0;
+    char line[128];
+    uint32_t mb = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "VmRSS:", 6)) continue;
+        char *end = nullptr;
+        unsigned long kb = strtoul(line + 6, &end, 10);
+        if (end != line + 6) mb = (uint32_t)((kb + 512) / 1024);
+        break;
+    }
+    fclose(f);
+    return mb;
+}
+
+static void history_window_clear(void) {
+    g_history_fps_sum = g_history_frame_sum = 0;
+    g_history_fps_min = FLT_MAX;
+    g_history_fps_max = g_history_frame_peak = g_history_worst_peak = 0;
+    g_history_windows = 0;
+}
+
+static void history_append(uint64_t now) {
+    PerfHistorySample sample{};
+    sample.elapsed_seconds = (uint32_t)((now - g_history_start_ns) / 1000000000ull);
+    sample.fps_average = g_history_windows ? (float)(g_history_fps_sum / g_history_windows) : -1.0f;
+    sample.fps_min = g_history_windows ? g_history_fps_min : -1.0f;
+    sample.fps_max = g_history_windows ? g_history_fps_max : -1.0f;
+    sample.frame_ms_average = g_history_windows ? (float)(g_history_frame_sum / g_history_windows) : 0.0f;
+    sample.frame_ms_peak = g_history_frame_peak;
+    sample.worst_frame_ms = g_history_worst_peak;
+    sample.battery_temp_tenths = g_temp.load(std::memory_order_relaxed);
+    sample.thermal_status = g_thermal.load(std::memory_order_relaxed);
+    sample.thermal_headroom = g_headroom.load(std::memory_order_relaxed);
+    sample.app_ram_mb = app_rss_mb();
+    g_history[g_history_next] = sample;
+    g_history_next = (g_history_next + 1) % PERF_HISTORY_MAX;
+    if (g_history_count < PERF_HISTORY_MAX) g_history_count++;
+    history_window_clear();
+}
+#endif
+
+extern "C" bool perfstats_history_active(void) {
+#ifdef __ANDROID__
+    return config_live_performance_monitor() != 0;
+#else
+    return false;
+#endif
+}
+
+extern "C" int perfstats_history_copy(PerfHistorySample *out, int capacity) {
+#ifdef __ANDROID__
+    if (!out || capacity <= 0) return 0;
+    int count = (int)std::min<unsigned>(g_history_count, (unsigned)capacity);
+    unsigned first = (g_history_next + PERF_HISTORY_MAX - g_history_count) % PERF_HISTORY_MAX;
+    unsigned skip = g_history_count - (unsigned)count;
+    for (int i = 0; i < count; i++)
+        out[i] = g_history[(first + skip + (unsigned)i) % PERF_HISTORY_MAX];
+    return count;
+#else
+    (void)out;
+    (void)capacity;
+    return 0;
+#endif
+}
+
 extern "C" void perfstats_tick(void) {
     uint64_t now = SDL_GetTicksNS(), n = g_present_count, gn = g_framegen_presents;
+    bool window_updated = false;
     if (!m_last || now - m_last > 5000000000ull) {  // (first shown, or after a long gap: hidden meanwhile, the app paused;
                                                     // a stall of a second or more still shows)
         m_win_t0 = m_sec_t0 = now, m_win_n0 = n, m_win_g0 = gn;
@@ -272,10 +350,33 @@ extern "C" void perfstats_tick(void) {
             m_shown = gn > m_win_g0 ? (float)((n - m_win_n0 + gn - m_win_g0) / s) : 0;  // (frame generation: the frames shown)
             m_avg_ms = n > m_win_n0 ? (float)(s * 1e3 / (double)(n - m_win_n0)) : 0;
             m_win_t0 = now, m_win_n0 = n, m_win_g0 = gn;
+            window_updated = true;
         }
         if (now - m_sec_t0 >= 1000000000ull) m_worst_ms = m_worst_cur, m_worst_cur = 0, m_sec_t0 = now;
     }
     m_last = now;
+#ifdef __ANDROID__
+    if (!config_live_performance_monitor()) {
+        g_history_last_sample_ns = 0;
+        history_window_clear();
+        return;
+    }
+    if (!g_history_start_ns) g_history_start_ns = now;
+    if (!g_history_last_sample_ns) g_history_last_sample_ns = now;
+    g_history_worst_peak = std::max(g_history_worst_peak, std::max(m_worst_ms, m_worst_cur));
+    if (window_updated && m_fps >= 0 && m_avg_ms > 0) {
+        g_history_fps_sum += m_fps;
+        g_history_frame_sum += m_avg_ms;
+        g_history_fps_min = std::min(g_history_fps_min, m_fps);
+        g_history_fps_max = std::max(g_history_fps_max, m_fps);
+        g_history_frame_peak = std::max(g_history_frame_peak, m_avg_ms);
+        g_history_windows++;
+    }
+    if (now - g_history_last_sample_ns >= 30000000000ull) {
+        history_append(now);
+        g_history_last_sample_ns = now;
+    }
+#endif
 }
 
 namespace {

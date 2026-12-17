@@ -27,6 +27,7 @@
 #include "textinput.h"
 #include "touch.h"
 #include "verify.h"
+#include "perfstats.h"
 #include "imgui_internal.h"
 #ifndef MHGU_VERSION
 #define MHGU_VERSION ""  // (the build gives it: native/CMakeLists.txt)
@@ -37,6 +38,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cfloat>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -1019,7 +1021,6 @@ bool equal(const Config &a, const Config &b) {
     SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
     SAME(detailed_log);
     SAME(performance_monitor);
-    SAME(partsync_log);
     SAME(village_in_hub);
     SAME(ps1_filter);
     SAME(reshade_hud_protect);
@@ -3891,6 +3892,9 @@ MENU_PAGE("mods/dlc", "DLC and event quests", "mods", 30);  // (1.0: the qol gro
 MENU_PAGE("mods/forge", "Forge", "mods", 40);               // (1.0: the mods group's, S44)
 MENU_PAGE("mods/textures", "Texture packs", "mods", 50);    // (1.0: S26)
 MENU_PAGE("system/menu", "This menu", "system", 20);
+#ifdef __ANDROID__
+MENU_PAGE("system/thermal", "Thermal history", "system", 25);
+#endif
 MENU_PAGE("system/game", "Your game", "system", 30);
 MENU_PAGE("system/code", "Game code", "system", 40);  // (1.0: the build group's, S46)
 
@@ -5190,10 +5194,126 @@ void rows_system_game_10(std::vector<Row> &r) {
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
     add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
     r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. With Detailed Log off, it writes a summary every 30 seconds and thermal data every 60 seconds. When Detailed Log is on, its richer renderer diagnostics take precedence. It does not enable per-frame hitch tracing.");
-    add_bool(r, "log.partsync", "PartSync log", &s.draft.partsync_log, ini("PartSyncLog"));
-    r.back().help = tr("Records PartSync send, receive, apply and packet-drop events for large-monster part breaks. Detailed Log also includes these events. No per-frame output.");
 }
+
 MENU_ENTRY("system/game", 10, rows_system_game_10);
+
+#ifdef __ANDROID__
+static std::string thermal_history_sparkline(const PerfHistorySample *samples, int count,
+                                              const std::function<float(const PerfHistorySample &)> &value,
+                                              float low, float high) {
+    static const char *const bars[] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+    std::string result;
+    int first = std::max(0, count - 16);
+    for (int i = first; i < count; i++) {
+        float v = value(samples[i]);
+        if (!std::isfinite(v)) {
+            result += "·";
+            continue;
+        }
+        float t = high > low ? std::clamp((v - low) / (high - low), 0.0f, 1.0f) : .5f;
+        int level = std::clamp((int)std::lround(t * 7.0f), 0, 7);
+        result += bars[level];
+    }
+    return result.empty() ? "--" : result;
+}
+
+static const char *thermal_status_name(int status) {
+    static const char *const names[] = {"none", "light", "moderate", "severe", "critical", "emergency", "shutdown"};
+    return status >= 0 && status <= 6 ? names[status] : "unknown";
+}
+
+void rows_system_thermal_10(std::vector<Row> &r) {
+    PerfHistorySample samples[PERF_HISTORY_MAX]{};
+    int count = perfstats_history_copy(samples, PERF_HISTORY_MAX);
+    if (!count) {
+        note(r, "thermal.empty", tr("No session history yet. Enable Performance monitor in System > Your game and keep the game running for at least 30 seconds."));
+        note(r, "thermal.interval", tr("Samples are collected every 30 seconds. Up to 60 minutes are kept for this app session."));
+        return;
+    }
+
+    float min_temp = FLT_MAX, max_temp = -FLT_MAX, min_fps = FLT_MAX, max_fps = -FLT_MAX;
+    float max_frame = 0;
+    uint32_t max_ram = 0;
+    int pressure = 0;
+    for (int i = 0; i < count; i++) {
+        const PerfHistorySample &sample = samples[i];
+        if (sample.battery_temp_tenths != INT32_MIN) {
+            float t = sample.battery_temp_tenths / 10.0f;
+            min_temp = std::min(min_temp, t);
+            max_temp = std::max(max_temp, t);
+        }
+        if (sample.fps_average >= 0) {
+            min_fps = std::min(min_fps, sample.fps_min >= 0 ? sample.fps_min : sample.fps_average);
+            max_fps = std::max(max_fps, sample.fps_max >= 0 ? sample.fps_max : sample.fps_average);
+        }
+        max_frame = std::max(max_frame, std::max(sample.frame_ms_peak, sample.worst_frame_ms));
+        max_ram = std::max(max_ram, sample.app_ram_mb);
+        if (sample.thermal_status >= 2 ||
+            (std::isfinite(sample.thermal_headroom) && sample.thermal_headroom >= .85f))
+            pressure++;
+    }
+
+    const PerfHistorySample &last = samples[count - 1];
+    char line[256];
+    snprintf(line, sizeof line, "Session %u:%02u · %d samples · 30-second interval",
+             last.elapsed_seconds / 60, last.elapsed_seconds % 60, count);
+    header(r, "thermal.session", tr("Session"));
+    note(r, "thermal.duration", line);
+
+    header(r, "thermal.trends", tr("History"));
+    auto temp_value = [](const PerfHistorySample &sample) {
+        return sample.battery_temp_tenths == INT32_MIN ? NAN : sample.battery_temp_tenths / 10.0f;
+    };
+    auto fps_value = [](const PerfHistorySample &sample) { return sample.fps_average; };
+    auto frame_value = [](const PerfHistorySample &sample) {
+        return sample.frame_ms_average > 0 ? sample.frame_ms_average : NAN;
+    };
+    auto ram_value = [](const PerfHistorySample &sample) {
+        return sample.app_ram_mb ? (float)sample.app_ram_mb : NAN;
+    };
+    auto status_value = [](const PerfHistorySample &sample) {
+        return sample.thermal_status >= 0 ? (float)sample.thermal_status : NAN;
+    };
+
+    std::string temp_line = "Battery °C  " + thermal_history_sparkline(samples, count, temp_value, 30, 50);
+    if (min_temp < FLT_MAX) temp_line += fmt("   %.1f–%.1f", min_temp, max_temp);
+    note(r, "thermal.temp", temp_line);
+    std::string fps_line = "Average FPS  " + thermal_history_sparkline(samples, count, fps_value, 0, 120);
+    if (min_fps < FLT_MAX) fps_line += fmt("   %.0f–%.0f", min_fps, max_fps);
+    note(r, "thermal.fps", fps_line);
+    std::string frame_line = "Frame ms  " + thermal_history_sparkline(samples, count, frame_value, 0, 50);
+    if (max_frame > 0) frame_line += fmt("   %.1f peak", max_frame);
+    note(r, "thermal.frame", frame_line);
+    std::string ram_line = "App RAM MB  " + thermal_history_sparkline(samples, count, ram_value, 0, 8192);
+    if (max_ram) ram_line += fmt("   %u peak", max_ram);
+    note(r, "thermal.ram", ram_line);
+    note(r, "thermal.status", "Thermal status  " + thermal_history_sparkline(samples, count, status_value, 0, 6) +
+                              "   elevated " + std::to_string(pressure) + "/" + std::to_string(count));
+
+    header(r, "thermal.recent", tr("Recent samples"));
+    for (int i = count - 1, shown = 0; i >= 0 && shown < 8; i--, shown++) {
+        const PerfHistorySample &sample = samples[i];
+        char temp[24], fps[24], frame[24], ram[24], headroom[24];
+        if (sample.battery_temp_tenths == INT32_MIN) snprintf(temp, sizeof temp, "? °C");
+        else snprintf(temp, sizeof temp, "%.1f °C", sample.battery_temp_tenths / 10.0f);
+        if (sample.fps_average < 0) snprintf(fps, sizeof fps, "? FPS");
+        else snprintf(fps, sizeof fps, "%.0f FPS", sample.fps_average);
+        if (sample.frame_ms_average <= 0) snprintf(frame, sizeof frame, "? ms");
+        else snprintf(frame, sizeof frame, "%.1f ms", sample.frame_ms_average);
+        if (!sample.app_ram_mb) snprintf(ram, sizeof ram, "? RAM");
+        else snprintf(ram, sizeof ram, "%.1f GB", sample.app_ram_mb / 1024.0f);
+        if (std::isfinite(sample.thermal_headroom)) snprintf(headroom, sizeof headroom, " · H%.2f", sample.thermal_headroom);
+        else headroom[0] = 0;
+        snprintf(line, sizeof line, "T+%u:%02u · %s · %s · %s · %s · %s%s",
+                 sample.elapsed_seconds / 60, sample.elapsed_seconds % 60, temp, fps, frame, ram,
+                 thermal_status_name(sample.thermal_status), headroom);
+        note(r, "thermal.sample." + std::to_string(i), line);
+    }
+    note(r, "thermal.note", tr("Battery temperature is not the SoC temperature. Android thermal status and headroom indicate thermal pressure; they do not prove that the CPU or GPU was throttled."));
+}
+MENU_ENTRY("system/thermal", 10, rows_system_thermal_10);
+#endif
 
 // ---- Credits & Licenses: who made it, where the official one is, the licences and the legal notice: shown, as in the
 // MH4U port, not in a help

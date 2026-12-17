@@ -999,7 +999,8 @@ static void frame_once(void *cpu) {
     ImGuiIO &io = ImGui::GetIO();
     bool touch = touch_drawn();  // (hidden, the settings button still shows)
     bool stats = perfstats_visible();  // ([Performance] ShowStats: runtime/perfstats.cpp)
-    if (stats) perfstats_tick();  // (every frame, built or its copy drawn again: the longest gap is between the game's frames)
+    bool thermal_history = perfstats_history_active();  // Android: collect session history without requiring the FPS plate
+    if (stats || thermal_history) perfstats_tick();
     bool fading = settings_panel_fading();  // (the settings menu closed a moment ago: fading out, taking no input)
     if (!open && !free_render && !notice && !plate && !chat && !chat_over && !touch && !stats && !credits && !fading) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);

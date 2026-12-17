@@ -847,10 +847,6 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "PerformanceMonitor = Off\n"
     "\n"
-    "; Extra multiplayer monster part-break synchronization diagnostics; DetailedLog also includes these events.\n"
-    "; Default: Off\n"
-    "PartSyncLog = Off\n"
-    "\n"
 
     "; Android: at most once a day, the app asks GitHub for the latest release of khorne-hub/gu-native (nothing else is\n"
     "; sent) and says so at the next start when there is a newer version. It never downloads or installs anything.\n"
@@ -1197,7 +1193,6 @@ const ConfigSetting g_settings[] = {
     {"Application", "Updates", SET_CHOICE, F(updates), 0, 0, 0, "Off|never|0,On|ask|auto|automatic|1", NULL, false, ERR_UPDATES},
     ON_OFF("Application", "DetailedLog", detailed_log, false),
     ON_OFF("Application", "PerformanceMonitor", performance_monitor, false),
-    ON_OFF("Application", "PartSyncLog", partsync_log, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
     ON_OFF("Application", "MenuHintSeen", menu_hint_seen, false),
 #endif

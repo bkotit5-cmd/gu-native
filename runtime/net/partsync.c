@@ -48,7 +48,7 @@ typedef struct {
     uint16_t pack[N_PARTS + N_SEVER];  // as netEmAction: dmPack[8] and spPack[2]
 } Msg;
 
-static bool g_off, g_log_override_set, g_log_override;
+static bool g_off, g_log_override;
 static bool g_was_active;
 static uint32_t g_buf;            // guest copy of a pack for VT_PARTS
 static uint16_t g_seq;
@@ -63,13 +63,9 @@ static volatile int g_nin;
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 
-static bool partsync_log_enabled(void) {
-    return g_log_override_set ? g_log_override : config_live_part_sync_log() != 0;
-}
-
 #define PARTSYNC_LOG(...) do { \
     if (diag_detailed_log_enabled()) diag_log_detail(__VA_ARGS__); \
-    else if (partsync_log_enabled()) LOG(__VA_ARGS__); \
+    else if (g_log_override) LOG(__VA_ARGS__); \
 } while (0)
 
 // Like HitSync, PartSync is intentionally limited to the port's native Local Play transport.
@@ -275,7 +271,6 @@ void partsync_init(void) {
     const char *e = getenv("MHGU_NO_PARTSYNC");
     g_off = e && *e && atoi(e);
     e = getenv("MHGU_LOG_PARTSYNC");
-    g_log_override_set = e != NULL;
     g_log_override = e && *e && atoi(e);
 
     if (g_off) {

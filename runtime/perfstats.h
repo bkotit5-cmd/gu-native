@@ -2,13 +2,26 @@
 // its temperature (on a PC, the GPU's; Full: lines on the GPU and the CPU), in a small plate at the top of the screen
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
+
+enum { PERF_HISTORY_MAX = 120 };
+typedef struct {
+    uint32_t elapsed_seconds;
+    float fps_average, fps_min, fps_max;
+    float frame_ms_average, frame_ms_peak, worst_frame_ms;
+    int32_t battery_temp_tenths;
+    int32_t thermal_status;
+    float thermal_headroom;
+    uint32_t app_ram_mb;
+} PerfHistorySample;
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-void perfstats_poll(void);              // host main thread, each loop pass (runtime/ui.c): the phone's temperature, every 2 s
-                                        // at most; a PC: its sampler told the level (runtime/platform/win_stats.c)
+void perfstats_poll(void);              // host main thread: the phone's temperature, every 2 s while stats or monitoring is on
+bool perfstats_history_active(void);    // Android Performance Monitor is on: sample in perfstats_tick even without the FPS plate
+int perfstats_history_copy(PerfHistorySample *out, int capacity); // oldest to newest; Android's current app session
 bool perfstats_visible(void);           // game thread (runtime/overlay.cpp): it is to be drawn this frame
 void perfstats_tick(void);             // game thread, every frame it shows (the overlay built or its copy drawn again): the measures
 void perfstats_draw(float w, float h);  // game thread, inside the overlay's ImGui frame (display size in pixels)

@@ -232,7 +232,6 @@ typedef struct {
     int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
     int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
     int part_sync;            // [Multiplayer] PartSync: immediate large-monster part-break synchronization
-    int partsync_log;         // [Application] PartSyncLog: opt-in PartSync event diagnostics
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -434,7 +433,6 @@ void config_live_ldn(char *server, size_t server_size, char *key, size_t key_siz
 int config_live_online_notice(void);  // [Multiplayer] OnlineNoticeShown
 int config_live_lag_compensation(void);  // [Multiplayer] LagCompensation
 int config_live_part_sync(void);          // [Multiplayer] PartSync
-int config_live_part_sync_log(void);      // [Application] PartSyncLog
 int config_live_sharpen_cancel(void);
 int config_live_rewards_no_limit(void);
 int config_live_end_wait(void);
