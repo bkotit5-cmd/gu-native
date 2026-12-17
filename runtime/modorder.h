@@ -56,7 +56,6 @@ typedef struct {
 typedef struct {
     int nmods, nconflicts;
     int files[MODS_MAX];      // files each mod puts over the game's
-    int tex_files[MODS_MAX];  // .tex texture assets in each mod
     ModConflict *conflicts;   // (free()d by modscan_free)
 } ModScan;
 // Compares the mods (their order in `names` doesn't matter). Reads files: run it off the render thread.

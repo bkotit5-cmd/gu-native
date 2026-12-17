@@ -353,11 +353,6 @@ void modscan_run(const char (*names)[128], int n, ModScan *out) {
         int before = it.n;
         if (mods_romfs_of(names[i], root, sizeof root)) walk(&it, i, root, "", 0);
         out->files[i] = it.n - before;
-        for (int j = before; j < it.n; j++) {
-            const char *ext = strrchr(it.v[j].rel, '.');
-            if (ext && !strcmp(ext, ".tex"))
-                out->tex_files[i]++;
-        }
     }
     qsort(it.v, (size_t)it.n, sizeof *it.v, cmp_item);
     int cap = 0;

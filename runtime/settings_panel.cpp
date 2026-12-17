@@ -3890,7 +3890,6 @@ MENU_PAGE("mods/cheats", "Cheats", "mods", 20, {}, [](Row &r) {
 });
 MENU_PAGE("mods/dlc", "DLC and event quests", "mods", 30);  // (1.0: the qol group's, S37)
 MENU_PAGE("mods/forge", "Forge", "mods", 40);               // (1.0: the mods group's, S44)
-MENU_PAGE("mods/textures", "Texture packs", "mods", 50);    // (1.0: S26)
 MENU_PAGE("system/menu", "This menu", "system", 20);
 #ifdef __ANDROID__
 MENU_PAGE("system/thermal", "Thermal history", "system", 25);
@@ -4978,121 +4977,6 @@ MENU_ENTRY("mods/list", 10, rows_mods_list_10, reset_mods_list_10);
 // S44 (the mods group's): Forge's menu, one row on the section's page where Forge ›'s link would be (MENU.md 3.5), shown
 // while a Forge plugin runs
 MENU_ENTRY("mods", 40, forge_menu_row);
-// Texture packs are ordinary RomFS mods. Detect packs by their .tex assets and let this page manage their
-// enabled state and load order without showing unrelated mods.
-void rows_mods_textures_10(std::vector<Row> &r) {
-    if (!mods.scan)
-        start_scan();
-    auto result = mods.scan;
-
-    note(r, "textures.how",
-         tr("Only installed mods containing .tex files appear here. Texture packs share the Mods page's load order; later packs can replace earlier files. Save, then restart."));
-
-#ifdef __ANDROID__
-    action(r, "textures.add", tr("Add a texture pack"), []() { ui_request_import(1); });
-    r.back().help = tr("Choose a texture pack .zip from your phone's storage. It appears here when it contains .tex files. The game restarts to load it.");
-#else
-    action(r, "textures.add", tr("Add a texture pack"), []() {});
-    {
-        Row &row = r.back();
-        row.help = tr("Copies a texture pack's folder or unpacks its .zip into the mods folder. It appears here when it contains .tex files. The game restarts to load it.");
-        Row copy = row;
-        row.menu = true;
-        row.activate = [copy]() {
-            choices(copy, {tr("The pack's folder"), tr("The pack's .zip")}, -1, [](int v) {
-                pc_mod_dialog(v == 1);
-                ui_request_import(1);
-            });
-        };
-    }
-#endif
-
-    if (!result || !result->done) {
-        action(r, "textures.scanning", tr("Checking installed texture packs..."), []() {});
-        return;
-    }
-
-    int found = 0;
-    for (const auto &mod : mods.draft) {
-        auto it = std::find(result->names.begin(), result->names.end(), std::string(mod.name));
-        if (it == result->names.end())
-            continue;
-        int scan_index = (int)(it - result->names.begin());
-        int texture_count = result->scan.tex_files[scan_index];
-        if (texture_count <= 0)
-            continue;
-
-        found++;
-        const std::string name = mod.name;
-        const bool on = mod.on;
-        Row row;
-        row.id = "texture.mod." + name;
-        row.title = name;
-        row.value = fmt("%d textures · %s", texture_count, tr(on ? "On" : "Off"));
-        row.cold = true;
-        row.help = tr("Enable or disable this pack, or change its load order. A later pack wins when two packs replace the same texture.");
-
-        auto set_on = [name](bool v) {
-            int at = mod_index(name);
-            if (at >= 0 && mods.draft[at].on != v) {
-                mods.draft[at].on = v;
-                s.saved_notice = false;
-            }
-        };
-        row.adjust = [set_on](int d) { set_on(d > 0); };
-        Row copy = row;
-        row.menu = true;
-        row.activate = [copy, name, on, set_on]() {
-            auto move = [name](int d) {
-                int at = mod_index(name), to = at + d;
-                if (at >= 0 && to >= 0 && to < (int)mods.draft.size()) {
-                    std::swap(mods.draft[at], mods.draft[to]);
-                    s.saved_notice = false;
-                }
-            };
-            std::vector<std::string> names = {tr(on ? "Turn off" : "Turn on"), tr("Move up"), tr("Move down")};
-#ifndef __ANDROID__
-            names.push_back(tr("Remove"));
-#endif
-            choices(copy, names, -1, [set_on, move, on, name](int v) {
-                if (v == 0)
-                    set_on(!on);
-                else if (v < 3)
-                    move(v == 1 ? -1 : 1);
-#ifndef __ANDROID__
-                else
-                    ask_remove(true, name, "", utf8(name.c_str()));
-#endif
-            });
-        };
-        r.push_back(std::move(row));
-    }
-
-    if (!found) {
-        action(r, "textures.none", tr("No texture packs installed"), []() {});
-        r.back().help = tr("Add a texture pack above. It will appear here when the mod contains .tex files.");
-    }
-    action(r, "textures.rescan", tr("Rescan texture packs"), []() {
-        std::vector<ModEntry> now(MODS_MAX);
-        int n = mods_installed(now.data(), MODS_MAX);
-        std::vector<ModEntry> next;
-        for (const auto &m : mods.draft)
-            for (int i = 0; i < n; ++i)
-                if (!strcmp(now[i].name, m.name)) {
-                    next.push_back(m);
-                    break;
-                }
-        mods.draft = next;
-        for (int i = 0; i < n; ++i)
-            if (mod_index(now[i].name) < 0) {
-                now[i].on = true;
-                mods.draft.push_back(now[i]);
-            }
-        mods.scan.reset();
-        s.saved_notice = false;
-    });
-}
-MENU_ENTRY("mods/textures", 10, rows_mods_textures_10);
 void rows_mods_cheats_10(std::vector<Row> &r) {
     note(r, "cheats.online", tr("Online: only use cheats when everyone in the lobby agrees to it."));
     r.back().warn = true;
