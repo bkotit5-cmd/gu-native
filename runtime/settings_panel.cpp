@@ -75,6 +75,7 @@ enum class Command { None, Save };
 struct Row {
     std::string id, title, value;
     std::string key, help;  // its ini key (config.c g_settings; its help: config_help), or a help text of its own
+    std::string stepper_info;  // secondary readout immediately before the phone's - button
     bool enabled = true, cold = false, action = false, warn = false;
     bool header = false, current = false;  // a section title (not a row to select); the choice a dropdown has now
     bool note = false;                     // (a header) a line of text between the rows: the MH4U port's notes
@@ -2615,8 +2616,9 @@ void scale_row(std::vector<Row> &r) {
         row.value = std::string(en_es("Exact", "Exacta")) + " (" + std::to_string(c.render_w) + "x" + std::to_string(c.render_h) + ")";
     } else {
         row.value = std::to_string(c.render_scale) + "%";
-        if (sw > 0 && c.render_scale < 100)
-            row.value += " (" + std::to_string(sw * c.render_scale / 100 & ~1) + "x" + std::to_string(sh * c.render_scale / 100 & ~1) + ")";
+        if (sw > 0)
+            row.stepper_info = std::to_string(sw * c.render_scale / 100 & ~1) + "x" +
+                               std::to_string(sh * c.render_scale / 100 & ~1);
         row.number = true;
         row.adjust = [](int d) { s.draft.render_scale = std::clamp(s.draft.render_scale + d, RENDER_SCALE_MIN, 100); };
     }
@@ -4716,12 +4718,6 @@ void rows_graphics_advanced_20(std::vector<Row> &r) {  // (an Adreno on a Vulkan
 void reset_graphics_advanced_20() { s.draft.adreno_fix = config_defaults().adreno_fix; }
 bool shown_graphics_advanced_20() { return vk_gpu_adreno_fix_applies(); }
 MENU_ENTRY("graphics/advanced", 20, rows_graphics_advanced_20, reset_graphics_advanced_20, shown_graphics_advanced_20);
-void rows_graphics_advanced_40(std::vector<Row> &r) {
-    add_bool(r, "jit", "Interpreter JIT", &s.draft.jit, ini("JIT"));
-    r.back().help = tr("Android ARM64 only. Runs Forge plugins and code patched by mods as native CPU instructions instead of interpreting them. Turn it off to investigate a compatibility or crash issue. Restart required.");
-}
-void reset_graphics_advanced_40() { s.draft.jit = config_defaults().jit; }
-MENU_ENTRY("graphics/advanced", 40, rows_graphics_advanced_40, reset_graphics_advanced_40);
 void rows_graphics_advanced_60(std::vector<Row> &r) {
     action(r, "gpu.driver", tr("GPU driver"), []() { ui_request_gpu_driver(); });
     r.back().value = *gpu_driver_name() ? gpu_driver_name() : tr("System");
@@ -4742,12 +4738,6 @@ void rows_graphics_advanced_80(std::vector<Row> &r) {
 void reset_graphics_advanced_80() { s.draft.full_textures = config_defaults().full_textures; }
 bool shown_graphics_advanced_80() { return vk_low_memory_device(); }
 MENU_ENTRY("graphics/advanced", 80, rows_graphics_advanced_80, reset_graphics_advanced_80, shown_graphics_advanced_80);
-void rows_graphics_advanced_90(std::vector<Row> &r) {
-    add_bool(r, "bcgpu", "BC texture GPU decoder", &s.draft.bcn_gpu_decode, ini("BCGPUDecode"));
-    r.back().help = tr("Use the Vulkan compute-shader decoder for BC1-BC5 textures. Off forces CPU decoding instead. BC textures remain supported either way; BC6H and BC7 continue to use the CPU fallback. Restart required.");
-}
-void reset_graphics_advanced_90() { s.draft.bcn_gpu_decode = config_defaults().bcn_gpu_decode; }
-MENU_ENTRY("graphics/advanced", 90, rows_graphics_advanced_90, reset_graphics_advanced_90);
 #else
 void rows_graphics_advanced_30(std::vector<Row> &r) {  // [Display] GPU: Automatic, or a device by its name
     const Config &c = s.draft;                                  // (nvn/vulkan/device.c pick_device), at the next start
@@ -6196,11 +6186,17 @@ void touch_row(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
     } else if (!r.value.empty() && !plated) {
         std::string value = r.value + (r.cold ? " *" : "");
         float bs = stepper ? std::min(s.m.row * .84f, font * 2.3f) : 0;
-        fit(value, stepper ? room - bs * 2 - font * .4f : room - font * (r.menu || goes_on ? 1.4f : .3f));
+        float button_room = stepper ? bs * 2 + font * 5.8f : 0;
+        fit(value, stepper ? button_room - bs * 2 - font * .4f : room - font * (r.menu || goes_on ? 1.4f : .3f));
         ImVec2 size = ImGui::CalcTextSize(value.c_str());
-        float vx = stepper ? right - room * .5f - size.x * .5f : right - size.x - ((r.menu && r.enabled) || goes_on ? font * 1.1f : 0);
+        float vx = stepper ? right - button_room * .5f - size.x * .5f : right - size.x - ((r.menu && r.enabled) || goes_on ? font * 1.1f : 0);
         ImU32 value_ink = r.warn ? IM_COL32(220, 220, 220, 255) : !r.enabled ? t.text_off : lit ? ink : k.rule;
         shadow_text(dl, font, ImVec2(vx, cy - size.y * .5f), value_ink, value.c_str());
+        if (stepper && !r.stepper_info.empty()) {
+            ImVec2 info_size = ImGui::CalcTextSize(r.stepper_info.c_str());
+            float info_x = right - button_room - font * .6f - info_size.x;
+            shadow_text(dl, font, ImVec2(info_x, cy - info_size.y * .5f), value_ink, r.stepper_info.c_str());
+        }
         if (r.menu && r.enabled) {  // (a tap lists the choices)
             float m = font * .26f, mx = right - font * .4f;
             dl->AddTriangleFilled(ImVec2(mx - m, cy - m * .55f), ImVec2(mx + m, cy - m * .55f), ImVec2(mx, cy + m * .65f),
@@ -6505,7 +6501,11 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
         bool stepper = touch && r.number && r.adjust && !grid;
         bool toggle = touch && r.toggle >= 0 && r.enabled;
         // (the phone: the title wraps before the value's room - a switch, - value +, or the value)
-        float room = r.remove ? xs + font * .6f : toggle ? font * 3.6f : stepper ? bs * 2 + font * 5.8f : r.value.empty() ? 0 : rw * .42f;
+        float stepper_room = bs * 2 + font * 5.8f;
+        float info_room = stepper && !r.stepper_info.empty()
+                              ? ImGui::CalcTextSize(r.stepper_info.c_str()).x + font * .6f : 0;
+        float room = r.remove ? xs + font * .6f : toggle ? font * 3.6f
+                     : stepper ? stepper_room + info_room : r.value.empty() ? 0 : rw * .42f;
         float wrap = touch ? std::max(font, rw - font * (grid || plated ? 1.2f : 1.9f) - room)
                            : std::max(font, rw * (r.action ? 1.f : .58f) - font - (r.remove ? xs + font * .5f : 0));
         ImVec2 label = ImGui::CalcTextSize(r.title.c_str(), nullptr, false, wrap);
@@ -6569,8 +6569,9 @@ void draw_rows(std::vector<Row> &rows, bool list = false) {
             if (stepper) {  // - and + (held: they repeat)
                 ImVec2 next = ImGui::GetCursorScreenPos();
                 float right = rect.Max.x - font * .6f, cy = rect.GetCenter().y;
+                const float button_room = bs * 2 + font * 5.8f;
                 for (int d = -1; d <= 1; d += 2) {
-                    float x = d < 0 ? right - room : right - bs;
+                    float x = d < 0 ? right - button_room : right - bs;
                     ImRect b(x, cy - bs * .5f, x + bs, cy + bs * .5f);
                     ImGui::SetCursorScreenPos(b.Min);
                     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
