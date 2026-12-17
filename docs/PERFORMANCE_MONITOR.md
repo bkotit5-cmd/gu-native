@@ -23,7 +23,16 @@ PerformanceMonitor = Off
 ModLogging = Off
 \`\`\`
 
-Default: both Off. Enable Performance Monitor for normal-game performance summaries; keep **Mod Logging** Off to omit Forge and guest/plugin diagnostic lines. Mod Logging appears directly below Performance Monitor in the Application settings and filters `[forge]`, `[guest]`, `[plugin-perf]`, and `[forge-fs]` from both `log.txt` and Android logcat. It only filters recording; plugin code and hooks keep running. The toggle takes effect on the next log line without a restart. Enable Mod Logging temporarily when a mod issue needs diagnosis. Keep Detailed Log off unless investigating a specific subsystem or error; keep Detailed Log off unless investigating a specific subsystem or error. Performance Monitor's GPU timestamps are asynchronous and sparse, but they still add a small amount of instrumentation work. A zero-overhead guarantee requires a target-device benchmark.
+Default: both Off. Enable Performance Monitor for normal-game performance summaries; keep **Mod Logging** Off to omit Forge and guest/plugin diagnostic lines. Mod Logging appears directly below Performance Monitor in the Application settings and filters `[forge]`, `[guest]`, `[plugin-perf]`, and `[forge-fs]` from both `log.txt` and Android logcat. It only filters recording; plugin code and hooks keep running. The toggle takes effect on the next log line without a restart. Enable Mod Logging temporarily when a mod issue needs diagnosis. Keep Detailed Log off unless investigating a specific subsystem or error. Performance Monitor's GPU timestamps are asynchronous and sparse, but they still add a small amount of instrumentation work. A zero-overhead guarantee requires a target-device benchmark.
+
+## Runtime optimization notes
+
+- The ReShade executor no longer issues two redundant whole-resource barriers: the mipmap generator relies on the caller's completed-write barrier, and graphics-pass entry relies on the pass-entry/output-preparation barriers. Per-mip barriers and compute/render-pass completion barriers remain in place.
+- The guest draw path already skips redundant graphics-pipeline, descriptor-set, index-buffer and vertex-buffer binds through its state cache. Draw commands themselves remain separate because their guest state and resources can differ; merging them without a proven compatibility key would risk changing rendering.
+- The decoded CPU texture cache retains its 64 MiB default budget, 16 MiB per-entry limit, 256-entry cap and memory-pressure purge. Lookup now uses 256 hash buckets with an LRU list, and each cached result uses one contiguous allocation rather than separate metadata and pixel allocations.
+- Staging and vertex-cache reclamation remain pressure-aware. Their budgets were not reduced because the available-memory samples did not show sustained host-memory pressure.
+
+These are source-level optimizations. They have not been compiled or measured on the target Mali device in this revision, so no FPS gain or zero-regression guarantee is claimed.
 
 ## Separate one-shot GPU pass profiler
 

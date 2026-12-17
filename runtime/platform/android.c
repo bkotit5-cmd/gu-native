@@ -1130,8 +1130,8 @@ void plat_standalone(void) {
         char *s = strrchr(exe, '/');
         if (s) { *s = 0; if (chdir(exe) != 0) { /* the folder we are in will do */ } }
     }
-    // log.txt in the home folder, and every line to logcat as well (adb logcat -s MHGU): stderr goes to a pipe a
-    // thread reads, writing each line to both.
+    // log.txt in the home folder and every retained line to logcat (adb logcat -s MHGU): stderr goes to a pipe a
+    // thread reads. ModLogging Off filters Forge/guest plugin lines before either destination.
     int fds[2];
     // (kept: after a crash the share screen sends them; 1.0.1: two sessions back, so a crash's log outlives one more start)
     rename("log_prev.txt", "log_prev2.txt");
