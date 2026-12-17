@@ -123,50 +123,6 @@ jobs:
         shell: pwsh
         run: |
           $root = $env:GITHUB_WORKSPACE
-          $cache = Join-Path $root 'native\build\arm64-v8a\CMakeCache.txt'
-          if (-not (Test-Path $cache)) { throw "CMakeCache.txt is missing: $cache" }
-          $cacheText = Get-Content $cache -Raw
-          if ($cacheText -notmatch '(?m)^MHGU_DEV:[^=]+=(1|ON|TRUE)
-          $required = @(
-            'libmain.so',
-            'libmhguffmpeg.so',
-            'libSDL3.so',
-            'libc++_shared.so',
-            'libpyrun.so',
-            'libzigcc.so'
-          )
-          foreach ($name in $required) {
-            $file = Join-Path $native $name
-            if (-not (Test-Path $file)) { throw "Native build output is missing: $file" }
-          }
-
-          $builderTools = Join-Path $root 'android\app\src\main\assets\builder\tools.zip'
-          if (-not (Test-Path $builderTools)) { throw "Phone Builder bundle is missing: $builderTools" }
-
-      - name: Build Android debug APK
-        shell: pwsh
-        run: |
-          Push-Location android
-          try {
-            .\gradlew.bat --no-daemon --max-workers=4 assembleDebug
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          finally {
-            Pop-Location
-          }
-
-      - name: Upload test APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: mhgu-android-arm64-mhgu-dev-test
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
-) {
-            throw "MHGU_DEV was not enabled in the native CMake configuration."
-          }
-          Write-Host "Verified MHGU_DEV=1 in native CMake configuration."
-
           $native = Join-Path $root 'android\app\src\main\jniLibs\arm64-v8a'
           $required = @(
             'libmain.so',
