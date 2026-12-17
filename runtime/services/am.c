@@ -1,7 +1,9 @@
 // Applet manager (appletOE), apm, and lm.
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../config.h"
 #include "../hle.h"
 #include "../ipc.h"
 
@@ -13,6 +15,100 @@ static KEvent *msg_event;
 static uint32_t msg_queue[16];
 static int msg_count;
 static bool preselected_popped;
+
+/* Debug-only mode-switch experiment. The default path remains docked and unchanged. */
+static atomic_int debug_operation_mode = ATOMIC_VAR_INIT(1);
+static atomic_int debug_op_cycle_state = ATOMIC_VAR_INIT(0);  // 0 idle, 1 pending, 2 handheld, 3 return tail
+static atomic_int debug_op_trace = ATOMIC_VAR_INIT(0);
+static uint32_t debug_saved_render_size[2];
+static unsigned debug_op_frames;
+
+static const char *applet_message_name(uint32_t message) {
+    switch (message) {
+    case 15: return "FocusStateChanged";
+    case 30: return "OperationModeChanged";
+    case 31: return "PerformanceModeChanged";
+    default: return "unknown";
+    }
+}
+
+/* Queue exactly the two mode-change notifications under the same lock used by ReceiveMessage. */
+static bool am_debug_queue_mode_messages(int mode) {
+    bool queued = false;
+    pthread_mutex_lock(&g_klock);
+    if (msg_event && msg_count <= 14) {
+        msg_queue[msg_count++] = 30;
+        msg_queue[msg_count++] = 31;
+        atomic_store_explicit(&debug_operation_mode, mode, memory_order_release);
+        kernel_signal(msg_event);
+        queued = true;
+    }
+    pthread_mutex_unlock(&g_klock);
+    return queued;
+}
+
+void am_debug_operation_mode_cycle_request(void) {
+    int expected = 0;
+    if (atomic_compare_exchange_strong_explicit(&debug_op_cycle_state, &expected, 1,
+                                                memory_order_acq_rel, memory_order_acquire))
+        LOG("[am] debug mode-cycle requested; it will run on the game update thread (FSR must be Off)\n");
+    else
+        LOG("[am] debug mode-cycle ignored: another cycle is active\n");
+}
+
+/* Called once per game update frame by overlay_frame, never from the control/UI thread. */
+void am_debug_operation_mode_cycle_frame(void) {
+    int state = atomic_load_explicit(&debug_op_cycle_state, memory_order_acquire);
+    if (!state) return;
+    am_init_once();
+    if (state == 1) {
+        if (g_config.fsr) {
+            LOG("[am] debug mode-cycle cancelled: FSR is On; this experiment requires FSR Off\n");
+            atomic_store_explicit(&debug_op_cycle_state, 0, memory_order_release);
+            return;
+        }
+        debug_saved_render_size[0] = g_render_size[0];
+        debug_saved_render_size[1] = g_render_size[1];
+        g_render_size[0] = 1280;
+        g_render_size[1] = 720;
+        if (!am_debug_queue_mode_messages(0)) {
+            g_render_size[0] = debug_saved_render_size[0];
+            g_render_size[1] = debug_saved_render_size[1];
+            LOG("[am] debug mode-cycle waiting: applet message queue is full\n");
+            return;
+        }
+        atomic_store_explicit(&debug_op_trace, 1, memory_order_release);
+        extern void vk_render_target_debug_log(int enabled);
+        vk_render_target_debug_log(1);
+        debug_op_frames = 180;  // three seconds at 60 update frames per second
+        atomic_store_explicit(&debug_op_cycle_state, 2, memory_order_release);
+        LOG("[am] debug mode-cycle: handheld (mode=0), g_render_size=%ux%u; queued messages 30 and 31\n",
+            g_render_size[0], g_render_size[1]);
+        return;
+    }
+    if (state == 2) {
+        if (debug_op_frames && --debug_op_frames) return;
+        g_render_size[0] = debug_saved_render_size[0];
+        g_render_size[1] = debug_saved_render_size[1];
+        if (!am_debug_queue_mode_messages(1)) {
+            g_render_size[0] = 1280;
+            g_render_size[1] = 720;
+            debug_op_frames = 1;
+            return;
+        }
+        debug_op_frames = 60;  // keep tracing while the game consumes the return messages
+        atomic_store_explicit(&debug_op_cycle_state, 3, memory_order_release);
+        LOG("[am] debug mode-cycle: docked (mode=1), restored g_render_size=%ux%u; queued messages 30 and 31\n",
+            g_render_size[0], g_render_size[1]);
+        return;
+    }
+    if (state == 3 && debug_op_frames && --debug_op_frames) return;
+    atomic_store_explicit(&debug_op_trace, 0, memory_order_release);
+    extern void vk_render_target_debug_log(int enabled);
+    vk_render_target_debug_log(0);
+    LOG("[am] debug mode-cycle complete; final g_render_size=%ux%u\n", g_render_size[0], g_render_size[1]);
+    atomic_store_explicit(&debug_op_cycle_state, 0, memory_order_release);
+}
 
 static void am_init_once(void) {
     if (msg_event) return;
@@ -35,24 +131,46 @@ static void common_state_getter(Service *s, IpcReq *req, IpcResp *resp) {
     (void)s;
     switch (req->cmd) {
     case 0: resp->copy_handles[resp->ncopy++] = msg_event_r; break;  // GetEventHandle
-    case 1:  // ReceiveMessage
+    case 1: {  // ReceiveMessage
+        uint32_t message = 0;
+        bool received = false;
         pthread_mutex_lock(&g_klock);
         if (msg_count) {
-            OUT(uint32_t, 0) = msg_queue[0];
+            message = msg_queue[0];
+            OUT(uint32_t, 0) = message;
             memmove(msg_queue, msg_queue + 1, --msg_count * sizeof(uint32_t));
             if (!msg_count) msg_event->signaled = false;
             resp_size(resp, 4);
+            received = true;
         } else {
             resp->result = AM_NO_MESSAGE;
         }
         pthread_mutex_unlock(&g_klock);
+        if (received && (message == 30 || message == 31 ||
+                         atomic_load_explicit(&debug_op_trace, memory_order_acquire)))
+            LOG("[am] ReceiveMessage -> %u (%s)\n", message, applet_message_name(message));
         break;
-    case 5: OUT(uint8_t, 0) = 1; resp_size(resp, 1); break;   // GetOperationMode: docked
-    case 6: OUT(uint32_t, 0) = 1; resp_size(resp, 4); break;  // GetPerformanceMode: boost
+    }
+    case 5: {
+        uint8_t mode = (uint8_t)atomic_load_explicit(&debug_operation_mode, memory_order_acquire);
+        OUT(uint8_t, 0) = mode; resp_size(resp, 1);
+        if (atomic_load_explicit(&debug_op_trace, memory_order_acquire))
+            LOG("[am] GetOperationMode -> %s (%u)\n", mode ? "docked" : "handheld", mode);
+        break;
+    }
+    case 6:
+        OUT(uint32_t, 0) = 1; resp_size(resp, 4);  // GetPerformanceMode: boost
+        if (atomic_load_explicit(&debug_op_trace, memory_order_acquire))
+            LOG("[am] GetPerformanceMode -> boost (1)\n");
+        break;
     case 8: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;   // GetBootMode
     case 9: OUT(uint8_t, 0) = 1; resp_size(resp, 1); break;   // GetCurrentFocusState: in focus
     case 13: case 61: resp->copy_handles[resp->ncopy++] = new_event(); break;
-    case 60: OUT(int32_t, 0) = 1920; OUT(int32_t, 4) = 1080; resp_size(resp, 8); break;  // GetDefaultDisplayResolution
+    case 60:
+        OUT(int32_t, 0) = 1920; OUT(int32_t, 4) = 1080; resp_size(resp, 8);
+        if (atomic_load_explicit(&debug_op_trace, memory_order_acquire))
+            LOG("[am] GetDefaultDisplayResolution -> 1920x1080 (fixed host display reply)\n");
+        break;
     default: UNHANDLED("ICommonStateGetter");
     }
 }

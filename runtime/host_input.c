@@ -233,6 +233,7 @@ static void script_parse(void) {
 //   hudtrace               log every HUD quad of the next frame: its layer, place, and where 16:10 / ultrawide moved it;
 //                          and each pass (targets, stand-ins, area), draw (program, viewport, scissor, textures), copy and dispatch
 //   frame                  log the current frame number
+//   opmode-cycle           (Android MHGU_DEV) test handheld -> docked AppletMessage handling and render-target recreation
 //   fgeval <n> [frames]    n quality samples of frame generation from now, one every that many frames (framegen.c)
 //   type <text>            type into the game's text entry (runtime/textinput.c); textkey enter|escape|backspace
 //   mousemove <x> <y> <ms> mouse look as if the mouse moved at that many counts a second (y down) for that long
@@ -319,6 +320,13 @@ static void control_poll(void) {
             char cmd[32] = "", arg[256] = "", arg2[200] = "";
             if (sscanf(line, "%31s %255s %199s", cmd, arg, arg2) < 1) continue;
             if (!strcmp(cmd, "crash")) raise(SIGILL);  // (tests: the error screen, runtime/platform/android.c)
+#ifdef __ANDROID__
+            if (!strcmp(cmd, "opmode-cycle")) {
+                extern void am_debug_operation_mode_cycle_request(void);
+                am_debug_operation_mode_cycle_request();
+                continue;
+            }
+#endif
             if (!strcmp(cmd, "msaa")) { void vk_set_msaa(uint32_t); vk_set_msaa((uint32_t)atoi(arg)); continue; }
 #ifdef __ANDROID__
             if (!strcmp(cmd, "prerotate")) {  // prerotate 0|1: the window image drawn turned for the panel or not, the

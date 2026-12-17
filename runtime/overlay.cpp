@@ -51,6 +51,7 @@ static void ImGui_ImplVulkan_UpdateTexture(ImTextureData *) {}
 extern "C" {
 void vk_lock(void);
 void vk_unlock(void);
+void am_debug_operation_mode_cycle_frame(void);
 SDL_Window *ui_window(void);
 void vi_pause_game(void);
 bool romfs_incomplete(double *gb, int *empty);  // (romfs.c)
@@ -935,6 +936,9 @@ static bool menu_holds_game(void) {
 void overlay_frame(void *cpu) {
     // (once a frame on the game's update thread: with [Application] PauseInBackground the game stops here while the app
     // is in the background, its clock held: runtime/hle/vi.c)
+#ifdef __ANDROID__
+    am_debug_operation_mode_cycle_frame();
+#endif
     vi_pause_game();
     frame_once(cpu);
 #ifdef __ANDROID__

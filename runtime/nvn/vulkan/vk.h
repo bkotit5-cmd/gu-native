@@ -130,6 +130,7 @@ typedef struct TexBackend {
     VkImageViewType base_type;
     uint32_t width, height, depth, layers, levels, samples;
     VkImageAspectFlags aspect;
+    bool render_target;  // has a colour/depth attachment usage; used by the debug lifecycle trace
     bool gpu_owned, uploaded, dynamic;
     uint64_t data_hash, sample_hash, checked_frame, full_frame;
     uint64_t full_t;     // (textures.c: MHGU_PERF_TEXNET, MHGU_TEX_NET_CHECK) when its last whole hash was, in ns
@@ -197,6 +198,7 @@ void vk_defer_view(VkImageView v);
 void vk_defer_framebuffer(VkFramebuffer f);
 void vk_defer_buffer(VkBuffer b, VmaAllocation mem);
 void vk_collect_dead(void);
+void vk_render_target_debug_log(int enabled);  // (debug experiment: trace attachment images created/destroyed)
 void vk_views_forget(TexBackend *b);  // drop (deferred) the cached views of an image being replaced
 uint64_t vk_frame_counter(void);
 // Guest memory [addr, addr + size) (guest addresses) changed since generation `since`? 0 no, 1 yes, -1 unknown.

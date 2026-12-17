@@ -18,6 +18,27 @@
 #include "../bcn.h"
 #include "bcn_gpu.h"
 
+static _Atomic int rt_log_runtime;
+static _Atomic int rt_log_environment = -1;
+
+static bool rt_log_enabled(void) {
+    int env = atomic_load_explicit(&rt_log_environment, memory_order_acquire);
+    if (env < 0) {
+        const char *value = getenv("MHGU_RENDER_TARGET_LOG");
+        int desired = value && atoi(value) != 0;
+        int expected = -1;
+        atomic_compare_exchange_strong_explicit(&rt_log_environment, &expected, desired,
+                                                memory_order_acq_rel, memory_order_acquire);
+        env = atomic_load_explicit(&rt_log_environment, memory_order_acquire);
+    }
+    return env != 0 || atomic_load_explicit(&rt_log_runtime, memory_order_acquire) != 0;
+}
+
+void vk_render_target_debug_log(int enabled) {
+    atomic_store_explicit(&rt_log_runtime, enabled != 0, memory_order_release);
+    LOG("[rt] lifecycle tracing %s\n", enabled ? "enabled" : "disabled");
+}
+
 // ================================================================== formats
 typedef struct { VkFormat vf; uint8_t expand_rgb, alpha_one; } VkFmt;
 
@@ -277,7 +298,17 @@ void vk_image_init_layout(VkCommandBuffer cb, VkImage img, VkImageAspectFlags as
 }
 
 // Objects destroyed by the guest (or replaced) are kept until the submissions that may use them have completed.
-typedef struct { VkImage img; VmaAllocation mem; VkImageView view; VkFramebuffer fb; VkBuffer buf; uint64_t seq; bool bcn; } Dead;
+typedef struct {
+    VkImage img;
+    VmaAllocation mem;
+    VkImageView view;
+    VkFramebuffer fb;
+    VkBuffer buf;
+    uint64_t seq;
+    bool bcn, render_target;
+    uint32_t width, height, samples;
+    VkFormat format;
+} Dead;
 static _Atomic int64_t bcn_bytes;  // (the [mem] line: the expanded BC texture images, whether decoded on GPU or CPU, vk_bcn_bytes)
 int64_t vk_bcn_bytes(void) { return atomic_load_explicit(&bcn_bytes, memory_order_relaxed); }
 static Dead *dead;
@@ -295,6 +326,10 @@ void vk_collect_dead(void) {
         else if (dead[i].buf) vmaDestroyBuffer(g_vk.vma, dead[i].buf, dead[i].mem);
         else if (dead[i].view) vkDestroyImageView(g_vk.dev, dead[i].view, NULL);
         else {
+            if (dead[i].render_target && rt_log_enabled())
+                LOG("[rt] destroy image=%p size=%ux%u samples=%u format=%d (GPU sequence %llu completed)\n",
+                    (void *)(uintptr_t)dead[i].img, dead[i].width, dead[i].height, dead[i].samples,
+                    (int)dead[i].format, (unsigned long long)dead[i].seq);
             if (dead[i].mem) {
                 VmaAllocationInfo info;
                 vmaGetAllocationInfo(g_vk.vma, dead[i].mem, &info);
@@ -612,6 +647,10 @@ static void create_image(NvnTexture *t, TexBackend *b) {
         depthfmt = false;
     }
     b->format = vf;
+    b->render_target = (ci.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    if (b->render_target && rt_log_enabled())
+        LOG("[rt] create image=%p size=%ux%u samples=%u format=%d source=guest-texture\n",
+            (void *)(uintptr_t)b->image, tw, th, samples, (int)vf);
     if (b->bcn != BCN_NONE) {
         VmaAllocationInfo info;
         vmaGetAllocationInfo(g_vk.vma, b->mem, &info);
@@ -646,7 +685,10 @@ static void destroy_image(TexBackend *b) {
     if (b->ms) { destroy_image(b->ms); free(b->ms); b->ms = NULL; }
     b->ms_valid = b->ms_dirty = false;
     views_forget(b);
-    if (b->image || b->mem) defer((Dead){.img = b->image, .mem = b->mem, .bcn = b->bcn != BCN_NONE});
+    if (b->image || b->mem)
+        defer((Dead){.img = b->image, .mem = b->mem, .bcn = b->bcn != BCN_NONE,
+                     .render_target = b->render_target, .width = b->width, .height = b->height,
+                     .samples = b->samples, .format = b->format});
     b->image = VK_NULL_HANDLE;
     b->mem = VK_NULL_HANDLE;
 }
@@ -670,6 +712,10 @@ static TexBackend *ms_image(TexBackend *b, VkFormat format, VkImageAspectFlags a
     m->format = format;
     m->width = b->width; m->height = b->height; m->depth = m->layers = m->levels = 1; m->samples = samples;
     m->aspect = aspect;
+    m->render_target = (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    if (m->render_target && rt_log_enabled())
+        LOG("[rt] create image=%p size=%ux%u samples=%u format=%d source=msaa-companion\n",
+            (void *)(uintptr_t)m->image, m->width, m->height, m->samples, (int)m->format);
     m->base_type = VK_IMAGE_VIEW_TYPE_2D;
     m->gpu_owned = true;
     VkImageMemoryBarrier ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_ALL,
@@ -1823,7 +1869,9 @@ void vk_rt_widen(NvnTexture *t, bool on) {
     }
     vkCmdBlitImage(cb, old.image, VK_IMAGE_LAYOUT_GENERAL, b->image, VK_IMAGE_LAYOUT_GENERAL, n, r, VK_FILTER_NEAREST);
     vk_full_barrier(cb);
-    defer((Dead){.img = old.image, .mem = old.mem, .bcn = old.bcn != BCN_NONE});
+    defer((Dead){.img = old.image, .mem = old.mem, .bcn = old.bcn != BCN_NONE,
+                 .render_target = old.render_target, .width = old.width, .height = old.height,
+                 .samples = old.samples, .format = old.format});
     static int nlog;
     if (nlog++ < 40) LOG("[vk] render target %ux%u (%u levels) %s\n", b->width, b->height, b->levels, b->wide ? "wide" : "RGBA8");
 }
