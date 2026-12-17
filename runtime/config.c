@@ -1555,7 +1555,11 @@ static void set_key(const char *key, char *val, int line) {
         return;
     }
     const ConfigSetting *s = config_setting(key);
-    if (!s) { LOG("[config] line %d: unknown setting \"%s\" (ignored)\n", line, key); return; }
+    if (!s) {
+        if (!strcasecmp(key, "PartSyncLog")) return;  // (removed from the menu; ignore older INI files quietly)
+        LOG("[config] line %d: unknown setting \"%s\" (ignored)\n", line, key);
+        return;
+    }
     if (s->field == offsetof(Config, shadows)) g_shadows_set = true;
     if (s->field == offsetof(Config, bloom)) g_bloom_set = true;
     if (s->field == offsetof(Config, lock_buttons)) g_lock_buttons_set = true;
