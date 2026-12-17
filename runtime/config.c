@@ -846,7 +846,7 @@ static const char DEFAULT_INI[] =
     "; Samples renderer and CPU timing every few seconds, writes a summary every 30 seconds and thermal data every minute.\n"
     "; Default: Off\n"
     "PerformanceMonitor = Off\n"
-    "; Include Forge and guest/plugin diagnostic messages in log.txt and Android logcat.\n"
+    "; Include detailed mod, Forge and guest/plugin diagnostics in log.txt and Android logcat.\n"
     "; Default: Off\n"
     "ModLogging = Off\n"
     "\n"
