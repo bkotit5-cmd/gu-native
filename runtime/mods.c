@@ -36,6 +36,8 @@ static void list_mods(void) {
     int n = mods_installed(all, MODS_MAX);
     for (int i = 0; i < n; i++)
         if (all[i].on) g_names[g_nmods++] = strdup(all[i].name);
+    if (!g_nmods) LOG("[mods] enabled: none\n");
+    else for (int i = 0; i < g_nmods; i++) LOG("[mods] enabled: %s\n", g_names[i]);
     char path[1100];
     snprintf(path, sizeof path, "%s/load_order.txt", mods_dir());
     struct stat st;
