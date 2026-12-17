@@ -1235,6 +1235,20 @@ void vk_mem_summary(char *out, size_t size) {
 #endif
 }
 
+void vk_mem_monitor_summary(char *out, size_t size) {
+    if (!out || !size) return;
+    out[0] = 0;
+    if (!g_vk.vma) return;
+    uint64_t staging = 0, vc = 0;
+    int chunks = 0;
+    vk_exec_mem(&staging, &chunks, &vc);
+    int64_t img = atomic_load_explicit(&image_bytes, memory_order_relaxed);
+    int64_t bcn = vk_bcn_bytes();
+    snprintf(out, size, ", GPU resources images %lld MB (decoded BC %lld), vertex cache %llu MB, staging %llu MB in %d",
+             (long long)(img > 0 ? img >> 20 : 0), (long long)(bcn > 0 ? bcn >> 20 : 0),
+             (unsigned long long)(vc >> 20), (unsigned long long)(staging >> 20), chunks);
+}
+
 // MSAA can't change while FSR runs (it does the anti-aliasing) or with Low-end mode (it has none). A desktop's plain
 // scaling below 100% without either (fsr.c: g_fsr_on, no FSR) keeps the player's MSAA, as it is at 100%. A desktop's
 // Low-end mode locks it whether or not it scales (at 720 lines or fewer its RenderScale stays 100: no plain scaling)
@@ -2039,6 +2053,7 @@ void backend_present(NvnTexture *t) {
         else if (g_hudtrace_request) { g_hudtrace_request = 0; g_hudtrace_active = 2; }
     }
     { void vk_gpuprof_frame(void); vk_gpuprof_frame(); }  // (debug) MHGU_CONTROL "gpuprof"
+    vk_pm_gpu_collect();  // sparse asynchronous PM timestamps
     vk_unlock();
 #if defined(__ANDROID__) || defined(_WIN32)
     perf_hint_frame();  // (this frame's work to the performance hint session, outside the lock: runtime/platform/android_perf.c;

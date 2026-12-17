@@ -193,6 +193,8 @@ typedef struct {
     VkCommandBuffer main, upload;
     bool main_begun, upload_begun;
     uint64_t seq;
+    bool pm_gpu_recording, pm_gpu_pending;
+    uint64_t pm_gpu_seq;
     VkDescriptorPool pools[32];
     int npools, cur_pool;
     VkDescriptorPool reshade_pool;  // persistent until the submission-ring slot is torn down
@@ -200,10 +202,77 @@ typedef struct {
 } Sub;
 static Sub subs[SUBS];
 static int cur_sub;
+static VkQueryPool pm_gpu_pool;
+static uint64_t pm_gpu_last_frame = UINT64_MAX;
+static unsigned pm_gpu_pending_count;
+static _Atomic uint64_t stat_pm_gpu_ns, stat_pm_gpu_max, stat_pm_gpu_samples, stat_pm_gpu_dropped;
+static _Atomic uint64_t stat_pm_oom_retries;
 static uint64_t submit_seq;  // last submitted
 static pthread_mutex_t seq_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool in_pass;
 static void ss_forget(void);
+
+static bool pm_gpu_monitor_on(void) {
+    return diag_performance_monitor_enabled() && !diag_detailed_log_enabled();
+}
+
+static void pm_gpu_collect_slot(Sub *s, uint32_t slot) {
+    if (!s->pm_gpu_pending || !pm_gpu_pool) return;
+    uint64_t t[2] = {0, 0};
+    VkResult r = vkGetQueryPoolResults(g_vk.dev, pm_gpu_pool, slot * 2u, 2, sizeof t, t,
+                                       sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+    if (r == VK_SUCCESS && pm_gpu_monitor_on()) {
+        uint64_t ticks = t[1] - t[0];
+        uint32_t bits = g_vk.timestamp_valid_bits;
+        if (bits && bits < 64) ticks &= (1ull << bits) - 1ull;
+        long double ns = (long double)ticks * (long double)g_vk.props.limits.timestampPeriod;
+        if (ns > 0.0L && ns < 60000000000.0L) {
+            uint64_t elapsed = (uint64_t)ns;
+            atomic_fetch_add_explicit(&stat_pm_gpu_ns, elapsed, memory_order_relaxed);
+            atomic_fetch_add_explicit(&stat_pm_gpu_samples, 1, memory_order_relaxed);
+            atomic_max(&stat_pm_gpu_max, elapsed);
+        } else {
+            atomic_fetch_add_explicit(&stat_pm_gpu_dropped, 1, memory_order_relaxed);
+        }
+    } else if (pm_gpu_monitor_on()) {
+        atomic_fetch_add_explicit(&stat_pm_gpu_dropped, 1, memory_order_relaxed);
+    }
+    s->pm_gpu_pending = false;
+    if (pm_gpu_pending_count) pm_gpu_pending_count--;
+}
+
+static void pm_gpu_collect_ready(void) {
+    if (!pm_gpu_pool || !pm_gpu_pending_count) return;
+    uint64_t done = vk_completed_seq();
+    for (uint32_t i = 0; i < SUBS; i++)
+        if (subs[i].pm_gpu_pending && subs[i].pm_gpu_seq <= done)
+            pm_gpu_collect_slot(&subs[i], i);
+}
+
+static void pm_gpu_begin(Sub *s, VkCommandBuffer cb) {
+    if (!pm_gpu_pool || !pm_gpu_monitor_on() || s->pm_gpu_pending || s->pm_gpu_recording) return;
+    uint64_t frame = vk_frame_counter();
+    if (!frame || frame % 120u != 119u || frame == pm_gpu_last_frame) return;
+    pm_gpu_last_frame = frame;
+    pm_gpu_collect_ready();
+    if (s->pm_gpu_pending) {
+        atomic_fetch_add_explicit(&stat_pm_gpu_dropped, 1, memory_order_relaxed);
+        return;
+    }
+    uint32_t first = (uint32_t)cur_sub * 2u;
+    vkCmdResetQueryPool(cb, pm_gpu_pool, first, 2);
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pm_gpu_pool, first);
+    s->pm_gpu_recording = true;
+}
+
+void vk_pm_gpu_collect(void) {
+    if (!pm_gpu_pool || !pm_gpu_pending_count) return;
+    static uint64_t last_poll_frame;
+    uint64_t frame = vk_frame_counter();
+    if (frame < last_poll_frame || frame - last_poll_frame < 30u) return;
+    last_poll_frame = frame;
+    pm_gpu_collect_ready();
+}
 
 // ---- device lost: what each submission held, for the log when the driver loses the device (a GPU fault or hang
 // in work submitted earlier shows at a later call: every submission not known finished is listed). Per slot of the
@@ -410,6 +479,7 @@ static Sub *sub(void) {
     if (s->seq != submit_seq + 1) {  // slot reused: its previous submission must be done
         vk_wait_site(W_RING);
         vk_wait_seq(s->seq);
+        pm_gpu_collect_slot(s, (uint32_t)cur_sub);
         uint64_t t0 = HITCH_ON ? plat_now_ns() : 0;
         for (int i = 0; i < s->npools; i++) vkResetDescriptorPool(g_vk.dev, s->pools[i], 0);
         if (HITCH_ON && s->npools) hitch_add(HC_DESC_RESET, plat_now_ns() - t0, (uint64_t)s->npools);
@@ -417,6 +487,7 @@ static Sub *sub(void) {
         s->seq = submit_seq + 1;
         lost_reset(cur_sub, s->seq);
         s->main_begun = s->upload_begun = false;
+        s->pm_gpu_recording = false;
     }
     return s;
 }
@@ -438,6 +509,7 @@ VkCommandBuffer vk_cmd(void) {
     if (!s->main_begun) {
         begin_cb(&s->main, &s->main_begun);
         ss_forget();
+        pm_gpu_begin(s, s->main);
     }
     return s->main;
 }
@@ -480,6 +552,8 @@ static VkResult queue_submit(const VkSubmitInfo *si, VkFence fence, bool pass) {
 static VkResult submit_again(const VkSubmitInfo *si, VkFence fence, bool pass, VkResult sr) {
     static int nlog;
     for (int tries = 1; tries <= 4 && (sr == VK_ERROR_OUT_OF_DEVICE_MEMORY || sr == VK_ERROR_OUT_OF_HOST_MEMORY); tries++) {
+        if (pm_gpu_monitor_on())
+            atomic_fetch_add_explicit(&stat_pm_oom_retries, 1, memory_order_relaxed);
         uint64_t t0 = plat_now_ns();
         vk_wait_seq(submit_seq);  // (every submission taken so far: this one never was)
         vk_collect_dead();
@@ -511,7 +585,13 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal) {
         VK_CHECK(vkEndCommandBuffer(s->upload));
         cbs[n++] = s->upload;
     }
-    vk_cmd();  // (an empty main buffer still carries the semaphores)
+    if (!s->main_begun) {  // (an empty main buffer still carries the semaphores)
+        begin_cb(&s->main, &s->main_begun);
+        ss_forget();
+    }
+    if (s->pm_gpu_recording)
+        vkCmdWriteTimestamp(s->main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pm_gpu_pool,
+                            (uint32_t)cur_sub * 2u + 1u);
     VK_CHECK(vkEndCommandBuffer(s->main));
     cbs[n++] = s->main;
     VkSemaphore sig[2] = {g_vk.timeline, signal};
@@ -551,6 +631,12 @@ void vk_submit_extra(VkSemaphore wait, VkSemaphore signal) {
     pthread_mutex_lock(&seq_lock);
     submit_seq++;
     pthread_mutex_unlock(&seq_lock);
+    if (s->pm_gpu_recording) {
+        s->pm_gpu_recording = false;
+        s->pm_gpu_pending = true;
+        s->pm_gpu_seq = submit_seq;
+        pm_gpu_pending_count++;
+    }
     cur_sub = (cur_sub + 1) % SUBS;
     guest_copy_new_submission();
     vk_collect_dead();
@@ -1902,6 +1988,15 @@ void vk_exec_init(void) {
     perf.shadow_clear = perf_env("MHGU_PERF_SHADOW_CLEAR", on ? 2 : 0);
     perf.fxaa_copydraw = perf_env("MHGU_PERF_FXAA_COPYDRAW", on ? 1 : 0);
     if (!g_vk.has_timeline) fence_init();
+    if (g_vk.timestamp_valid_bits && g_vk.props.limits.timestampComputeAndGraphics) {
+        VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                    .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = SUBS * 2u};
+        VkResult qr = vkCreateQueryPool(g_vk.dev, &qi, NULL, &pm_gpu_pool);
+        if (qr != VK_SUCCESS) {
+            pm_gpu_pool = VK_NULL_HANDLE;
+            diag_log_detail("[perf-monitor] GPU timestamp query pool unavailable: VkResult %d\n", qr);
+        }
+    }
 #ifdef _WIN32
     ready_event = plat_event_new();  // (NULL: the draws wait on winpthreads' condition variable)
 #endif
@@ -10589,6 +10684,8 @@ void backend_execute(uint64_t handle) {
         static uint64_t pm_frames, pm_exec_ns, pm_wait_ns, pm_upload_ns, pm_copy_bytes;
         static uint64_t pm_vc_whole, pm_vc_pages, pm_image_bytes, pm_draws, pm_passes, pm_skipped, pm_compiles;
         static uint64_t pm_frame_max;
+        static uint64_t pm_gpu_ns, pm_gpu_max, pm_gpu_samples, pm_gpu_dropped, pm_oom_retries;
+        static uint64_t pm_jobs, pm_job_ns, pm_job_max;
         uint64_t current_frame = vk_frame_counter();
         if (!pm_started) {
             pm_started = true;
@@ -10610,27 +10707,52 @@ void backend_execute(uint64_t handle) {
             pm_passes += stat_passes;
             pm_skipped += stat_skipped;
             pm_compiles += (uint64_t)atomic_exchange(&stat_compiles, 0);
+            pm_gpu_ns += atomic_exchange_explicit(&stat_pm_gpu_ns, 0, memory_order_relaxed);
+            pm_gpu_samples += atomic_exchange_explicit(&stat_pm_gpu_samples, 0, memory_order_relaxed);
+            uint64_t gpu_max = atomic_exchange_explicit(&stat_pm_gpu_max, 0, memory_order_relaxed);
+            if (gpu_max > pm_gpu_max) pm_gpu_max = gpu_max;
+            pm_gpu_dropped += atomic_exchange_explicit(&stat_pm_gpu_dropped, 0, memory_order_relaxed);
+            pm_oom_retries += atomic_exchange_explicit(&stat_pm_oom_retries, 0, memory_order_relaxed);
+            for (int i = 0; i < 3; i++) {
+                uint64_t n = atomic_exchange(&stat_job_n[i], 0);
+                uint64_t ns = atomic_exchange(&stat_job_ns[i], 0);
+                uint64_t mx = atomic_exchange(&stat_job_max[i], 0);
+                pm_jobs += n;
+                pm_job_ns += ns;
+                if (mx > pm_job_max) pm_job_max = mx;
+            }
             if (stat_frame_max > pm_frame_max) pm_frame_max = stat_frame_max;
             if (now - pm_start >= 30000000000ull) {
                 char intervals[160];
                 diag_frame_summary(intervals, sizeof intervals);
                 double seconds = (now - pm_start) / 1e9;
                 double fps = seconds > 0 ? pm_frames / seconds : 0;
-                LOG("[perf-monitor] 30s (%s): %.1f FPS, %s; render CPU %.2f ms/frame, GPU wait %.2f ms/frame, "
+                char gpu_sample[144];
+                if (!pm_gpu_pool)
+                    snprintf(gpu_sample, sizeof gpu_sample, "GPU timestamps unavailable");
+                else
+                    snprintf(gpu_sample, sizeof gpu_sample, "GPU command-buffer %.2f ms avg / %.2f max (%llu samples, %llu missed)",
+                             pm_gpu_samples ? pm_gpu_ns / 1e6 / pm_gpu_samples : 0.0, pm_gpu_max / 1e6,
+                             (unsigned long long)pm_gpu_samples, (unsigned long long)pm_gpu_dropped);
+                LOG("[perf-monitor] 30s (%s): %.1f FPS, %s; render CPU %.2f ms/frame, GPU wait %.2f ms/frame, %s; "
                     "upload %.2f ms/frame; %llu draws, %llu passes, %llu skipped, %llu shader/pipeline builds; "
-                    "vertex cache %.1f MB whole + %.1f MB pages, copied %.1f MB, image uploads %.1f MB, "
-                    "longest renderer frame %.1f ms\n",
+                    "worker jobs %llu avg %.2f/max %.2f ms; vertex cache %.1f MB whole + %.1f MB pages, copied %.1f MB, "
+                    "image uploads %.1f MB; longest renderer frame %.1f ms, submit OOM retries %llu\n",
                     diag_clock(), fps, *intervals ? intervals : "no frame samples",
                     pm_frames ? pm_exec_ns / 1e6 / pm_frames : 0,
-                    pm_frames ? pm_wait_ns / 1e6 / pm_frames : 0,
+                    pm_frames ? pm_wait_ns / 1e6 / pm_frames : 0, gpu_sample,
                     pm_frames ? pm_upload_ns / 1e6 / pm_frames : 0,
                     (unsigned long long)pm_draws, (unsigned long long)pm_passes, (unsigned long long)pm_skipped,
-                    (unsigned long long)pm_compiles, pm_vc_whole / 1048576.0, pm_vc_pages / 1048576.0,
-                    pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6);
+                    (unsigned long long)pm_compiles, (unsigned long long)pm_jobs,
+                    pm_jobs ? pm_job_ns / 1e6 / pm_jobs : 0.0, pm_job_max / 1e6,
+                    pm_vc_whole / 1048576.0, pm_vc_pages / 1048576.0,
+                    pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6,
+                    (unsigned long long)pm_oom_retries);
                 pm_start = now;
                 pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
                 pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
-                pm_frame_max = 0;
+                pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
+                pm_jobs = pm_job_ns = pm_job_max = 0;
             }
         }
         // Reset the same cheap renderer counters used by Detailed Log, without emitting its per-2-second detail.
@@ -10649,11 +10771,7 @@ void backend_execute(uint64_t handle) {
             atomic_exchange(&stat_w_ns[i], 0);
             atomic_exchange(&stat_w_drain[i], 0);
         }
-        for (int i = 0; i < 3; i++) {
-            atomic_exchange(&stat_job_n[i], 0);
-            atomic_exchange(&stat_job_ns[i], 0);
-            atomic_exchange(&stat_job_max[i], 0);
-        }
+        // Worker job counters were exchanged and accumulated into the 30-second Performance Monitor window above.
         atomic_exchange(&stat_lat_n, 0);
         atomic_exchange(&stat_lat_ns, 0);
         atomic_exchange(&stat_lat_max, 0);

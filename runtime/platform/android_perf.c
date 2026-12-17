@@ -572,35 +572,61 @@ static sem_t mem_sem;       // (MHGU_PERF_MEMTHREAD) a line is due
 static bool mem_threaded;   // the mem thread writes the lines (set once, before the first)
 
 // The line itself (the presenting thread's, or with MHGU_PERF_MEMTHREAD the mem thread's: one of them for a whole run)
-static void mem_line(void) {
-    if (!diag_detailed_log_enabled()) return;
-    static long max_maps = -1, first_maps = -1, first_rss = -1;
-    uint64_t t0 = plat_now_ns();
-    if (max_maps < 0) {
-        FILE *f = fopen("/proc/sys/vm/max_map_count", "re");
-        if (f) { if (fscanf(f, "%ld", &max_maps) != 1) max_maps = 0; fclose(f); }
-        if (max_maps < 0) max_maps = 0;
+static void mem_line(bool monitor_only) {
+    bool detailed = diag_detailed_log_enabled();
+    if (detailed) {
+        static long max_maps = -1, first_maps = -1, first_rss = -1;
+        uint64_t t0 = plat_now_ns();
+        if (max_maps < 0) {
+            FILE *f = fopen("/proc/sys/vm/max_map_count", "re");
+            if (f) { if (fscanf(f, "%ld", &max_maps) != 1) max_maps = 0; fclose(f); }
+            if (max_maps < 0) max_maps = 0;
+        }
+        long maps = count_lines("/proc/self/maps", NULL);
+        long rss = kb_field("/proc/self/status", "VmRSS:"), avail = kb_field("/proc/meminfo", "MemAvailable:");
+        if (first_maps < 0) first_maps = maps, first_rss = rss;
+        long anon = kb_field("/proc/self/status", "RssAnon:"), file = kb_field("/proc/self/status", "RssFile:"),
+             shmem = kb_field("/proc/self/status", "RssShmem:");
+        void vk_mem_summary(char *out, size_t size);
+        char gpu[192];
+        vk_mem_summary(gpu, sizeof gpu);
+        char of[32] = "";
+        if (max_maps > 0) snprintf(of, sizeof of, " of %ld", max_maps);
+        LOG("[mem] %ld map entries%s (%+ld since the start), resident %ld MB (%+ld; own %ld, files %ld, shared %ld), the system's "
+            "available %ld MB%s\n",
+            maps, of, maps - first_maps, rss / 1024, first_rss >= 0 ? (rss - first_rss) / 1024 : 0,
+            anon / 1024, file / 1024, shmem / 1024, avail / 1024, gpu);
+        heat_line(false);
+        static bool ids_told;
+        if (!ids_told) ids_told = true, build_ids_line();
+        if (__atomic_load_n(&log_on, __ATOMIC_RELAXED) > 0)
+            LOG("[mem] that line took %.2f ms of the %s thread\n", (plat_now_ns() - t0) / 1e6, mem_threaded ? "mem" : "presenting");
+        return;
     }
-    long maps = count_lines("/proc/self/maps", NULL);
-    long rss = kb_field("/proc/self/status", "VmRSS:"), avail = kb_field("/proc/meminfo", "MemAvailable:");
-    if (first_maps < 0) first_maps = maps, first_rss = rss;
-    // (resident: the process's own memory, the files it maps (the game's code: pages the system can drop and read again)
-    // and shared memory)
-    long anon = kb_field("/proc/self/status", "RssAnon:"), file = kb_field("/proc/self/status", "RssFile:"),
-         shmem = kb_field("/proc/self/status", "RssShmem:");
-    void vk_mem_summary(char *out, size_t size);  // (nvn/vulkan/device.c)
-    char gpu[192];
-    vk_mem_summary(gpu, sizeof gpu);
-    char of[32] = "";  // (apps may not read vm.max_map_count: 65530 is the kernel's default)
-    if (max_maps > 0) snprintf(of, sizeof of, " of %ld", max_maps);
-    LOG("[mem] %ld map entries%s (%+ld since the start), resident %ld MB (%+ld; own %ld, files %ld, shared %ld), the system's "
-        "available %ld MB%s\n",
-        maps, of, maps - first_maps, rss / 1024, (rss - first_rss) / 1024, anon / 1024, file / 1024, shmem / 1024, avail / 1024, gpu);
-    heat_line(false);
-    static bool ids_told;
-    if (!ids_told) ids_told = true, build_ids_line();
-    if (__atomic_load_n(&log_on, __ATOMIC_RELAXED) > 0)  // (MHGU_ADPF_LOG: what reading it cost the thread)
-        LOG("[mem] that line took %.2f ms of the %s thread\n", (plat_now_ns() - t0) / 1e6, mem_threaded ? "mem" : "presenting");
+    if (!monitor_only || !diag_performance_monitor_enabled()) return;
+
+    long rss = kb_field("/proc/self/status", "VmRSS:");
+    long anon = kb_field("/proc/self/status", "RssAnon:");
+    long file = kb_field("/proc/self/status", "RssFile:");
+    long shmem = kb_field("/proc/self/status", "RssShmem:");
+    long avail = kb_field("/proc/meminfo", "MemAvailable:");
+    static long first_rss = -1;
+    if (rss >= 0 && first_rss < 0) first_rss = rss;
+
+    char rss_s[24], delta_s[24], anon_s[24], file_s[24], shmem_s[24], avail_s[24], gpu[192] = "";
+    if (rss >= 0) snprintf(rss_s, sizeof rss_s, "%ld", rss / 1024); else snprintf(rss_s, sizeof rss_s, "?");
+    if (rss >= 0 && first_rss >= 0) snprintf(delta_s, sizeof delta_s, "%+ld", (rss - first_rss) / 1024);
+    else snprintf(delta_s, sizeof delta_s, "?");
+    if (anon >= 0) snprintf(anon_s, sizeof anon_s, "%ld", anon / 1024); else snprintf(anon_s, sizeof anon_s, "?");
+    if (file >= 0) snprintf(file_s, sizeof file_s, "%ld", file / 1024); else snprintf(file_s, sizeof file_s, "?");
+    if (shmem >= 0) snprintf(shmem_s, sizeof shmem_s, "%ld", shmem / 1024); else snprintf(shmem_s, sizeof shmem_s, "?");
+    if (avail >= 0) snprintf(avail_s, sizeof avail_s, "%ld", avail / 1024); else snprintf(avail_s, sizeof avail_s, "?");
+    void vk_mem_monitor_summary(char *out, size_t size);
+    vk_mem_monitor_summary(gpu, sizeof gpu);
+    diag_performance_monitor_line("[ram] process RSS %s MB (%s MB since monitoring started; anon %s, files %s, shared %s), "
+                                  "system available %s MB%s\n",
+                                  rss_s, delta_s, anon_s, file_s, shmem_s, avail_s, gpu);
+    heat_line(true);
 }
 
 // MHGU_PERF_MEMTHREAD: the line on a thread of its own, at nice 10, when the presenting thread says it is time (as the
@@ -616,8 +642,8 @@ static void *mem_thread(void *arg) {
             if (errno == EINTR) continue;
             return NULL;  // (never seen: no more lines rather than a thread turning on a failed wait)
         }
-        if (diag_detailed_log_enabled()) mem_line();
-        else if (config_live_performance_monitor()) heat_line(true);
+        if (diag_detailed_log_enabled()) mem_line(false);
+        else if (config_live_performance_monitor()) mem_line(true);
     }
 }
 
@@ -641,7 +667,7 @@ static void mem_watch(void) {
     if (now < next) return;
     next = now + every;
     if (mem_threaded) sem_post(&mem_sem);
-    else if (detailed) mem_line();
+    else if (detailed) mem_line(false);
     else heat_line(true);
 }
 
