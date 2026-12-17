@@ -22,6 +22,8 @@ static atomic_int debug_op_cycle_state = ATOMIC_VAR_INIT(0);  // 0 idle, 1 pendi
 static atomic_int debug_op_trace = ATOMIC_VAR_INIT(0);
 static uint32_t debug_saved_render_size[2];
 static unsigned debug_op_frames;
+static bool debug_queue_wait_logged;
+static void am_init_once(void);
 
 static const char *applet_message_name(uint32_t message) {
     switch (message) {
@@ -74,9 +76,12 @@ void am_debug_operation_mode_cycle_frame(void) {
         if (!am_debug_queue_mode_messages(0)) {
             g_render_size[0] = debug_saved_render_size[0];
             g_render_size[1] = debug_saved_render_size[1];
-            LOG("[am] debug mode-cycle waiting: applet message queue is full\n");
+            if (!debug_queue_wait_logged)
+                LOG("[am] debug mode-cycle waiting: applet message queue is full\n");
+            debug_queue_wait_logged = true;
             return;
         }
+        debug_queue_wait_logged = false;
         atomic_store_explicit(&debug_op_trace, 1, memory_order_release);
         extern void vk_render_target_debug_log(int enabled);
         vk_render_target_debug_log(1);
@@ -94,8 +99,12 @@ void am_debug_operation_mode_cycle_frame(void) {
             g_render_size[0] = 1280;
             g_render_size[1] = 720;
             debug_op_frames = 1;
+            if (!debug_queue_wait_logged)
+                LOG("[am] debug mode-cycle waiting to restore docked mode: applet message queue is full\n");
+            debug_queue_wait_logged = true;
             return;
         }
+        debug_queue_wait_logged = false;
         debug_op_frames = 60;  // keep tracing while the game consumes the return messages
         atomic_store_explicit(&debug_op_cycle_state, 3, memory_order_release);
         LOG("[am] debug mode-cycle: docked (mode=1), restored g_render_size=%ux%u; queued messages 30 and 31\n",
@@ -166,11 +175,15 @@ static void common_state_getter(Service *s, IpcReq *req, IpcResp *resp) {
     case 8: OUT(uint8_t, 0) = 0; resp_size(resp, 1); break;   // GetBootMode
     case 9: OUT(uint8_t, 0) = 1; resp_size(resp, 1); break;   // GetCurrentFocusState: in focus
     case 13: case 61: resp->copy_handles[resp->ncopy++] = new_event(); break;
-    case 60:
-        OUT(int32_t, 0) = 1920; OUT(int32_t, 4) = 1080; resp_size(resp, 8);
+    case 60: {
+        uint8_t mode = (uint8_t)atomic_load_explicit(&debug_operation_mode, memory_order_acquire);
+        int32_t width = mode ? 1920 : 1280, height = mode ? 1080 : 720;
+        OUT(int32_t, 0) = width; OUT(int32_t, 4) = height; resp_size(resp, 8);
         if (atomic_load_explicit(&debug_op_trace, memory_order_acquire))
-            LOG("[am] GetDefaultDisplayResolution -> 1920x1080 (fixed host display reply)\n");
+            LOG("[am] GetDefaultDisplayResolution -> %dx%d (%s)\n",
+                width, height, mode ? "docked" : "handheld");
         break;
+    }
     default: UNHANDLED("ICommonStateGetter");
     }
 }
