@@ -61,6 +61,7 @@
 #include <unistd.h>
 
 #include "../platform.h"
+#include "../config.h"
 #include "../settings_panel.h"
 #include "../diag.h"
 
@@ -1042,6 +1043,32 @@ static bool g_own_log;
 #define LOG_CAP (32ll << 20)
 #define LOG_KEEP (4ll << 20)
 
+// Forge and guest-plugin diagnostics can be very chatty (a probe may log every animation frame).
+// The setting is read atomically once per line so it can be changed from the settings menu without restarting.
+static bool log_tee_mod_line(const char *line, size_t n) {
+    if (config_live_mod_logging()) return false;
+    static const char *const prefixes[] = {"[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
+    for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
+        size_t len = strlen(prefixes[i]);
+        if (n >= len && !memcmp(line, prefixes[i], len)) return true;
+    }
+    return false;
+}
+
+static void log_tee_write(FILE *log, const char *data, size_t n, long long *written, int *cuts) {
+    if (!n) return;
+    fwrite(data, 1, n, log);
+    *written += (long long)n;
+    if (*written > LOG_CAP) {
+        fflush(log);
+        if (ftruncate(fileno(log), LOG_KEEP) == 0 && fseek(log, LOG_KEEP, SEEK_SET) == 0) {
+            *written = LOG_KEEP + fprintf(log, "\n[log] (cut %d) the lines after the first %lld MB up to here were left out: "
+                                               "the log stays under %lld MB\n", ++*cuts, LOG_KEEP >> 20, LOG_CAP >> 20);
+            fflush(log);
+        }
+    }
+}
+
 static void *log_tee(void *arg) {
     plat_thread_name("logtee");
     struct { int fd; FILE *log; } *t = arg;
@@ -1049,30 +1076,50 @@ static void *log_tee(void *arg) {
     size_t n = 0;
     long long written = 0;
     int cuts = 0;
+    bool checked = false, drop_line = false;
     for (;;) {
         ssize_t r = read(t->fd, buf, sizeof buf);
         if (r <= 0) { if (r < 0 && errno == EINTR) continue; break; }
-        fwrite(buf, 1, (size_t)r, t->log);
-        fflush(t->log);
-        written += r;
-        if (written > LOG_CAP && ftruncate(fileno(t->log), LOG_KEEP) == 0 && fseek(t->log, LOG_KEEP, SEEK_SET) == 0) {
-            written = LOG_KEEP + fprintf(t->log, "\n[log] (cut %d) the lines after the first %lld MB up to here were left out: "
-                                                 "the log stays under %lld MB\n", ++cuts, LOG_KEEP >> 20, LOG_CAP >> 20);
-            fflush(t->log);
-        }
         for (ssize_t i = 0; i < r; i++) {
-            if (buf[i] == '\n' || n == sizeof line - 1) {
-                line[n] = 0;
-                __android_log_write(ANDROID_LOG_INFO, "MHGU", line);
-                n = 0;
-                if (buf[i] == '\n') continue;
+            char ch = buf[i];
+            if (!drop_line) {
+                line[n++] = ch;
+                // The longest filtered prefix is shorter than this. Short lines are classified at newline.
+                if (!checked && (n >= 16 || ch == '\n')) {
+                    drop_line = log_tee_mod_line(line, n);
+                    checked = true;
+                    if (drop_line) n = 0;
+                }
+                // Keep long unfiltered lines bounded, as the old tee did.
+                if (!drop_line && n == sizeof line - 1 && ch != '\n') {
+                    line[n] = 0;
+                    log_tee_write(t->log, line, n, &written, &cuts);
+                    __android_log_write(ANDROID_LOG_INFO, "MHGU", line);
+                    n = 0;
+                }
             }
-            line[n++] = buf[i];
+            if (ch == '\n') {
+                if (!drop_line && n) {
+                    log_tee_write(t->log, line, n, &written, &cuts);
+                    if (line[n - 1] == '\n') line[n - 1] = 0;
+                    else line[n] = 0;
+                    __android_log_write(ANDROID_LOG_INFO, "MHGU", line);
+                }
+                n = 0;
+                checked = false;
+                drop_line = false;
+            }
         }
+        fflush(t->log);
+    }
+    if (n && !drop_line) {
+        line[n] = 0;
+        log_tee_write(t->log, line, n, &written, &cuts);
+        __android_log_write(ANDROID_LOG_INFO, "MHGU", line);
+        fflush(t->log);
     }
     return NULL;
 }
-
 void plat_standalone(void) {
     char exe[PATH_MAX];
     const char *home = getenv("MHGU_HOME");

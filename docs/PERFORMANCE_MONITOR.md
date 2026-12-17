@@ -20,9 +20,10 @@ The setting is saved in \`mhgurecomp.ini\` as:
 \`\`\`ini
 [Application]
 PerformanceMonitor = Off
+ModLogging = Off
 \`\`\`
 
-Default: Off. Enable it when collecting a normal-game performance log; keep Detailed Log off unless investigating a specific subsystem or error. Performance Monitor's GPU timestamps are asynchronous and sparse, but they still add a small amount of instrumentation work. A zero-overhead guarantee requires a target-device benchmark.
+Default: both Off. Enable Performance Monitor for normal-game performance summaries; keep **Mod Logging** Off to omit Forge and guest/plugin diagnostic lines. Mod Logging appears directly below Performance Monitor in the Application settings and filters `[forge]`, `[guest]`, `[plugin-perf]`, and `[forge-fs]` from both `log.txt` and Android logcat. It only filters recording; plugin code and hooks keep running. The toggle takes effect on the next log line without a restart. Enable Mod Logging temporarily when a mod issue needs diagnosis. Keep Detailed Log off unless investigating a specific subsystem or error; keep Detailed Log off unless investigating a specific subsystem or error. Performance Monitor's GPU timestamps are asynchronous and sparse, but they still add a small amount of instrumentation work. A zero-overhead guarantee requires a target-device benchmark.
 
 ## Separate one-shot GPU pass profiler
 

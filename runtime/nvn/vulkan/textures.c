@@ -887,13 +887,15 @@ static void rec_finish(const UpRec *r) {
 // Bounded content cache for results of software BCn / ASTC decoding. It stores decoded pixels, not Vulkan
 // images: image lifetime, views, and deferred destruction remain owned by each NVN texture.
 typedef struct DecodedCacheEntry {
-    struct DecodedCacheEntry *next;
+    struct DecodedCacheEntry *next, *prev, *hash_next;
     uint64_t key, bytes, decode_ns;
     uint8_t *pixels;
 } DecodedCacheEntry;
 static pthread_once_t decoded_cache_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t decoded_cache_lock = PTHREAD_MUTEX_INITIALIZER;
-static DecodedCacheEntry *decoded_cache;
+static DecodedCacheEntry *decoded_cache, *decoded_cache_tail;  // most-recent first, least-recent last
+#define DECODE_CACHE_BUCKETS 256
+static DecodedCacheEntry *decoded_cache_buckets[DECODE_CACHE_BUCKETS];
 static uint64_t decoded_cache_bytes, decoded_cache_budget = 64ull << 20;
 static uint32_t decoded_cache_entries;
 static _Atomic uint64_t decoded_cache_hits, decoded_cache_misses, decoded_cache_evictions;
@@ -901,6 +903,38 @@ static _Atomic uint64_t decoded_cache_bytes_reused, decoded_cache_ns_saved, deco
 static _Atomic bool decoded_cache_pressure;
 #define DECODE_CACHE_MAX_ENTRY (16ull << 20)
 #define DECODE_CACHE_MAX_ENTRIES 256
+
+static uint32_t decoded_cache_bucket(uint64_t key) {
+    return (uint32_t)(key ^ (key >> 32)) & (DECODE_CACHE_BUCKETS - 1);
+}
+
+// Promote an existing entry or insert a new one at the LRU head. Caller holds decoded_cache_lock.
+static void decoded_cache_lru_front(DecodedCacheEntry *e) {
+    if (decoded_cache == e) return;
+    if (e->prev) e->prev->next = e->next;
+    if (e->next) e->next->prev = e->prev;
+    else if (decoded_cache_tail == e) decoded_cache_tail = e->prev;
+    e->prev = NULL;
+    e->next = decoded_cache;
+    if (decoded_cache) decoded_cache->prev = e;
+    else decoded_cache_tail = e;
+    decoded_cache = e;
+}
+
+// Remove the least-recent entry from both indexes. Caller holds decoded_cache_lock.
+static DecodedCacheEntry *decoded_cache_evict_tail(void) {
+    DecodedCacheEntry *e = decoded_cache_tail;
+    if (!e) return NULL;
+    uint32_t bucket = decoded_cache_bucket(e->key);
+    DecodedCacheEntry **link = &decoded_cache_buckets[bucket];
+    while (*link && *link != e) link = &(*link)->hash_next;
+    if (*link) *link = e->hash_next;
+    if (e->prev) e->prev->next = NULL;
+    else decoded_cache = NULL;
+    decoded_cache_tail = e->prev;
+    e->next = e->prev = e->hash_next = NULL;
+    return e;
+}
 
 static void decoded_cache_init(void) {
     const char *e = getenv("MHGU_TEX_DECODE_CACHE_MB");
@@ -933,15 +967,15 @@ void vk_tex_decode_cache_pressure(bool pressure) {
     DecodedCacheEntry *drop = decoded_cache;
     uint64_t bytes = decoded_cache_bytes;
     uint32_t entries = decoded_cache_entries;
-    decoded_cache = NULL;
+    decoded_cache = decoded_cache_tail = NULL;
+    memset(decoded_cache_buckets, 0, sizeof decoded_cache_buckets);
     decoded_cache_bytes = 0;
     decoded_cache_entries = 0;
     pthread_mutex_unlock(&decoded_cache_lock);
 
     while (drop) {
         DecodedCacheEntry *next = drop->next;
-        free(drop->pixels);
-        free(drop);
+        free(drop);  // pixel storage is in the same allocation as its entry
         drop = next;
     }
     diag_log_detail("[tex-cache] Android memory pressure: cleared %u decoded entries (%.2f MiB); cache paused until memory recovers\n",
@@ -961,17 +995,13 @@ static uint64_t decoded_cache_key(const UpJob *j, uint64_t source_hash) {
 }
 
 // Copies while holding the lock so an LRU eviction cannot free the pixels mid-copy.
+// Bucketed lookup shortens the lock-held search; promotion and eviction are O(1).
 static bool decoded_cache_get(const UpJob *j, uint64_t key) {
     pthread_mutex_lock(&decoded_cache_lock);
-    DecodedCacheEntry **link = &decoded_cache;
-    while (*link) {
-        DecodedCacheEntry *e = *link;
+    uint32_t bucket = decoded_cache_bucket(key);
+    for (DecodedCacheEntry *e = decoded_cache_buckets[bucket]; e; e = e->hash_next) {
         if (e->key == key && e->bytes == j->output_bytes) {
-            if (link != &decoded_cache) {
-                *link = e->next;
-                e->next = decoded_cache;
-                decoded_cache = e;
-            }
+            decoded_cache_lru_front(e);
             memcpy(j->dst, e->pixels, (size_t)e->bytes);
             atomic_fetch_add_explicit(&decoded_cache_hits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&decoded_cache_bytes_reused, e->bytes, memory_order_relaxed);
@@ -979,7 +1009,6 @@ static bool decoded_cache_get(const UpJob *j, uint64_t key) {
             pthread_mutex_unlock(&decoded_cache_lock);
             return true;
         }
-        link = &e->next;
     }
     pthread_mutex_unlock(&decoded_cache_lock);
     atomic_fetch_add_explicit(&decoded_cache_misses, 1, memory_order_relaxed);
@@ -989,41 +1018,45 @@ static bool decoded_cache_get(const UpJob *j, uint64_t key) {
 static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) {
     if (atomic_load_explicit(&decoded_cache_pressure, memory_order_acquire)) return;
     uint64_t bytes = j->output_bytes;
-    if (!bytes || bytes > DECODE_CACHE_MAX_ENTRY || bytes > decoded_cache_budget) {
+    if (!bytes || bytes > DECODE_CACHE_MAX_ENTRY || bytes > decoded_cache_budget ||
+        bytes > (uint64_t)(SIZE_MAX - sizeof(DecodedCacheEntry))) {
         atomic_fetch_add_explicit(&decoded_cache_skipped_large, 1, memory_order_relaxed);
         return;
     }
-    DecodedCacheEntry *fresh = calloc(1, sizeof *fresh);
-    uint8_t *pixels = malloc((size_t)bytes);
-    if (!fresh || !pixels) { free(fresh); free(pixels); return; }
-    memcpy(pixels, j->dst, (size_t)bytes);
-    fresh->key = key, fresh->bytes = bytes, fresh->decode_ns = decode_ns, fresh->pixels = pixels;
+    // One contiguous allocation avoids a second allocator call and a separate pixel block per entry.
+    DecodedCacheEntry *fresh = malloc(sizeof *fresh + (size_t)bytes);
+    if (!fresh) return;
+    memset(fresh, 0, sizeof *fresh);
+    fresh->key = key, fresh->bytes = bytes, fresh->decode_ns = decode_ns;
+    fresh->pixels = (uint8_t *)(fresh + 1);
+    memcpy(fresh->pixels, j->dst, (size_t)bytes);
 
     pthread_mutex_lock(&decoded_cache_lock);
     if (atomic_load_explicit(&decoded_cache_pressure, memory_order_relaxed)) {
         pthread_mutex_unlock(&decoded_cache_lock);
-        free(fresh->pixels), free(fresh);
+        free(fresh);
         return;
     }
-    for (DecodedCacheEntry *e = decoded_cache; e; e = e->next) {
+    uint32_t bucket = decoded_cache_bucket(key);
+    for (DecodedCacheEntry *e = decoded_cache_buckets[bucket]; e; e = e->hash_next) {
         if (e->key == key && e->bytes == bytes) {
             pthread_mutex_unlock(&decoded_cache_lock);
-            free(fresh->pixels), free(fresh);
+            free(fresh);
             return;  // another worker populated the same content while this one decoded it
         }
     }
     while (decoded_cache && (decoded_cache_bytes + bytes > decoded_cache_budget ||
                              decoded_cache_entries >= DECODE_CACHE_MAX_ENTRIES)) {
-        DecodedCacheEntry **tail = &decoded_cache;
-        while ((*tail)->next) tail = &(*tail)->next;
-        DecodedCacheEntry *old = *tail;
-        *tail = NULL;
+        DecodedCacheEntry *old = decoded_cache_evict_tail();
+        if (!old) break;
         decoded_cache_bytes -= old->bytes;
         decoded_cache_entries--;
-        free(old->pixels), free(old);
+        free(old);
         atomic_fetch_add_explicit(&decoded_cache_evictions, 1, memory_order_relaxed);
     }
-    fresh->next = decoded_cache, decoded_cache = fresh;
+    fresh->hash_next = decoded_cache_buckets[bucket];
+    decoded_cache_buckets[bucket] = fresh;
+    decoded_cache_lru_front(fresh);
     decoded_cache_bytes += bytes;
     decoded_cache_entries++;
     pthread_mutex_unlock(&decoded_cache_lock);

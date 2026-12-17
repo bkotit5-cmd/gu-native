@@ -31,7 +31,7 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_near_leaves, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
-                     live_reshade_hud_protect, live_performance_monitor, live_part_sync = {1}, live_fsr1_sharp;
+                     live_reshade_hud_protect, live_performance_monitor, live_mod_logging, live_part_sync = {1}, live_fsr1_sharp;
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -103,6 +103,8 @@ static XplayLive live_xplay;  // (under live_ldn_lock too: config_live_crossplay
 static void publish_live(const Config *c, bool all) {
     if (all || c->performance_monitor != saved.performance_monitor)
         SDL_SetAtomicInt(&live_performance_monitor, c->performance_monitor);
+    if (all || c->mod_logging != saved.mod_logging)
+        SDL_SetAtomicInt(&live_mod_logging, c->mod_logging);
     if (all || c->part_sync != saved.part_sync) SDL_SetAtomicInt(&live_part_sync, c->part_sync);
     if (all || c->fps != saved.fps) set_float(&live_fps, (float)c->fps);
     if (all || c->fov != saved.fov) set_float(&live_fov, c->fov);
@@ -193,6 +195,7 @@ static void publish_live(const Config *c, bool all) {
 // Counts the live settings' publishes (a save, the start): what is drawn from them may change when it moves
 int config_live_generation(void) { return SDL_GetAtomicInt(&live_gen); }
 int config_live_performance_monitor(void) { return SDL_GetAtomicInt(&live_performance_monitor); }
+int config_live_mod_logging(void) { return SDL_GetAtomicInt(&live_mod_logging); }
 int config_live_part_sync(void) { return SDL_GetAtomicInt(&live_part_sync); }
 void config_store_loaded(const Config *c) {
     diag_performance_monitor_set(c->performance_monitor != 0);

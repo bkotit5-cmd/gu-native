@@ -232,6 +232,7 @@ typedef struct {
     int compat_mode;          // [Graphics] CompatibilityMode: Vulkan fallbacks for drivers that need them (nvn/vulkan/device.c)
     int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
     int part_sync;            // [Multiplayer] PartSync: immediate large-monster part-break synchronization
+    int mod_logging;          // [Application] ModLogging: include Forge and guest/plugin diagnostic lines in log.txt
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -296,6 +297,7 @@ enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORM
 
 extern Config g_config;
 int config_live_performance_monitor(void); // [Application] PerformanceMonitor: low-overhead periodic performance sampling
+int config_live_mod_logging(void);         // [Application] ModLogging: include Forge and guest/plugin log lines
 extern uint32_t g_render_size[2];  // read by the game code (tools/gen.py PATCHES: its docked render size)
 extern float g_render_aspect;      // the picture's shape, 16:10 or wider: the 3D cameras' aspect (tools/gen.py PATCHES)
 extern float g_fov_scale;          // boot diagnostic value; camera_fovy reads config_live_fov()
