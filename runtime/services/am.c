@@ -34,11 +34,22 @@ static const char *applet_message_name(uint32_t message) {
     }
 }
 
-/* Queue exactly the two mode-change notifications under the same lock used by ReceiveMessage. */
+extern void vk_render_target_debug_log(int enabled);
+
+/* Publish mode/size and queue both notifications as one operation under the applet queue lock. */
 static bool am_debug_queue_mode_messages(int mode) {
     bool queued = false;
     pthread_mutex_lock(&g_klock);
     if (msg_event && msg_count <= 14) {
+        if (mode == 0) {
+            g_render_size[0] = 1280;
+            g_render_size[1] = 720;
+            atomic_store_explicit(&debug_op_trace, 1, memory_order_release);
+            vk_render_target_debug_log(1);
+        } else {
+            g_render_size[0] = debug_saved_render_size[0];
+            g_render_size[1] = debug_saved_render_size[1];
+        }
         msg_queue[msg_count++] = 30;
         msg_queue[msg_count++] = 31;
         atomic_store_explicit(&debug_operation_mode, mode, memory_order_release);
@@ -71,20 +82,13 @@ void am_debug_operation_mode_cycle_frame(void) {
         }
         debug_saved_render_size[0] = g_render_size[0];
         debug_saved_render_size[1] = g_render_size[1];
-        g_render_size[0] = 1280;
-        g_render_size[1] = 720;
         if (!am_debug_queue_mode_messages(0)) {
-            g_render_size[0] = debug_saved_render_size[0];
-            g_render_size[1] = debug_saved_render_size[1];
             if (!debug_queue_wait_logged)
                 LOG("[am] debug mode-cycle waiting: applet message queue is full\n");
             debug_queue_wait_logged = true;
             return;
         }
         debug_queue_wait_logged = false;
-        atomic_store_explicit(&debug_op_trace, 1, memory_order_release);
-        extern void vk_render_target_debug_log(int enabled);
-        vk_render_target_debug_log(1);
         debug_op_frames = 180;  // three seconds at 60 update frames per second
         atomic_store_explicit(&debug_op_cycle_state, 2, memory_order_release);
         LOG("[am] debug mode-cycle: handheld (mode=0), g_render_size=%ux%u; queued messages 30 and 31\n",
@@ -93,11 +97,7 @@ void am_debug_operation_mode_cycle_frame(void) {
     }
     if (state == 2) {
         if (debug_op_frames && --debug_op_frames) return;
-        g_render_size[0] = debug_saved_render_size[0];
-        g_render_size[1] = debug_saved_render_size[1];
         if (!am_debug_queue_mode_messages(1)) {
-            g_render_size[0] = 1280;
-            g_render_size[1] = 720;
             debug_op_frames = 1;
             if (!debug_queue_wait_logged)
                 LOG("[am] debug mode-cycle waiting to restore docked mode: applet message queue is full\n");
@@ -113,7 +113,6 @@ void am_debug_operation_mode_cycle_frame(void) {
     }
     if (state == 3 && debug_op_frames && --debug_op_frames) return;
     atomic_store_explicit(&debug_op_trace, 0, memory_order_release);
-    extern void vk_render_target_debug_log(int enabled);
     vk_render_target_debug_log(0);
     LOG("[am] debug mode-cycle complete; final g_render_size=%ux%u\n", g_render_size[0], g_render_size[1]);
     atomic_store_explicit(&debug_op_cycle_state, 0, memory_order_release);
