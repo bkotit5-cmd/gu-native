@@ -17,9 +17,7 @@ The branch retains the two earlier texture-lifecycle commits, in order:
 Additional commits in parent order:
 
 - `234d57f045c76b38fb310ae1ebf50015c838ea25` — Guard Vulkan texture bindings against finalized descriptors.
-- `1137a14c2727bcaf2e3d64f7f154069852f3554b` — Respect MoveSync Log for fingerprint detail output.
 - `7a07bbddb604e35c363e41c5d009d2e59f7356a8` — Keep texture allocator failures in the normal log.
-- `48851acfe581464378f7133d4b02dad279d23122` — Log rejected stale and duplicate MoveSync packets.
 - `466052d2318ccb0c75e3a498ad9247dfdb3fa6ef` — Preserve unknown descriptors during full texture slot sweep.
 - `0c21fec83c9ec6a4aac4c38cfa897033cf56bf11` — Document runtime optimization status and validation gaps (documentation-only snapshot).
 - `db523632ff9da60e4b442cf33f31beac050b0a0b` — Clarify runtime and documentation snapshot commits.
@@ -58,16 +56,7 @@ Additional commits in parent order:
 - `439a30052d08a8a232f7baf154deacd1491a1d15` — Update log prefix levels for optimization diagnostics.
 - `291e20bc9f4d8a4baf443e85b51e96cdaec5f3d2` — Document Detailed Log requirement for GPU timestamp profiling.
 - `fb093db63d3d7230bfad825fa13eaf5ca8081e8f` — Clarify ASTC decode summary worker-pool metric.
-- `185dec4f4e6c7c317532cbf30c2897d65146a9cc` — Route nonfatal MoveSync setup status through opt-in diagnostics.
-- `1e26e1de8692901075b14df43460f06c38b92e8d` — Keep nonfatal MoveSync fingerprint errors out of default normal log.
 - `692650545686c9d4876944b58190412165d6e02b` — Skip nonfatal allocator diagnostic work when Detailed Log is off.
-- `731222912c86a1bf8c834ec9551a0729b078735b` — Cache per-mod MoveSync fingerprint components for later diagnostics.
-- `6fbc8bb48b7d9b468f581e94afe7437e12b1d2a7` — Expose cached MoveSync fingerprint diagnostics.
-- `1e40397f35f1530bbd9f064960ea57640a2fcabe` — Rate-limit MoveSync protocol mismatch diagnostics.
-- `a407d6a2bf09eee26a911258a4f0f8619695fbf7` — Defer MoveSync peer diagnostics until logging is enabled.
-- `c6b15f1e4f73c9fee29f6e4c573101c0b306f6e3` — Document MoveSync protocol rejection and cached diagnostics.
-- `8a11ef1d458d758c87512d18b2cf19c2345de955` — Document cached MoveSync fingerprint logging.
-- `97a066c4dcd8da85ae9563123ea90a026239f5ba` — Fingerprint all successfully loaded Forge NRO plugins for MoveSync.
 - `5b71e7a6102e65e5989d3f69a0240edab562957f` — Preserve original Forge source line endings after the NRO fingerprint change.
 - `3b061e92e1768ef8a890cc29a2063a7bdd3d7156` — Add the POSIX string declarations and record automatic NRO fingerprint validation status.
 
@@ -101,11 +90,8 @@ The settings/source audit confirms the UI order:
 
 1. Detailed Log
 2. Performance Monitor
-3. MoveSync Log
 
-The three stored settings are separate. Performance Monitor has its own 30-second summary path when Detailed Log is off; richer Detailed Log renderer output takes precedence when Detailed Log is on. The one-frame `gpuprof` request is ignored unless Detailed Log is active, and all `[gpuprof]` output uses the Detailed Log channel. MoveSync Log is intentionally independent of Detailed Log, defaults to Off, and supports the `MHGU_LOG_MOVESYNC=1` override.
 
-MoveSync packet-level diagnostics (fingerprint components, packet rejection, TX/RX, wait/apply and handshake traces) remain a separate opt-in channel behind MoveSync Log. Nonfatal setup/fingerprint/hook status uses Detailed Log when it is active; with Detailed Log Off, those status messages appear only when MoveSync Log is explicitly enabled. With both switches Off, no nonfatal MoveSync diagnostic is written to the always-on normal log. Performance Monitor also remains its own opt-in source of 30-second performance summaries when Detailed Log is Off. These separate switches are retained rather than merged into Detailed Log.
 
 The settings matrix has been checked against source/config/UI wiring only. It has not been exercised as a runtime test across all combinations.
 
@@ -148,26 +134,12 @@ This is output-equivalence evidence for those harness cases. It is not an applic
 - ASTC remains on the CPU LDR decoder in the inspected path.
 - A compute fast path is not proof of better performance on every GPU or texture size.
 
-### MoveSync
-
-The source contains protocol-3 handshake/fingerprint checks, a hook on the common hunter motion function, capture of motion ID/starting frame/playback rate/action state, outgoing/incoming sequence handling, and apply/skip/wait paths. Fingerprint mismatch prevents compatibility. Mods that bypass the common motion function or change bones, pose, IK or their own animation runtime may need an adapter.
-
-**Latest uploaded test-log findings:** the Rise-like drinking plugin was loaded, and the local observer captured the modded motion IDs `2245` and `2243`. The network portion did not pass compatibility: the log reported a peer fingerprint mismatch (`c88f5987` vs `13f95a86`) and also contained peers sending protocol 2 to this protocol-3 build. The protocol-2 warning was repeated 1,557 times. No `TX`, `RX`, `APPLY`, `SKIP` or `WAIT` motion records were found in the uploaded log. This means local capture worked, but the captured session did not establish a compatible peer for motion exchange.
-
-**Source follow-up now present:** per-mod fingerprint hashes/file counts/sizes are cached during startup and printed when MoveSync Log is enabled later, without rescanning the mod directory during gameplay. The local aggregate and peer fingerprint prefixes are 16 characters for comparison. Protocol mismatch output is limited to one record per peer slot/session nonce and is not marked as already logged while both diagnostic channels are Off; peer compatibility status is likewise emitted once when MoveSync Log is subsequently enabled. Protocol 3 remains intentionally incompatible with protocol 2, because their fingerprint rules differ. Every participant must use the same MHGU Recomp build before comparing mod fingerprints.
-
-**Automatic Forge NRO fingerprinting now present:** Forge records the exact source path for every NRO that it successfully loads after RomFS layer/override resolution. MoveSync hashes the complete binary and filename for each loaded plugin automatically, in Forge's effective load order; the old three-plugin allowlist is removed. The diagnostic-only `rgs_probe.nro` remains excluded. `movesync.txt` is retained only for external sidecar motion assets and ExeFS patches. This is deliberately conservative: a different HUD, skin, or quality-of-life NRO can also reject a peer even when the moveset files themselves match. Plugin order is not rewritten by this change, so the fingerprint follows the loader's actual order. This is source-reviewed only and does not establish successful multiplayer synchronization.
-
-MoveSync is still **not runtime-verified**. The next test requires two devices with the same protocol-3 build and identical move-affecting mod files/dependencies/load order, testing both directions: attack, dodge, charge, healing, starting frame/rate, action-state mismatch, packet loss/latency, retransmission, stale packets, fingerprint match/mismatch and MoveSync disabled. The result must be the correct modded animation on the remote hunter—not merely successful TX/RX logs.
-
 ## Build and runtime validation ledger
 
 | Validation | Status |
 |---|---|
 | Branch and required commit history | Repository check passed |
 | Static review of changed descriptor/allocator/log paths | Performed; compilation not established |
-| Nonfatal optimization log-routing audit | Source call sites checked; renderer/allocator/profiler diagnostics use Detailed Log; MoveSync and Performance Monitor retain their separate opt-in toggles |
-| MoveSync fingerprint follow-up | Cached diagnostics plus automatic SHA-256 hashing of every successfully loaded Forge NRO reviewed in source; sidecar/ExeFS manifest remains; not built or runtime-tested |
 | ASTC worker-pool source review | Manual ownership, row partition and fallback-path review performed; compilation not established |
 | Vulkan guest/pass timestamp profiler source path | Present in source; no target-device capture collected |
 | ReShade graphics/compute pass timestamp markers | Added to source with explicit command-buffer association and 512-query capacity; no build or target-driver capture collected |
@@ -179,7 +151,6 @@ MoveSync is still **not runtime-verified**. The next test requires two devices w
 | Poco X8 Pro / Mali-G720 MC8 runtime after these commits | Not run |
 | Windows Intel UHD runtime after these commits | Not run; existing log/screenshot reviewed |
 | More-than-one-hour Android and Windows stability after changes | Not verified |
-| Two-device MoveSync animation test | Not run |
 | 30/60/90/120 FPS thermal/frame-time matrix | Not run |
 | GPU per-pass / ReShade / GLSL profiling | Not run |
 
@@ -190,10 +161,8 @@ No build or GitHub Actions workflow was started. No render scale, resolution, MS
 1. Build Android and Windows when explicitly authorized; resolve compile/link errors before runtime tests.
 2. Reproduce black-world/type mismatch and capture lifecycle diagnostics from before resource loading through failure.
 3. Re-test slot allocation and descriptor lifetime under allocation pressure and over-one-hour sessions on both platforms.
-4. Verify all Detailed Log / Performance Monitor / MoveSync Log combinations in a fresh session.
-5. Run two-device MoveSync tests and verify visible remote animation correctness.
-6. Benchmark BC and ASTC texture decode/upload, including ASTC serial (`MHGU_ASTC_SERIAL=1`) versus parallel on every ASTC footprint and edge-size combinations, then cold/warm shader/pipeline paths.
-7. Use the one-frame `gpuprof` capture for guest and per-ReShade-pass GPU timing on Mali/Intel UHD; separately instrument/verify the non-ReShade GLSL path, then compare at fixed user-selected settings.
-8. Run thermal, memory-pressure and long-session checks at 30/60/90/120 FPS.
+4. Benchmark BC and ASTC texture decode/upload, including ASTC serial (`MHGU_ASTC_SERIAL=1`) versus parallel on every ASTC footprint and edge-size combinations, then cold/warm shader/pipeline paths.
+5. Use the one-frame `gpuprof` capture for guest and per-ReShade-pass GPU timing on Mali/Intel UHD; separately instrument/verify the non-ReShade GLSL path, then compare at fixed user-selected settings.
+6. Run thermal, memory-pressure and long-session checks at 30/60/90/120 FPS.
 
 Update this ledger only when corresponding build, log, benchmark or runtime evidence exists.

@@ -1,6 +1,6 @@
 # Performance Monitor
 
-The **Application > Performance Monitor** toggle is independent of **Detailed Log** and **MoveSync Log**.
+The **Application > Performance Monitor** toggle is independent of **Detailed Log**.
 
 When enabled with Detailed Log off:
 - The Vulkan execution thread samples frame intervals and renderer counters in short internal windows.

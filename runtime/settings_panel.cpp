@@ -841,148 +841,6 @@ void load_cheats() {
     cheat_tab.saved = cheat_tab.draft;
 }
 
-// Move Sync's selection is edited separately from the normal mod enable switches.
-// Entries remain paths relative to mods/, so existing motion-specific selections are preserved.
-struct MoveSyncMods {
-    std::vector<std::string> draft, saved;
-} movesync_mods;
-bool movesync_restart_pending;  // the runtime fingerprint is rebuilt at game startup
-
-std::string movesync_entry_mod(const std::string &entry) {
-    size_t slash = entry.find('/');
-    return entry.substr(0, slash);
-}
-bool movesync_entry_valid(const std::string &entry) {
-    if (entry.empty() || entry.front() == '/' || entry.front() == '\\' || entry.find(':') != std::string::npos)
-        return false;
-    std::string part;
-    for (size_t i = 0; i <= entry.size(); ++i) {
-        char ch = i < entry.size() ? entry[i] : '/';
-        if (ch == '\\') ch = '/';
-        if (ch == '/') {
-            if (part.empty() || part == "." || part == "..") return false;
-            part.clear();
-        } else {
-            if ((unsigned char)ch < 0x20 || ch == 0x7f) return false;
-            part += ch;
-        }
-    }
-    return true;
-}
-bool movesync_mod_selected(const std::string &name) {
-    for (const std::string &entry : movesync_mods.draft)
-        if (movesync_entry_mod(entry) == name)
-            return true;
-    return false;
-}
-bool movesync_mod_enabled(const std::string &name) {
-    for (const ModEntry &mod : mods.draft)
-        if (name == mod.name)
-            return mod.on;
-    return false;
-}
-void movesync_mod_toggle(const std::string &name, bool selected) {
-    movesync_mods.draft.erase(
-        std::remove_if(movesync_mods.draft.begin(), movesync_mods.draft.end(),
-                       [&name](const std::string &entry) { return movesync_entry_mod(entry) == name; }),
-        movesync_mods.draft.end());
-    if (selected && movesync_mod_enabled(name))
-        movesync_mods.draft.push_back(name);  // name only: select the complete mod folder
-}
-void load_movesync_mods() {
-    movesync_mods.draft.clear();
-    char path[1400];
-    snprintf(path, sizeof path, "%s/movesync.txt", mods_dir());
-    FILE *f = fopen(path, "rb");
-    if (f) {
-        char line[512];
-        bool first = true;
-        while (fgets(line, sizeof line, f)) {
-            size_t len = strlen(line);
-            if (first && len >= 3 && (unsigned char)line[0] == 0xef &&
-                (unsigned char)line[1] == 0xbb && (unsigned char)line[2] == 0xbf)
-                memmove(line, line + 3, len - 2);
-            first = false;
-            line[strcspn(line, "\r\n")] = 0;
-            char *entry = line;
-            while (*entry && isspace((unsigned char)*entry)) entry++;
-            size_t n = strlen(entry);
-            while (n && isspace((unsigned char)entry[n - 1])) entry[--n] = 0;
-            if (!n || *entry == '#' || *entry == ';') continue;
-            std::string value(entry);
-            std::replace(value.begin(), value.end(), '\\', '/');
-            if (!movesync_entry_valid(value)) continue;
-            if (std::find(movesync_mods.draft.begin(), movesync_mods.draft.end(), value) ==
-                movesync_mods.draft.end())
-                movesync_mods.draft.push_back(std::move(value));
-        }
-        fclose(f);
-    }
-    movesync_mods.saved = movesync_mods.draft;
-}
-bool movesync_mods_dirty() { return movesync_mods.draft != movesync_mods.saved; }
-int movesync_selected_mod_count() {
-    std::vector<std::string> names;
-    for (const std::string &entry : movesync_mods.draft) {
-        std::string name = movesync_entry_mod(entry);
-        if (movesync_mod_enabled(name) &&
-            std::find(names.begin(), names.end(), name) == names.end())
-            names.push_back(std::move(name));
-    }
-    return (int)names.size();
-}
-bool save_movesync_mods(char *error, size_t error_size) {
-    char path[1400], temporary[1450];
-    int n = snprintf(path, sizeof path, "%s/movesync.txt", mods_dir());
-    if (n < 0 || (size_t)n >= sizeof path) {
-        snprintf(error, error_size, "The Move Sync selection path is too long.");
-        return false;
-    }
-    n = snprintf(temporary, sizeof temporary, "%s.tmp", path);
-    if (n < 0 || (size_t)n >= sizeof temporary) {
-        snprintf(error, error_size, "The temporary Move Sync selection path is too long.");
-        return false;
-    }
-
-    std::vector<std::string> entries;
-    for (const std::string &entry : movesync_mods.draft) {
-        if (!movesync_entry_valid(entry)) {
-            snprintf(error, error_size, "The Move Sync selection contains an invalid path.");
-            return false;
-        }
-        if (!movesync_mod_enabled(movesync_entry_mod(entry))) continue;
-        if (std::find(entries.begin(), entries.end(), entry) == entries.end())
-            entries.push_back(entry);
-    }
-
-    FILE *f = fopen(temporary, "wb");
-    if (!f) {
-        snprintf(error, error_size, "Cannot write %s.", path);
-        return false;
-    }
-    fputs("# Move Sync manual selection; one enabled mod folder or relative subpath per line.\n"
-          "# Folder names are local to this device and are not part of the fingerprint.\n", f);
-    for (const std::string &entry : entries)
-        fprintf(f, "%s\n", entry.c_str());
-    bool ok = !ferror(f);
-    if (fclose(f) != 0) ok = false;
-    if (!ok) {
-        remove(temporary);
-        snprintf(error, error_size, "Could not finish writing %s.", path);
-        return false;
-    }
-#ifdef _WIN32
-    remove(path);
-#endif
-    if (rename(temporary, path) != 0) {
-        remove(temporary);
-        snprintf(error, error_size, "Could not replace %s.", path);
-        return false;
-    }
-    movesync_mods.draft = std::move(entries);
-    return true;
-}
-
 bool mods_restart() { return !same_mods(mods.saved, mods.boot); }
 void load_mods() {
     ModEntry all[MODS_MAX];
@@ -994,7 +852,6 @@ void load_mods() {
         mods.boot_set = true;
     }
     mods.scan.reset();
-    load_movesync_mods();
 }
 void start_scan() {
     auto result = std::make_shared<ScanResult>();
@@ -1162,8 +1019,6 @@ bool equal(const Config &a, const Config &b) {
     SAME(detailed_log);
     SAME(performance_monitor);
     SAME(partsync_log);
-    SAME(movesync_log);
-    SAME(movesync_enabled);
     SAME(village_in_hub);
     SAME(ps1_filter);
     SAME(reshade_hud_protect);
@@ -1240,7 +1095,7 @@ bool equal(const Config &a, const Config &b) {
     }
     return true;
 }
-bool dirty() { return !equal(s.draft, s.saved) || mods_dirty() || cheats_dirty() || movesync_mods_dirty(); }
+bool dirty() { return !equal(s.draft, s.saved) || mods_dirty() || cheats_dirty(); }
 bool pending_text() {
     bool editing = s.view == View::Keyboard;
     for (const auto &o : s.origins)
@@ -1325,7 +1180,6 @@ void discard() {
     s.draft = s.saved;
     mods.draft = mods.saved;
     cheat_tab.draft = cheat_tab.saved;
-    movesync_mods.draft = movesync_mods.saved;
     quest_keys();
     s.error.clear();
     s.saved_notice = false;
@@ -4035,11 +3889,6 @@ MENU_PAGE("mods/dlc", "DLC and event quests", "mods", 30);  // (1.0: the qol gro
 MENU_PAGE("mods/forge", "Forge", "mods", 40);               // (1.0: the mods group's, S44)
 MENU_PAGE("mods/textures", "Texture packs", "mods", 50);    // (1.0: S26)
 MENU_PAGE("system/menu", "This menu", "system", 20);
-MENU_PAGE("system/menu/movesync", "Move Sync mods", "system/menu", 20, {}, [](Row &r) {
-    const int selected = movesync_selected_mod_count();
-    r.value = selected ? fmt("%d selected", selected) : std::string(tr("None selected"));
-    r.help = tr("Choose which enabled mod folders contribute to the Move Sync fingerprint. Selecting a mod includes its whole folder. This is a manual selection; it never guesses which mods change moves. Press Save, then restart the game to rebuild the fingerprint.");
-});
 MENU_PAGE("system/game", "Your game", "system", 30);
 MENU_PAGE("system/code", "Game code", "system", 40);  // (1.0: the build group's, S46)
 
@@ -5228,42 +5077,6 @@ void reset_system_menu_10() {
 }
 MENU_ENTRY("system/menu", 10, rows_system_menu_10, reset_system_menu_10);
 
-void rows_system_movesync_mods_10(std::vector<Row> &r) {
-    note(r, "movesync.selection.info",
-         tr("Select the mod folders whose contents affect hunter moves or animations. Each selected folder is fingerprinted recursively. Both players must select equivalent content and keep the same relative mod load order. Folder names may differ. Press Save and restart the game to rebuild the fingerprint."));
-    if (mods.draft.empty()) {
-        note(r, "movesync.selection.empty", tr("No mod folders were found. Install a mod first."));
-        return;
-    }
-    int enabled = 0, selected = 0;
-    for (const ModEntry &mod : mods.draft) {
-        const std::string name = mod.name;
-        const bool chosen = movesync_mod_selected(name);
-        if (mod.on) {
-            enabled++;
-            selected += chosen;
-        }
-        Row row;
-        row.id = "movesync.mod." + name;
-        row.title = name;
-        row.value = mod.on ? tr(chosen ? "On" : "Off") : tr("Mod disabled");
-        row.toggle = mod.on && chosen ? 1 : 0;
-        row.enabled = mod.on;
-        row.adjust = [name](int value) { movesync_mod_toggle(name, value > 0); };
-        row.activate = [name]() { movesync_mod_toggle(name, !movesync_mod_selected(name)); };
-        row.help = mod.on
-                       ? tr("Selects this entire mod folder for Move Sync. All files beneath it are fingerprinted; unrelated textures or HUD files can also cause a mismatch.")
-                       : tr("This mod is currently disabled. Enable it in Mods first, then select it here.");
-        r.push_back(std::move(row));
-    }
-    note(r, "movesync.selection.count",
-         fmt("%d of %d enabled mods selected. Press Save, then restart the game to apply.", selected, enabled));
-}
-void reset_system_movesync_mods_10() {
-    movesync_mods.draft.clear();
-}
-MENU_ENTRY("system/menu/movesync", 10, rows_system_movesync_mods_10, reset_system_movesync_mods_10);
-
 // System > Your game > Verify game files (runtime/verify.c; the MH4U port's same view and words): while it runs, its
 // progress, Cancel and Back (it goes on with the menu closed); then its report: what was found, what to do, Check again
 bool verify_busy(const VerifyState &v) { return v.stage == VERIFY_LISTING || v.stage == VERIFY_READING; }
@@ -5389,10 +5202,6 @@ void rows_system_game_10(std::vector<Row> &r) {
     r.back().help = tr("Collects lightweight frame-time, renderer CPU, GPU-wait, draw/pass, vertex-cache, and Android thermal/clock samples. With Detailed Log off, it writes a summary every 30 seconds and thermal data every 60 seconds. When Detailed Log is on, its richer renderer diagnostics take precedence. It does not enable per-frame hitch tracing.");
     add_bool(r, "log.partsync", "PartSync log", &s.draft.partsync_log, ini("PartSyncLog"));
     r.back().help = tr("Records PartSync send, receive, apply and packet-drop events for large-monster part breaks. Detailed Log also includes these events. No per-frame output.");
-    add_bool(r, "log.movesync", "MoveSync log", &s.draft.movesync_log, ini("MoveSyncLog"));
-    r.back().help = tr("Records peer compatibility fingerprints, local motion capture, outgoing/received packets, action-state waits, remote motion applications and failures. Enable this only while diagnosing moveset synchronization.");
-    add_bool(r, "movesync.enabled", "Move Sync", &s.draft.movesync_enabled, ini("MoveSync"));
-    r.back().help = tr("Enables or disables visual synchronization of modded hunter animations in multiplayer. Both players need matching move-affecting mod content and compatible effective load order. This does not change movement, hit registration, damage or monster HP. Applies immediately when saved; no restart required.");
 }
 MENU_ENTRY("system/game", 10, rows_system_game_10);
 
@@ -5543,18 +5352,7 @@ bool save() {
         }
         mods.saved = mods.draft;
     }
-    // Rewrite the one central manifest when its selection changes or when a mod is enabled/disabled.
-    // Disabled folders are omitted so the runtime never receives a stale selection for an unloaded mod.
-    const bool movesync_selection_changed = movesync_mods_dirty();
-    if (movesync_selection_changed || mods_changed) {
-        if (!save_movesync_mods(error, sizeof error)) {
-            s.error = settings_text(s.draft.language, error);
-            return false;
-        }
-        movesync_mods.saved = movesync_mods.draft;
-        movesync_restart_pending = true;
-    }
-    if (cheats_dirty()) {
+        if (cheats_dirty()) {
         std::unique_ptr<bool[]> on(new bool[cheat_tab.draft.size() + 1]);
         for (size_t i = 0; i < cheat_tab.draft.size(); ++i)
             on[i] = cheat_tab.draft[i] != 0;
@@ -7211,7 +7009,7 @@ std::string view_detail() {
                : "";
 }
 const char *saved_text() {
-    return tr((config_restart_required(&s.draft) || mods_restart() || movesync_restart_pending)
+    return tr((config_restart_required(&s.draft) || mods_restart())
                   ? "Saved - restart pending" : "Saved");
 }
 // What a row or a key asked for this frame (Save), and what the draft's changes undo (the "Saved" notice)
@@ -7223,7 +7021,7 @@ void commands(const Config &before) {
         if (cmd == Command::Save && save() && (!touch_ui() || s.focus == "save"))
             focus(current_page() == "shader" ? "save" : "reset");
     }
-    if (dirty() && (!equal(before, s.draft) || mods_dirty() || cheats_dirty() || movesync_mods_dirty()))
+    if (dirty() && (!equal(before, s.draft) || mods_dirty() || cheats_dirty()))
         s.saved_notice = false;
     if (ui_action_failed())
         s.error = tr("Restart failed. The game is still running.");

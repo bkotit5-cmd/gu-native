@@ -23,7 +23,6 @@ This repository is a fork of [KHORNE's gu-native](https://github.com/khorne-hub/
 - [Mods, cheats and extra content](#mods-cheats-and-extra-content)
 - [Forge 2.0.0 plugin support](#forge-200-plugin-support)
 - [Multiplayer and lag compensation](#multiplayer-and-lag-compensation)
-  - [MoveSync animation synchronization guide](docs/MULTIPLAYER_MOVESET_SYNC.md)
 - [Saves, verification and the on-device builder](#saves-verification-and-the-on-device-builder)
 - [Detailed Log and diagnostics](#detailed-log-and-diagnostics)
   - [Normal vs Detailed Log guide](docs/LOGGING_GUIDE.md)
@@ -280,7 +279,7 @@ The HLE heap ends at `0x08000000`. The game's own heap begins separately at `HEA
 
 ## Multiplayer and lag compensation
 
-Multiplayer options include local-network play, internet hubs, supported crossplay modes, hub discovery, chat and friends features. Networking depends on compatible game versions and the selected backend. The optional MoveSync animation path and its two-device validation procedure are documented in the [MoveSync guide](docs/MULTIPLAYER_MOVESET_SYNC.md); animation synchronization is not considered verified until both clients display the modded motion correctly.
+Multiplayer options include local-network play, internet hubs, supported crossplay modes, hub discovery, chat and friends features. Networking depends on compatible game versions and the selected backend.
 
 The default internet hub is a community-operated service, not a service operated by this repository's maintainers. A hub server can see the connecting player's IP address. Review the online notice and connect only to servers you trust.
 

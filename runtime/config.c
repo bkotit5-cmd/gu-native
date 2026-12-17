@@ -70,9 +70,9 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // no hub server or matchmaking key remembered yet; the gyro's aim off, at its usual sensitivity; the effects drawn. The fields
 // after it are zero by default, with no value here: crossplay off, the rewards sent one at a time, as the game does, no
 // smoothing of a drag's turn and no camera shake; PartSync is enabled separately below, its log off)
-Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, 
                    .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0};
-Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, .movesync_enabled = 1,
+Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, 
                                             .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
@@ -851,14 +851,7 @@ static const char DEFAULT_INI[] =
     "; Default: Off\n"
     "PartSyncLog = Off\n"
     "\n"
-    "; Extra multiplayer moveset synchronization diagnostics, independent of DetailedLog.\n"
-    "; Default: Off\n"
-    "MoveSyncLog = Off\n"
-    "\n"
-    "; Enable visual moveset synchronization for compatible modded moves in multiplayer.\n"
-    "; Default: On\n"
-    "MoveSync = On\n"
-    "\n"
+
     "; Android: at most once a day, the app asks GitHub for the latest release of khorne-hub/gu-native (nothing else is\n"
     "; sent) and says so at the next start when there is a newer version. It never downloads or installs anything.\n"
     "; On, Off\n"
@@ -1205,8 +1198,6 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Application", "DetailedLog", detailed_log, false),
     ON_OFF("Application", "PerformanceMonitor", performance_monitor, false),
     ON_OFF("Application", "PartSyncLog", partsync_log, false),
-    ON_OFF("Application", "MoveSyncLog", movesync_log, false),
-    ON_OFF("Application", "MoveSync", movesync_enabled, false),
 #ifndef __ANDROID__  // (a phone's settings button is always on the screen: no notice, no key)
     ON_OFF("Application", "MenuHintSeen", menu_hint_seen, false),
 #endif

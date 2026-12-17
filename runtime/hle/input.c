@@ -99,7 +99,6 @@ static void fill_state(Cpu *c) {
     hpscale_tick();  // (the hub host's [Monster HP] settings to the others)
     villagehub_tick(c);  // release the Chinese Village quest text bundle when leaving the Hub / Pub
     hitsync_tick();  // (native Local Play hit reports and integrity checks)
-    movesync_tick(c);  // (visual motion state for peers with identical move-affecting mods)
     chat_tick(c);  // (a line typed after "/": sent as a shoutout is, runtime/hle/chat.c)
     presence_tick(c);  // (Discord Rich Presence, once a second: runtime/hle/presence.c)
     uint8_t *s = ARGP(0);
