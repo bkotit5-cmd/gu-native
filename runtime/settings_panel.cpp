@@ -5187,6 +5187,8 @@ void rows_system_game_10(std::vector<Row> &r) {
     r.back().help = tr("Adds event and interval diagnostics across GLSL/ReShade compilation and runtime, preset/FX/FXH/technique/pass/parameter resolution, library and ZIP imports, include/dependency and texture resolution, decoding/allocation/upload/cache, Vulkan shader modules/descriptors/pipelines/synchronization/resources and shader/pipeline caches, asset profiling, Forge/ImGui/plugin loading and memory, CPU/GPU/runtime memory, mods, save, input, audio and other import operations. Summaries report operation state, resource sizes, elapsed time when available, and failure reasons; they avoid per-frame spam and raw network payloads, credentials, or private IP values.");
     add_bool(r, "log.performance", "Performance monitor", &s.draft.performance_monitor, ini("PerformanceMonitor"));
     r.back().help = tr("Collects sparse asynchronous GPU timestamp samples, frame-time, renderer and worker-thread CPU, GPU-wait, draw/pass, upload/cache, RAM and Vulkan resource-memory, and Android thermal/clock data. With Detailed Log off, it writes performance summaries every 30 seconds and RAM/thermal data every 60 seconds. GPU queries are sampled occasionally and read only after their submission completes; they never wait for the GPU. Detailed Log is separate and adds overhead. It does not enable per-frame hitch tracing.");
+    add_bool(r, "log.mod", "Mod logging", &s.draft.mod_logging, ini("ModLogging"));
+    r.back().help = tr("Includes detailed mod, Forge and guest/plugin diagnostics in log.txt and Android logcat. Off keeps the enabled-mod name list and crash diagnostics, while hiding routine mod warnings, errors and file/path details.");
 }
 
 MENU_ENTRY("system/game", 10, rows_system_game_10);
