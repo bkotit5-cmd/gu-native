@@ -6187,14 +6187,27 @@ void touch_row(ImDrawList *dl, const Row &r, const ImRect &rect, bool lit, bool 
         std::string value = r.value + (r.cold ? " *" : "");
         float bs = stepper ? std::min(s.m.row * .84f, font * 2.3f) : 0;
         float button_room = stepper ? bs * 2 + font * 5.8f : 0;
-        fit(value, stepper ? button_room - bs * 2 - font * .4f : room - font * (r.menu || goes_on ? 1.4f : .3f));
+        // Center the value in the actual open gap, from the minus button's right edge to the plus button's left edge.
+        float value_center = right;
+        if (stepper) {
+            float minus_x = right - button_room;
+            float plus_x = right - bs;
+            float gap_left = minus_x + bs;
+            float gap_right = plus_x;
+            fit(value, std::max(0.f, gap_right - gap_left - font * .4f));
+            value_center = (gap_left + gap_right) * .5f;
+        } else {
+            fit(value, room - font * (r.menu || goes_on ? 1.4f : .3f));
+        }
         ImVec2 size = ImGui::CalcTextSize(value.c_str());
-        float vx = stepper ? right - button_room * .5f - size.x * .5f : right - size.x - ((r.menu && r.enabled) || goes_on ? font * 1.1f : 0);
+        float vx = stepper ? value_center - size.x * .5f
+                           : right - size.x - ((r.menu && r.enabled) || goes_on ? font * 1.1f : 0);
         ImU32 value_ink = r.warn ? IM_COL32(220, 220, 220, 255) : !r.enabled ? t.text_off : lit ? ink : k.rule;
         shadow_text(dl, font, ImVec2(vx, cy - size.y * .5f), value_ink, value.c_str());
         if (stepper && !r.stepper_info.empty()) {
             ImVec2 info_size = ImGui::CalcTextSize(r.stepper_info.c_str());
-            float info_x = right - button_room - font * .6f - info_size.x;
+            float minus_x = right - button_room;
+            float info_x = minus_x - font * .6f - info_size.x;
             shadow_text(dl, font, ImVec2(info_x, cy - info_size.y * .5f), value_ink, r.stepper_info.c_str());
         }
         if (r.menu && r.enabled) {  // (a tap lists the choices)
