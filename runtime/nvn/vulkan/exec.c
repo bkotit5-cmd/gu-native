@@ -181,12 +181,22 @@ static VkResult sync_pipeline(const VkGraphicsPipelineCreateInfo *pi, VkPipeline
 // ================================================================== submissions
 // A submission = optional upload command buffer + the main one, signalling the timeline with its number.
 #define SUBS 8
+#define REUSED_DESCRIPTOR_SETS 384
+typedef struct {
+    const void *owner;
+    VkDescriptorSetLayout layout;
+    VkDescriptorSet set;
+    uint64_t seq;
+    uint32_t slot;
+} ReusedDescriptorSet;
 typedef struct {
     VkCommandBuffer main, upload;
     bool main_begun, upload_begun;
     uint64_t seq;
     VkDescriptorPool pools[32];
     int npools, cur_pool;
+    VkDescriptorPool reshade_pool;  // persistent until the submission-ring slot is torn down
+    ReusedDescriptorSet reused_sets[REUSED_DESCRIPTOR_SETS];
 } Sub;
 static Sub subs[SUBS];
 static int cur_sub;
@@ -675,11 +685,10 @@ void renderer_wait_seq(uint64_t seq) {
     vk_wait_seq(seq > s ? s : seq);  // not submitted yet (other thread): everything submitted so far
 }
 
-VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
-    Sub *s = sub();
+static VkDescriptorSet alloc_set_from_sub(Sub *s, VkDescriptorSetLayout layout) {
     for (;;) {
         if (s->cur_pool == s->npools) {
-            if (s->npools == 32) FATAL("descriptor pools exhausted\n");
+            if (s->npools == 32) FATAL("descriptor pools exhausted\\n");
             VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16384}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048},
                                             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
                                             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 512}, {VK_DESCRIPTOR_TYPE_SAMPLER, 512},
@@ -697,6 +706,95 @@ VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
         if (vkAllocateDescriptorSets(g_vk.dev, &ai, &set) == VK_SUCCESS) return set;
         s->cur_pool++;
     }
+}
+
+VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout) {
+    return alloc_set_from_sub(sub(), layout);
+}
+
+/* ReShade owns a bounded descriptor pool per submission-ring slot. Unlike the
+ * transient game pools, this pool survives slot reuse; sub() waits for the slot's
+ * prior fence before a cached set is updated. The pool holds the maximum 128 passes
+ * times the runtime's 96 bindings per set. */
+static VkDescriptorSet alloc_reshade_set_from_sub(Sub *s, VkDescriptorSetLayout layout) {
+    if (!s->reshade_pool) {
+        VkDescriptorPoolSize sizes[] = {
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 128},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 128 * 96},
+            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128 * 96}
+        };
+        VkDescriptorPoolCreateInfo ci = {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+            .maxSets = REUSED_DESCRIPTOR_SETS,
+            .poolSizeCount = sizeof(sizes) / sizeof(sizes[0]),
+            .pPoolSizes = sizes
+        };
+        if (vkCreateDescriptorPool(g_vk.dev, &ci, NULL, &s->reshade_pool) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+    }
+
+    VkDescriptorSetAllocateInfo ai = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = s->reshade_pool,
+        .descriptorSetCount = 1,
+        .pSetLayouts = &layout
+    };
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    return vkAllocateDescriptorSets(g_vk.dev, &ai, &set) == VK_SUCCESS ? set : VK_NULL_HANDLE;
+}
+
+/* ReShade uses stable per-pass descriptor layouts and bindings. Cache one set per
+ * pass/set slot in each submission-ring slot. If the same pass is executed twice
+ * in one submission, allocate a one-shot set so an earlier recorded draw keeps
+ * its descriptor contents until that submission completes. */
+void vk_reshade_descriptor_cache_clear(void) {
+    if (!g_vk.dev) return;
+    for (int i = 0; i < SUBS; ++i) {
+        Sub *s = &subs[i];
+        if (s->reshade_pool)
+            vkDestroyDescriptorPool(g_vk.dev, s->reshade_pool, NULL);
+        s->reshade_pool = VK_NULL_HANDLE;
+        memset(s->reused_sets, 0, sizeof s->reused_sets);
+    }
+}
+
+VkDescriptorSet vk_alloc_set_reuse(const void *owner, uint32_t slot, VkDescriptorSetLayout layout) {
+    Sub *s = sub();
+    if (!owner) return alloc_set_from_sub(s, layout);
+
+    ReusedDescriptorSet *free_entry = NULL;
+    for (size_t i = 0; i < REUSED_DESCRIPTOR_SETS; ++i) {
+        ReusedDescriptorSet *entry = &s->reused_sets[i];
+        if (entry->owner == owner && entry->slot == slot) {
+            if (entry->seq == s->seq)
+                return alloc_set_from_sub(s, layout);
+            if (entry->layout == layout) {
+                entry->seq = s->seq;
+                return entry->set;
+            }
+
+            /* This slot's prior submission has completed. Replace a stale layout safely. */
+            if (entry->set && s->reshade_pool)
+                (void)vkFreeDescriptorSets(g_vk.dev, s->reshade_pool, 1, &entry->set);
+            *entry = (ReusedDescriptorSet){0};
+            VkDescriptorSet set = alloc_reshade_set_from_sub(s, layout);
+            if (set) {
+                *entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
+                return set;
+            }
+            return alloc_set_from_sub(s, layout);
+        }
+        if (!entry->owner && !free_entry) free_entry = entry;
+    }
+
+    VkDescriptorSet set = alloc_reshade_set_from_sub(s, layout);
+    if (set) {
+        if (free_entry)
+            *free_entry = (ReusedDescriptorSet){owner, layout, set, s->seq, slot};
+        return set;
+    }
+    return alloc_set_from_sub(s, layout);
 }
 
 // ================================================================== transient memory ring

@@ -1044,8 +1044,12 @@ static void reshade_release(bool wait_for_gpu) {
                         g_reshade.backbuffers[0].allocated ||
                         g_reshade.backbuffers[1].allocated ||
                         g_reshade.stencil_target_count;
-    if (wait_for_gpu && have_objects && g_vk.dev)
+    if (wait_for_gpu && have_objects && g_vk.dev) {
         (void)vkDeviceWaitIdle(g_vk.dev);
+        /* A preset/effect rebuild invalidates the pass layouts; discard cached sets
+           only after every submission that could bind them has completed. */
+        vk_reshade_descriptor_cache_clear();
+    }
 
     for (size_t i = 0; i < g_reshade.pass_count; ++i) {
         ReshadePass *pass = &g_reshade.passes[i];
@@ -4821,9 +4825,9 @@ static bool execute_compute_pass(VkCommandBuffer cb, ReshadePass *pass,
         return execute_pass_fail(failure_reason, failure_capacity, "compute descriptor count exceeds runtime limits");
 
     VkDescriptorSet sets[3] = {
-        vk_alloc_set(pass->set_layouts[0]),
-        vk_alloc_set(pass->set_layouts[1]),
-        vk_alloc_set(pass->set_layouts[2])
+        vk_alloc_set_reuse(pass, 0, pass->set_layouts[0]),
+        vk_alloc_set_reuse(pass, 1, pass->set_layouts[1]),
+        vk_alloc_set_reuse(pass, 2, pass->set_layouts[2])
     };
     VkWriteDescriptorSet writes[RESHADE_MAX_SAMPLERS + RESHADE_MAX_STORAGE_BINDINGS + 1];
     VkDescriptorImageInfo sampled_infos[RESHADE_MAX_SAMPLERS];
@@ -5010,9 +5014,9 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
     }
 
     VkDescriptorSet sets[3] = {
-        vk_alloc_set(pass->set_layouts[0]),
-        vk_alloc_set(pass->set_layouts[1]),
-        vk_alloc_set(pass->set_layouts[2])
+        vk_alloc_set_reuse(pass, 0, pass->set_layouts[0]),
+        vk_alloc_set_reuse(pass, 1, pass->set_layouts[1]),
+        vk_alloc_set_reuse(pass, 2, pass->set_layouts[2])
     };
     VkWriteDescriptorSet writes[RESHADE_MAX_SAMPLERS + 1];
     VkDescriptorImageInfo image_infos[RESHADE_MAX_SAMPLERS];
