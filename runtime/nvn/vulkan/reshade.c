@@ -4817,11 +4817,10 @@ static void reshade_writes_to_transfer(VkCommandBuffer cb) {
 }
 
 static void reshade_writes_to_graphics(VkCommandBuffer cb) {
+    /* ReShade pass samplers can be read by either vertex or fragment stages.
+       ALL_GRAPHICS is still narrower than the renderer-wide ALL barrier. */
     reshade_scoped_barrier(cb, RESHADE_WRITE_STAGES, RESHADE_WRITE_ACCESS,
-                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                           VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT,
                            VK_ACCESS_SHADER_READ_BIT |
                                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
                                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
@@ -4842,22 +4841,17 @@ static void reshade_transfer_to_transfer(VkCommandBuffer cb) {
 }
 
 static void reshade_after_graphics(VkCommandBuffer cb) {
-    /* The next ReShade pass may sample the previous output, write it again as a
-       colour target, or use a stencil attachment. Include all corresponding
-       destination stages/accesses so tile-based GPUs flush the prior pass before
-       either shader reads or the next attachment operation. */
+    /* A later ReShade pass may sample the previous output from a vertex or
+       fragment shader, write it as another colour attachment, or use stencil. */
     reshade_scoped_barrier(cb,
                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                           VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT |
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                               VK_PIPELINE_STAGE_TRANSFER_BIT |
-                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT,
                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
                                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
@@ -4867,16 +4861,12 @@ static void reshade_after_graphics(VkCommandBuffer cb) {
 }
 
 static void reshade_after_compute(VkCommandBuffer cb) {
-    /* A storage-image result may be sampled, copied, or used by a later
-       graphics attachment pass. Do not leave attachment writes outside the
-       destination scope of the compute dependency. */
+    /* A storage-image result may be sampled from vertex/fragment stages,
+       copied, dispatched again, or consumed by a later graphics attachment pass. */
     reshade_scoped_barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                           VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT |
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-                               VK_PIPELINE_STAGE_TRANSFER_BIT |
-                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT,
                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
                                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
                                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
