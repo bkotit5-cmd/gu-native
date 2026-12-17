@@ -4773,12 +4773,99 @@ static TexBackend *sampler_source(const ReshadeSampler *sampler,
     return texture->allocated ? &texture->backend : NULL;
 }
 
+/* ReShade's per-pass dependencies are narrower than the game's general renderer barriers.
+ * Keep the existing broad barrier on desktop; use the scoped path on Android GPUs.
+ * Sources cover game/render-target writes, ReShade graphics/compute writes, and image clears/copies.
+ */
+static void reshade_scoped_barrier(VkCommandBuffer cb,
+                                   VkPipelineStageFlags src_stages, VkAccessFlags src_access,
+                                   VkPipelineStageFlags dst_stages, VkAccessFlags dst_access) {
+#ifdef __ANDROID__
+    VkMemoryBarrier memory = {
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = src_access,
+        .dstAccessMask = dst_access
+    };
+    vkCmdPipelineBarrier(cb, src_stages, dst_stages, 0, 1, &memory, 0, NULL, 0, NULL);
+#else
+    (void)src_stages;
+    (void)src_access;
+    (void)dst_stages;
+    (void)dst_access;
+    vk_full_barrier(cb);
+#endif
+}
+
+#define RESHADE_WRITE_STAGES (VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | \
+                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | \
+                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | \
+                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | \
+                              VK_PIPELINE_STAGE_TRANSFER_BIT)
+#define RESHADE_WRITE_ACCESS (VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | \
+                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | \
+                              VK_ACCESS_SHADER_WRITE_BIT | \
+                              VK_ACCESS_TRANSFER_WRITE_BIT)
+
+static void reshade_writes_to_transfer(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb, RESHADE_WRITE_STAGES, RESHADE_WRITE_ACCESS,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+}
+
+static void reshade_writes_to_graphics(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb, RESHADE_WRITE_STAGES, RESHADE_WRITE_ACCESS,
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                               VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                           VK_ACCESS_SHADER_READ_BIT |
+                               VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
+static void reshade_writes_to_compute(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb, RESHADE_WRITE_STAGES, RESHADE_WRITE_ACCESS,
+                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+}
+
+static void reshade_transfer_to_transfer(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                           VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+}
+
+static void reshade_after_graphics(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb,
+                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                               VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                               VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                               VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+}
+
+static void reshade_after_compute(VkCommandBuffer cb) {
+    reshade_scoped_barrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                               VK_PIPELINE_STAGE_TRANSFER_BIT,
+                           VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                               VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+}
+
 static bool generate_target_mipmaps(VkCommandBuffer cb, TexBackend *target) {
     if (!target || !target->image || target->levels <= 1) return true;
     VkFormatFeatureFlags features = vk_format_features(target->format);
     VkFilter filter = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
         ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    vk_full_barrier(cb);
+    reshade_writes_to_transfer(cb);
     for (uint32_t level = 1; level < target->levels; ++level) {
         int32_t src_w = (int32_t)(target->width >> (level - 1));
         int32_t src_h = (int32_t)(target->height >> (level - 1));
@@ -4796,7 +4883,8 @@ static bool generate_target_mipmaps(VkCommandBuffer cb, TexBackend *target) {
         };
         vkCmdBlitImage(cb, target->image, VK_IMAGE_LAYOUT_GENERAL,
                        target->image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, filter);
-        vk_full_barrier(cb);
+        if (level + 1 < target->levels)
+            reshade_transfer_to_transfer(cb);
     }
     return true;
 }
@@ -4821,9 +4909,9 @@ static bool execute_compute_pass(VkCommandBuffer cb, ReshadePass *pass,
         return execute_pass_fail(failure_reason, failure_capacity, "compute descriptor count exceeds runtime limits");
 
     VkDescriptorSet sets[3] = {
-        vk_alloc_set(pass->set_layouts[0]),
-        vk_alloc_set(pass->set_layouts[1]),
-        vk_alloc_set(pass->set_layouts[2])
+        vk_alloc_set_reuse(pass, 0, pass->set_layouts[0]),
+        vk_alloc_set_reuse(pass, 1, pass->set_layouts[1]),
+        vk_alloc_set_reuse(pass, 2, pass->set_layouts[2])
     };
     VkWriteDescriptorSet writes[RESHADE_MAX_SAMPLERS + RESHADE_MAX_STORAGE_BINDINGS + 1];
     VkDescriptorImageInfo sampled_infos[RESHADE_MAX_SAMPLERS];
@@ -4932,13 +5020,13 @@ static bool execute_compute_pass(VkCommandBuffer cb, ReshadePass *pass,
     }
 
     if (write_count) vkUpdateDescriptorSets(g_vk.dev, write_count, writes, 0, NULL);
-    vk_full_barrier(cb);
+    reshade_writes_to_compute(cb);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pass->pipeline);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pass->layout,
                             0, 3, sets, 0, NULL);
     vk_gpuprof_reshade_mark(cb, pass->technique_name, pass->pass_name, true, true);
     vkCmdDispatch(cb, pass->dispatch_x, pass->dispatch_y, pass->dispatch_z);
-    vk_full_barrier(cb);
+    reshade_after_compute(cb);
     vk_gpuprof_reshade_mark(cb, pass->technique_name, pass->pass_name, true, false);
 
     if (pass->generate_mipmaps) {
@@ -5010,9 +5098,9 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
     }
 
     VkDescriptorSet sets[3] = {
-        vk_alloc_set(pass->set_layouts[0]),
-        vk_alloc_set(pass->set_layouts[1]),
-        vk_alloc_set(pass->set_layouts[2])
+        vk_alloc_set_reuse(pass, 0, pass->set_layouts[0]),
+        vk_alloc_set_reuse(pass, 1, pass->set_layouts[1]),
+        vk_alloc_set_reuse(pass, 2, pass->set_layouts[2])
     };
     VkWriteDescriptorSet writes[RESHADE_MAX_SAMPLERS + 1];
     VkDescriptorImageInfo image_infos[RESHADE_MAX_SAMPLERS];
@@ -5098,15 +5186,16 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
     }
     if (write_count) vkUpdateDescriptorSets(g_vk.dev, write_count, writes, 0, NULL);
 
-    vk_full_barrier(cb);
     if (pass->clear_output) {
+        reshade_writes_to_transfer(cb);
         VkClearColorValue zero = {{0.0f, 0.0f, 0.0f, 0.0f}};
         VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         for (uint32_t output_index = 0; output_index < pass->output_count; ++output_index)
             vkCmdClearColorImage(cb, outputs[output_index]->image, VK_IMAGE_LAYOUT_GENERAL,
                                  &zero, 1, &range);
-        vk_full_barrier(cb);
+        reshade_writes_to_graphics(cb);
     } else if (pass->output_count == 1 && pass->output_textures[0] < 0) {
+        reshade_writes_to_transfer(cb);
         /* The default ReShade backbuffer is persistent. Preserve pixels a pass discards
            by copying the current COLOR input into the ping-pong output before drawing. */
         VkImageUsageFlags source_usage = vk_usage_supported(current_color->format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
@@ -5135,7 +5224,9 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
             vkCmdBlitImage(cb, current_color->image, VK_IMAGE_LAYOUT_GENERAL,
                            output->image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit, VK_FILTER_NEAREST);
         }
-        vk_full_barrier(cb);
+        reshade_writes_to_graphics(cb);
+    } else {
+        reshade_writes_to_graphics(cb);
     }
 
     VkImageView output_views[MHGU_RESHADEFX_RENDER_TARGETS] = {0};
@@ -5160,10 +5251,10 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
             VkImageSubresourceRange range = {
                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1
             };
-            vk_full_barrier(cb);
+            reshade_writes_to_transfer(cb);
             vkCmdClearDepthStencilImage(cb, stencil_target->image, VK_IMAGE_LAYOUT_GENERAL,
                                         &clear_stencil, 1, &range);
-            vk_full_barrier(cb);
+            reshade_writes_to_graphics(cb);
             reshade_stencil_clear_record(pass, stencil_target);  // detailed-log aggregation; never suppress the Vulkan clear
         }
         VkImageView stencil_view = vk_image_view(stencil_target, VK_IMAGE_VIEW_TYPE_2D,
@@ -5184,7 +5275,6 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
         .framebuffer = framebuffer,
         .renderArea = {{0, 0}, {output->width, output->height}}
     };
-    vk_full_barrier(cb);
     vk_gpuprof_reshade_mark(cb, pass->technique_name, pass->pass_name, false, true);
     vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pass->pipeline);
@@ -5197,7 +5287,7 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
     vkCmdDraw(cb, pass->vertex_count, 1, 0, 0);
     vkCmdEndRenderPass(cb);
     vk_gpuprof_reshade_mark(cb, pass->technique_name, pass->pass_name, false, false);
-    vk_full_barrier(cb);
+    reshade_after_graphics(cb);
 
     if (pass->generate_mipmaps) {
         for (uint32_t output_index = 0; output_index < pass->output_count; ++output_index) {
