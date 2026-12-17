@@ -1043,11 +1043,14 @@ static bool g_own_log;
 #define LOG_CAP (32ll << 20)
 #define LOG_KEEP (4ll << 20)
 
-// Forge and guest-plugin diagnostics can be very chatty (a probe may log every animation frame).
+// Mod, Forge and guest-plugin diagnostics can be very chatty (a probe may log every animation frame).
 // The setting is read atomically once per line so it can be changed from the settings menu without restarting.
 static bool log_tee_mod_line(const char *line, size_t n) {
     if (config_live_mod_logging()) return false;
-    static const char *const prefixes[] = {"[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
+    // The concise enabled-mod list is useful even when verbose mod logging is off.
+    static const char keep[] = "[mods] enabled:";
+    if (n >= sizeof keep - 1 && !memcmp(line, keep, sizeof keep - 1)) return false;
+    static const char *const prefixes[] = {"[mods]", "[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
         size_t len = strlen(prefixes[i]);
         if (n >= len && !memcmp(line, prefixes[i], len)) return true;
@@ -1131,7 +1134,7 @@ void plat_standalone(void) {
         if (s) { *s = 0; if (chdir(exe) != 0) { /* the folder we are in will do */ } }
     }
     // log.txt in the home folder and every retained line to logcat (adb logcat -s MHGU): stderr goes to a pipe a
-    // thread reads. ModLogging Off filters Forge/guest plugin lines before either destination.
+    // thread reads. ModLogging Off keeps enabled-mod names but filters routine mod/Forge/plugin details. Crash reports remain.
     int fds[2];
     // (kept: after a crash the share screen sends them; 1.0.1: two sessions back, so a crash's log outlives one more start)
     rename("log_prev.txt", "log_prev2.txt");
