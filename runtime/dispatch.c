@@ -812,7 +812,8 @@ void rt_fatal_trace(void) {
 
         char plugin_stack[512];
         if (forge_stack_plugins(c->r[13], plugin_stack, sizeof plugin_stack))
-            fprintf(stderr, "Forge plugins' code on guest stack:%s\n", plugin_stack);    }
+            fprintf(stderr, "Forge plugins' code on guest stack:%s\n", plugin_stack);
+    }
     fflush(stderr);
     plat_fatal_notice();
     signal(SIGABRT, SIG_DFL);
