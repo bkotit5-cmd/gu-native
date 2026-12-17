@@ -10,6 +10,7 @@
 
 #include "gamelib.h"
 #include "diag.h"
+#include "forge.h"
 #include "hle.h"
 #include "interp.h"
 #include "kernel.h"
@@ -808,7 +809,10 @@ void rt_fatal_trace(void) {
         for (int i = 0; i < 16; i += 4)
             fprintf(stderr, "  r%-2d %08x  r%-2d %08x  r%-2d %08x  r%-2d %08x\n", i, c->r[i], i + 1, c->r[i + 1], i + 2,
                     c->r[i + 2], i + 3, c->r[i + 3]);
-    }
+
+        char plugin_stack[512];
+        if (forge_stack_plugins(c->r[13], plugin_stack, sizeof plugin_stack))
+            fprintf(stderr, "Forge plugins' code on guest stack:%s\n", plugin_stack);    }
     fflush(stderr);
     plat_fatal_notice();
     signal(SIGABRT, SIG_DFL);
