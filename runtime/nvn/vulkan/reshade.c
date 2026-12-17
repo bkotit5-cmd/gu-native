@@ -1044,8 +1044,12 @@ static void reshade_release(bool wait_for_gpu) {
                         g_reshade.backbuffers[0].allocated ||
                         g_reshade.backbuffers[1].allocated ||
                         g_reshade.stencil_target_count;
-    if (wait_for_gpu && have_objects && g_vk.dev)
+    if (wait_for_gpu && have_objects && g_vk.dev) {
         (void)vkDeviceWaitIdle(g_vk.dev);
+        /* A preset/effect rebuild invalidates the pass layouts; discard cached sets
+           only after every submission that could bind them has completed. */
+        vk_reshade_descriptor_cache_clear();
+    }
 
     for (size_t i = 0; i < g_reshade.pass_count; ++i) {
         ReshadePass *pass = &g_reshade.passes[i];

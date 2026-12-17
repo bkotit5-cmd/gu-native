@@ -748,6 +748,17 @@ static VkDescriptorSet alloc_reshade_set_from_sub(Sub *s, VkDescriptorSetLayout 
  * pass/set slot in each submission-ring slot. If the same pass is executed twice
  * in one submission, allocate a one-shot set so an earlier recorded draw keeps
  * its descriptor contents until that submission completes. */
+void vk_reshade_descriptor_cache_clear(void) {
+    if (!g_vk.dev) return;
+    for (int i = 0; i < SUBS; ++i) {
+        Sub *s = &subs[i];
+        if (s->reshade_pool)
+            vkDestroyDescriptorPool(g_vk.dev, s->reshade_pool, NULL);
+        s->reshade_pool = VK_NULL_HANDLE;
+        memset(s->reused_sets, 0, sizeof s->reused_sets);
+    }
+}
+
 VkDescriptorSet vk_alloc_set_reuse(const void *owner, uint32_t slot, VkDescriptorSetLayout layout) {
     Sub *s = sub();
     if (!owner) return alloc_set_from_sub(s, layout);
