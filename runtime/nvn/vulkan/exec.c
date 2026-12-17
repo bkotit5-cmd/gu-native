@@ -8162,6 +8162,30 @@ void vk_reshade_hud_protect_present(NvnTexture *presented_color) {
     user_glsl_hud_attempted = false;
 }
 
+// Reuse immutable fallback vertex data for every draw in one submission. The spans remain
+// alive until that submission completes, and the state cache can then skip repeated buffer binds.
+static VkSpan vertex_zero_span(bool default_attribute) {
+    static uint64_t seq;
+    static VkSpan default_span, zero_span;
+    uint64_t current = vk_pending_seq();
+    if (seq != current) {
+        seq = current;
+        default_span = (VkSpan){0};
+        zero_span = (VkSpan){0};
+    }
+    VkSpan *span = default_attribute ? &default_span : &zero_span;
+    if (!span->buf) {
+        if (default_attribute) {
+            static const float value[4] = {0, 0, 0, 1};
+            *span = vk_transient_copy(value, sizeof value, 16);
+        } else {
+            static const uint8_t zeros[256] = {0};
+            *span = vk_transient_copy(zeros, sizeof zeros, 16);
+        }
+    }
+    return *span;
+}
+
 static void draw(CmdRec *r, bool indexed) {
     ui_dialogue_piece = false;
     dtex_si[0] = dtex_si[1] = NULL;  // (MHGU_PERF_TEXSCAN: the last draw's textures are no longer this one's)
@@ -8469,8 +8493,7 @@ static void draw(CmdRec *r, bool indexed) {
         if (!(k.used_streams & (1u << s))) continue;
         VkSpan sp;
         if (s == ZERO_BINDING) {
-            static const float zero[4] = {0, 0, 0, 1};
-            sp = vk_transient_copy(zero, 16, 16);
+            sp = vertex_zero_span(true);
         } else {
             Range v = st.vbuf[s];
             uint64_t stride = k.stride[s], need;
@@ -8493,7 +8516,7 @@ static void draw(CmdRec *r, bool indexed) {
                 if (old != need) check_bad("a vertex stream's copy size");
             }
             VkBuffer cached;
-            if (!v.addr || !guest_range_ok(v.addr, need)) { static const uint8_t zero[256]; sp = vk_transient_copy(zero, 256, 16); }
+            if (!v.addr || !guest_range_ok(v.addr, need)) sp = vertex_zero_span(false);
             else if (v.size && guest_range_ok(v.addr, v.size) && vcache(v.addr, v.size, &cached)) sp = (VkSpan){cached, 0, NULL};
             else sp = guest_copy(v.addr, need ? need : 16);
         }
