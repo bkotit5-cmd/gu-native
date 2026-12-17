@@ -10685,7 +10685,8 @@ void backend_execute(uint64_t handle) {
         static uint64_t pm_vc_whole, pm_vc_pages, pm_image_bytes, pm_draws, pm_passes, pm_skipped, pm_compiles;
         static uint64_t pm_frame_max;
         static uint64_t pm_gpu_ns, pm_gpu_max, pm_gpu_samples, pm_gpu_dropped, pm_oom_retries;
-        static uint64_t pm_jobs, pm_job_ns, pm_job_max;
+        // 0: Maxwell translation, 1: GLSL/SPIR-V program build, 2: Vulkan pipeline build.
+        static uint64_t pm_job_n[3], pm_job_ns[3], pm_job_max[3];
         uint64_t current_frame = vk_frame_counter();
         if (!pm_started) {
             pm_started = true;
@@ -10696,7 +10697,7 @@ void backend_execute(uint64_t handle) {
             pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
             pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
             pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
-            pm_jobs = pm_job_ns = pm_job_max = 0;
+            for (int i = 0; i < 3; i++) pm_job_n[i] = pm_job_ns[i] = pm_job_max[i] = 0;
             atomic_exchange_explicit(&stat_pm_gpu_ns, 0, memory_order_relaxed);
             atomic_exchange_explicit(&stat_pm_gpu_max, 0, memory_order_relaxed);
             atomic_exchange_explicit(&stat_pm_gpu_samples, 0, memory_order_relaxed);
@@ -10732,9 +10733,9 @@ void backend_execute(uint64_t handle) {
                 uint64_t n = atomic_exchange(&stat_job_n[i], 0);
                 uint64_t ns = atomic_exchange(&stat_job_ns[i], 0);
                 uint64_t mx = atomic_exchange(&stat_job_max[i], 0);
-                pm_jobs += n;
-                pm_job_ns += ns;
-                if (mx > pm_job_max) pm_job_max = mx;
+                pm_job_n[i] += n;
+                pm_job_ns[i] += ns;
+                if (mx > pm_job_max[i]) pm_job_max[i] = mx;
             }
             if (stat_frame_max > pm_frame_max) pm_frame_max = stat_frame_max;
             if (now - pm_start >= 30000000000ull) {
@@ -10751,15 +10752,18 @@ void backend_execute(uint64_t handle) {
                              (unsigned long long)pm_gpu_samples, (unsigned long long)pm_gpu_dropped);
                 LOG("[perf-monitor] 30s (%s): %.1f FPS, %s; render CPU %.2f ms/frame, GPU wait %.2f ms/frame, %s; "
                     "upload %.2f ms/frame; %llu draws, %llu passes, %llu skipped, %llu shader/pipeline builds; "
-                    "worker jobs %llu avg %.2f/max %.2f ms; vertex cache %.1f MB whole + %.1f MB pages, copied %.1f MB, "
+                    "workers translate %llu %.2f/%.2f ms avg/max, program %llu %.2f/%.2f, pipeline %llu %.2f/%.2f; "
+                    "vertex cache %.1f MB whole + %.1f MB pages, copied %.1f MB, "
                     "image uploads %.1f MB; longest renderer frame %.1f ms, submit OOM retries %llu\n",
                     diag_clock(), fps, *intervals ? intervals : "no frame samples",
                     pm_frames ? pm_exec_ns / 1e6 / pm_frames : 0,
                     pm_frames ? pm_wait_ns / 1e6 / pm_frames : 0, gpu_sample,
                     pm_frames ? pm_upload_ns / 1e6 / pm_frames : 0,
                     (unsigned long long)pm_draws, (unsigned long long)pm_passes, (unsigned long long)pm_skipped,
-                    (unsigned long long)pm_compiles, (unsigned long long)pm_jobs,
-                    pm_jobs ? pm_job_ns / 1e6 / pm_jobs : 0.0, pm_job_max / 1e6,
+                    (unsigned long long)pm_compiles,
+                    (unsigned long long)pm_job_n[0], pm_job_n[0] ? pm_job_ns[0] / 1e6 / pm_job_n[0] : 0.0, pm_job_max[0] / 1e6,
+                    (unsigned long long)pm_job_n[1], pm_job_n[1] ? pm_job_ns[1] / 1e6 / pm_job_n[1] : 0.0, pm_job_max[1] / 1e6,
+                    (unsigned long long)pm_job_n[2], pm_job_n[2] ? pm_job_ns[2] / 1e6 / pm_job_n[2] : 0.0, pm_job_max[2] / 1e6,
                     pm_vc_whole / 1048576.0, pm_vc_pages / 1048576.0,
                     pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6,
                     (unsigned long long)pm_oom_retries);
@@ -10767,7 +10771,7 @@ void backend_execute(uint64_t handle) {
                 pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
                 pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
                 pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
-                pm_jobs = pm_job_ns = pm_job_max = 0;
+                for (int i = 0; i < 3; i++) pm_job_n[i] = pm_job_ns[i] = pm_job_max[i] = 0;
             }
         }
         // Reset the same cheap renderer counters used by Detailed Log, without emitting its per-2-second detail.
