@@ -4782,7 +4782,9 @@ static bool generate_target_mipmaps(VkCommandBuffer cb, TexBackend *target) {
     VkFormatFeatureFlags features = vk_format_features(target->format);
     VkFilter filter = (features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)
         ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    vk_full_barrier(cb);
+    /* The caller has already issued a full barrier after the pass that produced
+       this image. Keep the per-level barriers below: each blit writes the mip
+       that the next blit reads. */
     for (uint32_t level = 1; level < target->levels; ++level) {
         int32_t src_w = (int32_t)(target->width >> (level - 1));
         int32_t src_h = (int32_t)(target->height >> (level - 1));
@@ -5188,7 +5190,8 @@ static bool execute_pass(VkCommandBuffer cb, ReshadePass *pass,
         .framebuffer = framebuffer,
         .renderArea = {{0, 0}, {output->width, output->height}}
     };
-    vk_full_barrier(cb);
+    /* The pass-entry barrier above, or the post-clear/copy barrier in the
+       relevant branch, already orders writes before this render pass. */
     vk_gpuprof_reshade_mark(cb, pass->technique_name, pass->pass_name, false, true);
     vkCmdBeginRenderPass(cb, &begin, VK_SUBPASS_CONTENTS_INLINE);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pass->pipeline);
