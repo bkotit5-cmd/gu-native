@@ -111,9 +111,6 @@ VkSpan vk_transient(uint64_t size, uint64_t align);
 VkSpan vk_transient_copy(const void *data, uint64_t size, uint64_t align);
 VkSpan vk_readback(uint64_t size);  // host-cached GPU -> CPU staging (read right after the copy completes)
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout layout);
-/* Per-submission descriptor reuse for stable owners such as ReShade passes. */
-VkDescriptorSet vk_alloc_set_reuse(const void *owner, uint32_t slot, VkDescriptorSetLayout layout);
-void vk_reshade_descriptor_cache_clear(void);
 
 // Render passes / framebuffers (exec.c): all attachments LOAD / STORE in GENERAL layout (samples > 1, MSAA: in the
 // attachment layouts). depth: the depth/stencil format (UNDEFINED: none).
