@@ -12,6 +12,7 @@
 
 static uint32_t msg_event_r, msg_event_w;
 static KEvent *msg_event;
+static pthread_mutex_t msg_init_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t msg_queue[16];
 static int msg_count;
 static bool preselected_popped;
@@ -119,12 +120,21 @@ void am_debug_operation_mode_cycle_frame(void) {
 }
 
 static void am_init_once(void) {
-    if (msg_event) return;
-    msg_event = kernel_create_event_pair(&msg_event_w, &msg_event_r);
-    msg_queue[msg_count++] = 15;  // FocusStateChanged
-    pthread_mutex_lock(&g_klock);
-    kernel_signal(msg_event);
-    pthread_mutex_unlock(&g_klock);
+    pthread_mutex_lock(&msg_init_lock);
+    if (!msg_event) {
+        uint32_t event_w = 0, event_r = 0;
+        KEvent *event = kernel_create_event_pair(&event_w, &event_r);
+        pthread_mutex_lock(&g_klock);
+        msg_event = event;
+        msg_event_w = event_w;
+        msg_event_r = event_r;
+        if (msg_event) {
+            msg_queue[msg_count++] = 15;  // FocusStateChanged
+            kernel_signal(msg_event);
+        }
+        pthread_mutex_unlock(&g_klock);
+    }
+    pthread_mutex_unlock(&msg_init_lock);
 }
 
 static uint32_t new_event(void) {
