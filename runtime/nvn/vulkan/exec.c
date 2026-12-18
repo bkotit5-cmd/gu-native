@@ -10746,6 +10746,14 @@ void backend_execute(uint64_t handle) {
         static uint64_t pm_vc_whole, pm_vc_pages, pm_image_bytes, pm_draws, pm_passes, pm_skipped, pm_compiles;
         static uint64_t pm_frame_max;
         static uint64_t pm_gpu_ns, pm_gpu_max, pm_gpu_samples, pm_gpu_dropped, pm_oom_retries;
+        static uint64_t pm_vc_hits, pm_vc_refresh, pm_vc_net, pm_gcopy, pm_vc_full;
+        static uint64_t pm_tex_hashed, pm_tex_net, pm_tex_untracked, pm_tex_changed, pm_tex_streamed, pm_tex_samples;
+        static uint64_t pm_prog_cached, pm_skip_prog, pm_skip_pipe, pm_skip_frames, pm_waited_ns, pm_waits, pm_rescued;
+        static uint64_t pm_noload, pm_dispatches, pm_snapshots, pm_a2c, pm_set_new, pm_set_reused, pm_submits;
+        static uint64_t pm_pipememo, pm_idx_bytes, pm_idx_shared, pm_lazy_scans, pm_dyn_binds;
+        static uint64_t pm_ro_passes, pm_ro_left, pm_atlas_clear, pm_atlas_skipped, pm_fills;
+        static uint64_t pm_job_latency_n, pm_job_latency_ns, pm_job_latency_max, pm_prewarm_new, pm_prewarm_known;
+        static uint64_t pm_wait_site_n[W_SITES], pm_wait_site_ns[W_SITES], pm_wait_site_drains[W_SITES];
         // 0: Maxwell translation, 1: GLSL/SPIR-V program build, 2: Vulkan pipeline build.
         static uint64_t pm_job_n[3], pm_job_ns[3], pm_job_max[3];
         uint64_t current_frame = vk_frame_counter();
@@ -10758,6 +10766,14 @@ void backend_execute(uint64_t handle) {
             pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
             pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
             pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
+            pm_vc_hits = pm_vc_refresh = pm_vc_net = pm_gcopy = pm_vc_full = 0;
+            pm_tex_hashed = pm_tex_net = pm_tex_untracked = pm_tex_changed = pm_tex_streamed = pm_tex_samples = 0;
+            pm_prog_cached = pm_skip_prog = pm_skip_pipe = pm_skip_frames = pm_waited_ns = pm_waits = pm_rescued = 0;
+            pm_noload = pm_dispatches = pm_snapshots = pm_a2c = pm_set_new = pm_set_reused = pm_submits = 0;
+            pm_pipememo = pm_idx_bytes = pm_idx_shared = pm_lazy_scans = pm_dyn_binds = 0;
+            pm_ro_passes = pm_ro_left = pm_atlas_clear = pm_atlas_skipped = pm_fills = 0;
+            pm_job_latency_n = pm_job_latency_ns = pm_job_latency_max = pm_prewarm_new = pm_prewarm_known = 0;
+            for (int i = 0; i < W_SITES; i++) pm_wait_site_n[i] = pm_wait_site_ns[i] = pm_wait_site_drains[i] = 0;
             for (int i = 0; i < 3; i++) pm_job_n[i] = pm_job_ns[i] = pm_job_max[i] = 0;
             atomic_exchange_explicit(&stat_pm_gpu_ns, 0, memory_order_relaxed);
             atomic_exchange_explicit(&stat_pm_gpu_max, 0, memory_order_relaxed);
@@ -10784,6 +10800,52 @@ void backend_execute(uint64_t handle) {
             pm_passes += stat_passes;
             pm_skipped += stat_skipped;
             pm_compiles += (uint64_t)atomic_exchange(&stat_compiles, 0);
+            pm_vc_hits += stat_vc_hits;
+            pm_vc_refresh += stat_vc_refresh;
+            pm_vc_net += stat_vc_net_bytes;
+            pm_gcopy += stat_gcopy_bytes;
+            pm_vc_full += stat_vc_full;
+            pm_tex_hashed += stat_tex_hashed;
+            pm_tex_net += stat_tex_net;
+            pm_tex_untracked += stat_tex_untracked;
+            pm_tex_changed += stat_tex_changed;
+            pm_tex_streamed += stat_tex_streamed;
+            pm_tex_samples += stat_tex_samples;
+            pm_prog_cached += stat_prog_cached;
+            pm_skip_prog += stat_skip_prog;
+            pm_skip_pipe += stat_skip_pipe;
+            pm_skip_frames += stat_skip_frames;
+            pm_waited_ns += stat_waited_ns;
+            pm_waits += stat_waits;
+            pm_rescued += stat_rescued;
+            pm_noload += stat_noload;
+            pm_dispatches += stat_dispatches;
+            pm_snapshots += stat_snapshots;
+            pm_a2c += stat_a2c;
+            pm_set_new += stat_set_new;
+            pm_set_reused += stat_set_reused;
+            pm_pipememo += stat_pipememo;
+            pm_idx_bytes += stat_idx_bytes;
+            pm_idx_shared += stat_idx_shared;
+            pm_lazy_scans += stat_lazy_scans;
+            pm_dyn_binds += stat_dyn_binds;
+            pm_ro_passes += stat_ro_passes;
+            pm_ro_left += stat_ro_left;
+            pm_atlas_clear += stat_atlas_clear;
+            pm_atlas_skipped += stat_atlas_skipped;
+            pm_fills += stat_fills;
+            pm_submits += atomic_exchange(&stat_submits, 0);
+            for (int i = 0; i < W_SITES; i++) {
+                pm_wait_site_n[i] += atomic_exchange(&stat_w_n[i], 0);
+                pm_wait_site_ns[i] += atomic_exchange(&stat_w_ns[i], 0);
+                pm_wait_site_drains[i] += atomic_exchange(&stat_w_drain[i], 0);
+            }
+            pm_job_latency_n += atomic_exchange(&stat_lat_n, 0);
+            pm_job_latency_ns += atomic_exchange(&stat_lat_ns, 0);
+            uint64_t job_latency_max = atomic_exchange(&stat_lat_max, 0);
+            if (job_latency_max > pm_job_latency_max) pm_job_latency_max = job_latency_max;
+            pm_prewarm_new += atomic_exchange(&stat_pw_new, 0);
+            pm_prewarm_known += atomic_exchange(&stat_pw_known, 0);
             pm_gpu_ns += atomic_exchange_explicit(&stat_pm_gpu_ns, 0, memory_order_relaxed);
             pm_gpu_samples += atomic_exchange_explicit(&stat_pm_gpu_samples, 0, memory_order_relaxed);
             uint64_t gpu_max = atomic_exchange_explicit(&stat_pm_gpu_max, 0, memory_order_relaxed);
@@ -10828,10 +10890,60 @@ void backend_execute(uint64_t handle) {
                     pm_vc_whole / 1048576.0, pm_vc_pages / 1048576.0,
                     pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6,
                     (unsigned long long)pm_oom_retries);
+                LOG("[perf-monitor][vk] cache: vertex hits/refreshes=%llu/%llu, safety-net %.1f MB (%llu full), guest copies %.1f MB; "
+                    "index copies %.1f MB (%llu shared), lazy scans %llu, pipeline memo %llu, dynamic binds %llu\\n",
+                    (unsigned long long)pm_vc_hits, (unsigned long long)pm_vc_refresh, pm_vc_net / 1048576.0,
+                    (unsigned long long)pm_vc_full, pm_gcopy / 1048576.0, pm_idx_bytes / 1048576.0,
+                    (unsigned long long)pm_idx_shared, (unsigned long long)pm_lazy_scans,
+                    (unsigned long long)pm_pipememo, (unsigned long long)pm_dyn_binds);
+                LOG("[perf-monitor][vk] texture tracking: hashed %.1f MB (safety %.1f, untracked %.1f), changed %.1f, uploaded %.1f MB; "
+                    "%llu samples\\n",
+                    pm_tex_hashed / 1048576.0, pm_tex_net / 1048576.0, pm_tex_untracked / 1048576.0,
+                    pm_tex_changed / 1048576.0, pm_tex_streamed / 1048576.0, (unsigned long long)pm_tex_samples);
+                LOG("[perf-monitor][vk] builds/waits: cached %llu, skipped program/pipeline %llu/%llu in %llu frames, "
+                    "waited %.1f ms (%llu waits), rescued %llu; request-ready %.2f/%.2f ms avg/max; prewarm new/cached %llu/%llu "
+                    "(queued %llu); submits %llu\\n",
+                    (unsigned long long)pm_prog_cached, (unsigned long long)pm_skip_prog, (unsigned long long)pm_skip_pipe,
+                    (unsigned long long)pm_skip_frames, pm_waited_ns / 1e6, (unsigned long long)pm_waits,
+                    (unsigned long long)pm_rescued,
+                    pm_job_latency_n ? pm_job_latency_ns / 1e6 / pm_job_latency_n : 0.0,
+                    pm_job_latency_max / 1e6, (unsigned long long)pm_prewarm_new, (unsigned long long)pm_prewarm_known,
+                    (unsigned long long)atomic_load(&stat_pw_left), (unsigned long long)pm_submits);
+                {
+                    static const char *const site[W_SITES] = {"other", "ring", "finish", "syncwait", "flush", "present", "readback"};
+                    char waits[640] = "[perf-monitor][vk] GPU waits:";
+                    size_t used = strlen(waits);
+                    for (int i = 0; i < W_SITES && used < sizeof waits - 80; i++) {
+                        if (!pm_wait_site_n[i]) continue;
+                        int wrote = snprintf(waits + used, sizeof waits - used, " %s %llu/%.1f ms (%llu drains)",
+                            site[i], (unsigned long long)pm_wait_site_n[i], pm_wait_site_ns[i] / 1e6,
+                            (unsigned long long)pm_wait_site_drains[i]);
+                        if (wrote > 0) used += (size_t)wrote;
+                    }
+                    if (used == strlen("[perf-monitor][vk] GPU waits:"))
+                        snprintf(waits + used, sizeof waits - used, " none");
+                    rt_logf("%s\\n", waits);
+                }
+                LOG("[perf-monitor][vk] render details: dispatches %llu, snapshots %llu, alpha-to-coverage %llu; "
+                    "sets %llu (reused %llu); depth read-only %llu (%llu ended for writes), shadow atlas clears %llu "
+                    "(%llu skipped), post copies/scales %llu\\n",
+                    (unsigned long long)pm_dispatches, (unsigned long long)pm_snapshots, (unsigned long long)pm_a2c,
+                    (unsigned long long)pm_set_new, (unsigned long long)pm_set_reused,
+                    (unsigned long long)pm_ro_passes, (unsigned long long)pm_ro_left,
+                    (unsigned long long)pm_atlas_clear, (unsigned long long)pm_atlas_skipped,
+                    (unsigned long long)pm_fills);
                 pm_start = now;
                 pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
                 pm_vc_whole = pm_vc_pages = pm_image_bytes = pm_draws = pm_passes = pm_skipped = pm_compiles = 0;
                 pm_frame_max = pm_gpu_ns = pm_gpu_max = pm_gpu_samples = pm_gpu_dropped = pm_oom_retries = 0;
+                pm_vc_hits = pm_vc_refresh = pm_vc_net = pm_gcopy = pm_vc_full = 0;
+                pm_tex_hashed = pm_tex_net = pm_tex_untracked = pm_tex_changed = pm_tex_streamed = pm_tex_samples = 0;
+                pm_prog_cached = pm_skip_prog = pm_skip_pipe = pm_skip_frames = pm_waited_ns = pm_waits = pm_rescued = 0;
+                pm_noload = pm_dispatches = pm_snapshots = pm_a2c = pm_set_new = pm_set_reused = pm_submits = 0;
+                pm_pipememo = pm_idx_bytes = pm_idx_shared = pm_lazy_scans = pm_dyn_binds = 0;
+                pm_ro_passes = pm_ro_left = pm_atlas_clear = pm_atlas_skipped = pm_fills = 0;
+                pm_job_latency_n = pm_job_latency_ns = pm_job_latency_max = pm_prewarm_new = pm_prewarm_known = 0;
+                for (int i = 0; i < W_SITES; i++) pm_wait_site_n[i] = pm_wait_site_ns[i] = pm_wait_site_drains[i] = 0;
                 for (int i = 0; i < 3; i++) pm_job_n[i] = pm_job_ns[i] = pm_job_max[i] = 0;
             }
         }
@@ -10845,18 +10957,9 @@ void backend_execute(uint64_t handle) {
         stat_exec_ns = stat_wait_ns = stat_copy_bytes = stat_upload_ns = stat_vc_hits = stat_vc_refresh = 0;
         stat_check_n = 0;
         stat_pipememo = stat_idx_bytes = stat_idx_shared = stat_lazy_scans = stat_dyn_binds = 0;
-        atomic_exchange(&stat_submits, 0);
-        for (int i = 0; i < W_SITES; i++) {
-            atomic_exchange(&stat_w_n[i], 0);
-            atomic_exchange(&stat_w_ns[i], 0);
-            atomic_exchange(&stat_w_drain[i], 0);
-        }
-        // Worker job counters were exchanged and accumulated into the 30-second Performance Monitor window above.
-        atomic_exchange(&stat_lat_n, 0);
-        atomic_exchange(&stat_lat_ns, 0);
-        atomic_exchange(&stat_lat_max, 0);
-        atomic_exchange(&stat_pw_new, 0);
-        atomic_exchange(&stat_pw_known, 0);
+        // The wait sites, job latency, and prewarm counters were exchanged into the 30-second window above.
+        // The renderer's PM loop now owns those exchanges; do not discard them a second time here.
+        // Worker job counters were also exchanged and accumulated into the 30-second Performance Monitor window above.
     }
     if (diag_detailed_log_enabled() && now - last > 2000000000ull) {
         last = now;
