@@ -1448,6 +1448,22 @@ static volatile int nranges;
 static volatile uint32_t range_seq;
 static pthread_mutex_t range_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// Fast membership test: one bit per 256-byte guest-address chunk. own_all is a safe immediate
+// positive answer; own_some sends boundary/overlap chunks to the existing sequence-checked binary search.
+// Interpreted ranges only grow, so the bits never need clearing. The two maps use 4 MiB of virtual BSS;
+// only chunks touched by interpreted ranges become resident.
+#define OWN_SHIFT 8
+#define OWN_MAP_BYTES (1u << (32 - OWN_SHIFT - 3))
+static uint8_t own_all[OWN_MAP_BYTES], own_some[OWN_MAP_BYTES];
+
+static void own_mark(uint32_t lo, uint32_t hi) {
+    for (uint64_t k = lo >> OWN_SHIFT; lo < hi && k <= ((uint64_t)hi - 1) >> OWN_SHIFT; k++) {
+        uint64_t a = k << OWN_SHIFT;
+        uint8_t *map = a >= lo && a + (1u << OWN_SHIFT) <= hi ? own_all : own_some;
+        __atomic_fetch_or(&map[k >> 3], (uint8_t)(1u << (k & 7)), __ATOMIC_RELEASE);
+    }
+}
+
 static inline void range_set(int i, uint32_t lo, uint32_t hi) {
     __atomic_store_n(&ranges[i].lo, lo, __ATOMIC_RELAXED);
     __atomic_store_n(&ranges[i].hi, hi, __ATOMIC_RELAXED);
@@ -1475,6 +1491,10 @@ void interp_add_range(uint32_t lo, uint32_t hi) {
         return;
     }
 
+    // Keep the merged interval: adjacent ranges can together cover a whole bitmap chunk.
+    uint32_t mark_lo = a < b && ranges[a].lo < lo ? ranges[a].lo : lo;
+    uint32_t mark_hi = a < b && ranges[b - 1].hi > hi ? ranges[b - 1].hi : hi;
+
     __atomic_store_n(&range_seq, range_seq + 1, __ATOMIC_RELAXED);  // odd: changing
     __atomic_thread_fence(__ATOMIC_RELEASE);
     if (a == b) {
@@ -1482,13 +1502,15 @@ void interp_add_range(uint32_t lo, uint32_t hi) {
         range_set(a, lo, hi);
         __atomic_store_n(&nranges, n + 1, __ATOMIC_RELAXED);
     } else {
-        range_set(a, lo < ranges[a].lo ? lo : ranges[a].lo,
-                     hi > ranges[b - 1].hi ? hi : ranges[b - 1].hi);
+        range_set(a, mark_lo, mark_hi);
         const int gone = b - a - 1;
         for (int i = a + 1; i + gone < n; i++)
             range_set(i, ranges[i + gone].lo, ranges[i + gone].hi);
         __atomic_store_n(&nranges, n - gone, __ATOMIC_RELAXED);
     }
+    // Publish membership only after the interval is in the range table. A reader with no bitmap
+    // hit validates range_seq before returning false, so it cannot race this update.
+    own_mark(mark_lo, mark_hi);
     __atomic_store_n(&range_seq, range_seq + 1, __ATOMIC_RELEASE);  // even: done
     pthread_mutex_unlock(&range_lock);
     interp_code_changed();  // this fork's per-thread decoded blocks must see the new ranges
@@ -1525,8 +1547,20 @@ int interp_owns_range(uint32_t pc, uint32_t *lo, uint32_t *hi) {
 }
 
 int interp_owns(uint32_t pc) {
-    uint32_t lo, hi;
-    return interp_owns_range(pc, &lo, &hi);
+    const uint32_t k = pc >> OWN_SHIFT;
+    const uint8_t bit = (uint8_t)(1u << (k & 7));
+    for (;;) {
+        const uint32_t seq = __atomic_load_n(&range_seq, __ATOMIC_ACQUIRE);
+        if (seq & 1) continue;
+        if (__atomic_load_n(&own_all[k >> 3], __ATOMIC_ACQUIRE) & bit) return 1;
+        if (!(__atomic_load_n(&own_some[k >> 3], __ATOMIC_ACQUIRE) & bit)) {
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if (__atomic_load_n(&range_seq, __ATOMIC_RELAXED) == seq) return 0;
+            continue;
+        }
+        uint32_t lo, hi;
+        return interp_owns_range(pc, &lo, &hi);
+    }
 }
 
 // The instruction at pc. The first two words of a hooked game function may be a Forge hook's jump to its detour

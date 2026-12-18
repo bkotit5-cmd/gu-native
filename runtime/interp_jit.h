@@ -57,7 +57,7 @@ _Static_assert(offsetof(Cpu, _pad) == 128 && JO_RET >= offsetof(Cpu, _pad) + 16 
 #define JF(c, o) (*(uint32_t *)((uint8_t *)(c) + (o)))
 
 #define JIT_ARENA (32u << 20)  // per guest thread; larger arena reduces block-cache resets
-#define JIT_SLOTS 8192
+#define JIT_SLOTS (1u << 15)
 #define JIT_MAX 48
 #define JIT_GUARD (64u << 10)  // room a block may need (code and its ops), at most
 
@@ -71,6 +71,7 @@ typedef struct JitTls {
     void *rf;                            // the function table entry (Windows)
     uint32_t gen, epoch;
     int in_jit;                          // blocks of this thread running now (calls out of them)
+    int nslots;                          // occupied block-cache slots (kept at most half full)
     struct { uint32_t pc, end; uint8_t *code; } slot[JIT_SLOTS];
 } JitTls;
 static __thread JitTls *t_jit;
@@ -126,11 +127,21 @@ typedef struct {
 #include "interp_jit_a64.h"
 
 // ================================================================ arena
+// Hash guest PCs instead of direct-mapping their low bits: hot blocks whose addresses differ by 32 KiB
+// must not evict one another and force repeated code generation.
+_Static_assert(JIT_SLOTS == (1u << 15), "JIT hash keeps 15 bits");
+static uint32_t jit_slot(const JitTls *t, uint32_t pc) {
+    uint32_t k = ((pc >> 2) * 2654435761u) >> 17;
+    while (t->slot[k].pc && t->slot[k].pc != pc) k = (k + 1) & (JIT_SLOTS - 1);
+    return k;
+}
+
 static void jit_flush(JitTls *t) {
     if (diag_detailed_log_enabled()) __atomic_fetch_add(&jit_diag_flushes, 1, __ATOMIC_RELAXED);
     t->cur = t->code0;
     t->dcur = t->base + JIT_ARENA;
     memset(t->slot, 0, sizeof t->slot);
+    t->nslots = 0;
     t->epoch++;
 }
 
@@ -173,7 +184,7 @@ static JitTls *jit_tls(void) {
 // block of this thread is running) or a test word that did not fit.
 static uint8_t *jit_build(JitTls *t, uint32_t pc, uint32_t stop, int test, uint32_t tw) {
     for (int tries = 0; tries < 2; tries++) {
-        if ((size_t)(t->dcur - t->cur) < JIT_GUARD) {
+        if ((size_t)(t->dcur - t->cur) < JIT_GUARD || (!test && t->nslots >= (int)JIT_SLOTS / 2)) {
             if (t->in_jit) return NULL;
             jit_flush(t);
         }
@@ -218,7 +229,8 @@ static uint8_t *jit_build(JitTls *t, uint32_t pc, uint32_t stop, int test, uint3
         t->dcur -= (size_t)j.nops * sizeof(Op);
         t->dcur = (uint8_t *)((uintptr_t)t->dcur & ~(uintptr_t)15);
         if (!test) {
-            uint32_t k = (pc >> 2) & (JIT_SLOTS - 1);
+            uint32_t k = jit_slot(t, pc);
+            t->nslots += !t->slot[k].pc;
             t->slot[k].pc = pc, t->slot[k].end = pc + 4 * n, t->slot[k].code = entry;
         }
         if (!test && diag_detailed_log_enabled()) {
@@ -238,7 +250,7 @@ static uint8_t *jit_get(JitTls *t, uint32_t pc, uint32_t ret) {
         jit_flush(t);
         t->gen = g;
     }
-    uint32_t k = (pc >> 2) & (JIT_SLOTS - 1);
+    uint32_t k = jit_slot(t, pc);
     if (t->slot[k].code && t->slot[k].pc == pc) {
         if (!(ret > pc && ret < t->slot[k].end)) return t->slot[k].code;
         uint8_t *old = t->slot[k].code;
@@ -292,7 +304,7 @@ static void jit_run(Cpu *c, JitTls *t) {
             n += *(uint64_t *)((uint8_t *)c + JO_INSNS) - i0;
             if (JF(c, JO_EXIT)) {  // the block's code changed: a new one, and the old one's callers sent to it
                 uint8_t *old = t->base + JF(c, JO_SITE);
-                uint32_t k = (next >> 2) & (JIT_SLOTS - 1);
+                uint32_t k = jit_slot(t, next);
                 if (t->slot[k].code == old) t->slot[k].code = NULL;
                 uint8_t *nb = jit_get(t, next, ret);
                 if (nb && t->epoch == ep) jit_redirect(old, nb);

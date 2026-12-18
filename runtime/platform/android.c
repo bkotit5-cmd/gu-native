@@ -117,8 +117,9 @@ static uint64_t g_lo, g_hi;
 enum { CHUNK_FREE = 0, CHUNK_BUSY, CHUNK_READY };
 static _Atomic unsigned char g_chunk[MAX_CHUNKS];
 
-// Synchronous userfaultfd write protection. The existing mprotect tracker below remains the fallback.
-// Android kernels may deny userfaultfd to apps; in that case this backend is simply skipped.
+// Optional synchronous userfaultfd write protection. Android defaults to the mprotect tracker below:
+// write-protect page-table bits may be lost when pages are migrated or swapped on some kernels.
+// Set MHGU_WRITE_WATCH=sync to opt in only for device-specific testing.
 #ifdef HAVE_UFFD_WP
 static _Atomic int g_ww = -7;  // 1 active, negative: why UFFD is unavailable/disabled
 static _Atomic int g_ww_errno;   // errno (or pthread error) captured at the point of failure
@@ -215,6 +216,11 @@ static void ww_init(void) {
     const char *env = getenv("MHGU_WRITE_WATCH");
     if (getenv("MHGU_NO_WRITE_WATCH") || (env && !strcmp(env, "0"))) { ww_fail(-2, 0); return; }
     if (env && !strcmp(env, "mprotect")) { ww_fail(-9, 0); return; }
+#ifdef __ANDROID__
+    // Safer default for mobile memory compaction/zram: mprotect tracking. The synchronous UFFD
+    // backend remains available for explicit testing, but is not trusted by default on Android.
+    if (!env || (strcmp(env, "sync") && strcmp(env, "sync-old"))) { ww_fail(-10, 0); return; }
+#endif
     long page = sysconf(_SC_PAGESIZE);
     if (page <= 0 || ((uint64_t)page & ((uint64_t)page - 1)) ||
         (uint64_t)page > COMMIT_CHUNK || COMMIT_CHUNK % (uint64_t)page) {
@@ -846,15 +852,18 @@ int plat_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, int max, u
 }
 
 const char *plat_write_watch_mode(void) {
+    bool android_default = false;
 #ifdef HAVE_UFFD_WP
     int mode = atomic_load_explicit(&g_ww, memory_order_acquire);
-    if (mode == 1) return "userfaultfd, synchronous write-protect";
+    if (mode == 1) return "userfaultfd, synchronous write-protect (experimental)";
     if (mode == -2) return "off (disabled by environment)";
+    android_default = mode == -10;
 #endif
     pthread_once(&wt_once, wt_init);
     if (atomic_load(&g_wt) <= 0) return "off (page write tracking unavailable)";
     if (atomic_load(&g_wt_dead)) return "mprotect, 16 KB blocks (stopped after protection failure)";
-    return "mprotect, 16 KB blocks (fallback)";
+    return android_default ? "mprotect, 16 KB blocks (Android safe default)"
+                           : "mprotect, 16 KB blocks (fallback)";
 }
 
 uint64_t plat_write_watch_faults(void) {
@@ -991,7 +1000,10 @@ void plat_init(void) {
 #ifdef HAVE_UFFD_WP
     int ww_reason = atomic_load(&g_ww);
     int ww_error = atomic_load(&g_ww_errno);
-    if (ww_reason != 1 && ww_reason != -2 && ww_reason != -9) {
+    if (ww_reason == -10) {
+        fprintf(stderr, "[plat] Android safe default: mprotect write tracking; MHGU_WRITE_WATCH=sync opts in to experimental userfaultfd\n");
+        diag_log_detail("[write-watch] Android safe default is mprotect; synchronous userfaultfd is opt-in\n");
+    } else if (ww_reason != 1 && ww_reason != -2 && ww_reason != -9) {
         const char *why = ww_reason == -3 ? "userfaultfd syscall failed or was denied" :
                           ww_reason == -4 ? "UFFDIO_API failed or write-protect is unavailable" :
                           ww_reason == -5 ? "page geometry, allocation or worker-thread setup failed" :
@@ -1000,7 +1012,7 @@ void plat_init(void) {
         const char *err_text = ww_error ? strerror(ww_error) : "no errno captured";
         fprintf(stderr, "[plat] userfaultfd unavailable (reason %d: %s, error %d: %s); mprotect is the fallback\n",
                 ww_reason, why, ww_error, err_text);
-        diag_log_detail("[write-watch] userfaultfd unavailable: reason=%d (%s), error=%d (%s); mprotect fallback active\n",
+        diag_log_detail("[write-watch] userfaultfd unavailable: reason=%d (%s), error %d: %s); mprotect fallback active\n",
                         ww_reason, why, ww_error, err_text);
     }
 #endif
