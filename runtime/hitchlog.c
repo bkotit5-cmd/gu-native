@@ -1,4 +1,6 @@
 // (debug) MHGU_HITCHLOG=1 or Application.DetailedLog: the frame times of three threads, each against its own running
+// PerformanceMonitor uses the same frame/counter instrumentation with 30 s aggregation, without per-frame hitch lines
+// or per-frame CPU/page-fault sampling.
 // median (the last 128 frames): the game's update thread (its whole frame, frame limiter included), the thread that
 // presents, and the window's event loop (one pass). A frame slower than max(2.5 x median, median + 6 ms) gets a line:
 //   [hitch] render at 123.46 s, frame 81234: 31.4 ms (median 6.25, limit 15.6) | self: cpu 9.1, waits 20.3, other 2.0
@@ -304,8 +306,6 @@ static bool detailed_mode(void) {
 static bool monitor_only_mode(void) {
     return !detailed_mode() && atomic_load_explicit(&g_hitch_monitor, memory_order_relaxed);
 }
-static unsigned window_seconds(void) { return detailed_mode() ? 10u : 30u; }
-
 static void emit(const char *line) {
     uint64_t t0 = plat_now_ns();
     if (monitor_only_mode()) {
@@ -541,7 +541,9 @@ void hitch_frame(int th, float step) {
     uint64_t now = plat_now_ns();
     bool full = th != HT_INPUT;  // (the process's CPU and page faults: not for the event loop's ~1000 passes a second)
     Clocks k = {0};
-    clocks(&k, full);
+    // Routine monitoring still times every frame, but samples CPU time and page faults only at each 30 s window edge.
+    if (detailed || (full && (!t->started || now - t->w_t0 >= (uint64_t)window_s * 1000000000ull)))
+        clocks(&k, full);
     if (th == HT_RENDER) sys_sample(now);
     uint64_t n[HC_COUNT], ns[HC_COUNT], amt[HC_COUNT];
     read_counters(n, ns, amt);
