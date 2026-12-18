@@ -98,7 +98,7 @@ static void partsync_monitor_tick(bool on) {
     int queued = __atomic_load_n(&g_nin, __ATOMIC_ACQUIRE);
     if (!on && !sent && !received && !applied && !dropped && !ignored && !replaced && !full && !waits && !queued) return;
     diag_log_monitor_or_detail("[partsync] %u s: active=%s queue=%d (peak %d), sent/received/applied=%llu/%llu/%llu, "
-                               "dropped/ignored=%llu/%llu, replaced/full=%llu/%llu, apply queue delay avg/max=%.2f/%.2f ms\n",
+                               "dropped/ignored=%llu/%llu, replaced/full=%llu/%llu, queue residence avg/max=%.2f/%.2f ms\n",
                                (unsigned)(window_ns / 1000000000ull), on ? "yes" : "no", queued, peak,
                                (unsigned long long)sent, (unsigned long long)received, (unsigned long long)applied,
                                (unsigned long long)dropped, (unsigned long long)ignored,
