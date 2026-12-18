@@ -1623,7 +1623,7 @@ static void stats_add(uint32_t entry, uint64_t n, bool top, uint64_t ns) {
 void interp_run(Cpu *c) {
     // This wraps run_inner(), including the Android AArch64 JIT path: attribute actual interpreted plugin code,
     // not merely plugin image size or callback counts.
-    int profile_plugin = diag_detailed_log_enabled() ? forge_profile_index(c->pc) : -1;
+    int profile_plugin = diag_monitoring_enabled() ? forge_profile_index(c->pc) : -1;
     uint64_t profile_t0 = profile_plugin >= 0 ? plat_now_ns() : 0;
     uint64_t profile_cpu0 = profile_plugin >= 0 ? hitch_thread_cpu_ns() : 0;
     if (stats_on < 0) stats_on = getenv("MHGU_INTERP_STATS") != NULL;
