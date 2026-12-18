@@ -45,6 +45,7 @@ static _Atomic uint32_t g_epoch;
 static bool g_env_on;
 static _Atomic bool g_hitch_detailed, g_hitch_monitor;
 static int g_hitch_mode = -1;  // 0 off, 1 periodic Performance Monitor, 2 Detailed Log / explicit environment override
+static bool monitor_only_mode(void);
 
 // ---- counters
 enum { A_NONE, A_BYTES, A_COUNT };  // what the amount is
@@ -149,7 +150,8 @@ void hitch_add_label(int c, uint64_t ns, uint64_t amount, const char *label, int
     if (k_info[c].wait) t_wait += ns;
     if (!ns) return;
     char r = role();
-    for (int o = 0; o < OBS; o++) {
+    int first_observation = monitor_only_mode() ? HT_COUNT : 0;  // PM emits only the aggregate column, not per-thread hitch detail
+    for (int o = first_observation; o < OBS; o++) {
         uint64_t m = atomic_load_explicit(&c_max[o][c], memory_order_relaxed);
         while (ns > m && !atomic_compare_exchange_weak_explicit(&c_max[o][c], &m, ns, memory_order_relaxed, memory_order_relaxed)) {}
         if (ns <= m) continue;  // (another was slower)
@@ -597,6 +599,7 @@ static void hitch_refresh_mode(void) {
     g_hitch_mode = mode;
     __atomic_store_n(&g_hitch_on, mode != 0, __ATOMIC_RELEASE);
     atomic_fetch_add_explicit(&g_epoch, 1, memory_order_relaxed);
+    for (int i = 0; i < OBS; i++) reset_column(i);
     if (!mode) return;
 
     g_t0 = plat_now_ns();
