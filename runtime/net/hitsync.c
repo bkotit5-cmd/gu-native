@@ -276,7 +276,7 @@ static void distrust(int slot, int why, const char *fmt, ...) {
     g_distrust[slot] |= (uint8_t)why;
     LOG("[hitsync] slot %d: %s%s\n", slot, what,
         first ? ": its hit reports aren't used for the rest of this quest (its copy's hits count, as in the original game)" : "");
-    if (diag_detailed_log_enabled()) {
+    if (diag_monitoring_enabled()) {
         __atomic_fetch_add(&g_diag_distrust, 1, __ATOMIC_RELAXED);
         diag_log_detail("[hitsync] trust check: slot %d: %s; reports for this slot are now ignored for this quest\n", slot, what);
     }
@@ -549,7 +549,7 @@ static void report_send(const Snap *s, uint32_t en, uint32_t info, int slot, boo
     int d = damage_of(r.parts);
     __atomic_add_fetch(&g_st[slot].sent, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_st[slot].sent_dmg, (uint32_t)d, __ATOMIC_RELAXED);
-    if (diag_detailed_log_enabled()) {
+    if (diag_monitoring_enabled()) {
         __atomic_fetch_add(&g_diag_sent, 1, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_diag_sent_dmg, (uint64_t)(d > 0 ? d : 0), __ATOMIC_RELAXED);
     }
@@ -603,7 +603,7 @@ static void hit(Cpu *c) {
         int d = damage_of(parts);
         __atomic_add_fetch(&g_st[slot].copy, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_st[slot].copy_dmg, (uint32_t)d, __ATOMIC_RELAXED);
-        if (diag_detailed_log_enabled()) {
+        if (diag_monitoring_enabled()) {
             __atomic_fetch_add(&g_diag_copy, 1, __ATOMIC_RELAXED);
             __atomic_fetch_add(&g_diag_copy_dmg, (uint64_t)(d > 0 ? d : 0), __ATOMIC_RELAXED);
         }
@@ -695,20 +695,20 @@ static void en_apply(Cpu *c) {
         int k = 0;
         for (int i = 0; i < g_nq; i++) {
             if (now - g_q[i].at > QUEUE_STALE) {
-                if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_queue_stale, 1, __ATOMIC_RELAXED);
+                if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_queue_stale, 1, __ATOMIC_RELAXED);
                 continue;  // (its monster never came: another zone, or gone)
             }
             if (g_q[i].r.id == id) {
                 if (!in_quest(g_q[i].r.slot)) {  // (another quest's hunter: dropped)
                     if (g_log) LOG("[hitsync] report %u from slot %d dropped: not in this quest\n", g_q[i].r.seq, g_q[i].r.slot);
-                    if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_other_quest, 1, __ATOMIC_RELAXED);
+                    if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_other_quest, 1, __ATOMIC_RELAXED);
                     continue;
                 }
                 if (!owner) {
-                    if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_no_owner, 1, __ATOMIC_RELAXED);
+                    if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_no_owner, 1, __ATOMIC_RELAXED);
                 } else if (g_q[i].r.kind == M_SHOT ? reports_shots(g_q[i].r.slot, now) : reports(g_q[i].r.slot, now)) {
                     take[n++] = g_q[i].r;
-                } else if (diag_detailed_log_enabled()) {
+                } else if (diag_monitoring_enabled()) {
                     __atomic_fetch_add(&g_diag_peer_unready, 1, __ATOMIC_RELAXED);
                 }
                 continue;
@@ -723,7 +723,7 @@ static void en_apply(Cpu *c) {
             int d = damage_of(take[i].parts), s = take[i].slot;
             __atomic_add_fetch(&g_st[s].applied, 1, __ATOMIC_RELAXED);
             __atomic_add_fetch(&g_st[s].applied_dmg, (uint32_t)d, __ATOMIC_RELAXED);
-            if (diag_detailed_log_enabled()) {
+            if (diag_monitoring_enabled()) {
                 __atomic_fetch_add(&g_diag_applied, 1, __ATOMIC_RELAXED);
                 __atomic_fetch_add(&g_diag_applied_dmg, (uint64_t)(d > 0 ? d : 0), __ATOMIC_RELAXED);
             }
@@ -760,12 +760,14 @@ void hitsync_tick(void) {
         was = false;
     }
     if (on) trust_tick();
-    if (diag_detailed_log_enabled() && now - last_detail >= 10000000000ull) {
+    uint64_t diag_window_ns = (diag_detailed_log_enabled() ? 10ull : 30ull) * 1000000000ull;
+    if (diag_monitoring_enabled() && ldn_net_up() && now - last_detail >= diag_window_ns) {
         last_detail = now;
-        diag_log_detail("[hitsync] 10 s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
+        diag_log_monitor_or_detail("[hitsync] %u s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
                         "queued from peers %llu, applied %llu (%llu damage), local-copy hits ignored %llu (%llu damage); "
                         "queue full/stale %llu/%llu, other-quest %llu, malformed %llu, trust rejects %llu, "
                         "no-owner/peer-not-ready %llu/%llu\n",
+                        (unsigned)(diag_window_ns / 1000000000ull),
                         on ? "yes" : "no", ldn_crossplay() ? "crossplay (disabled)" : ldn_net_up() ? "native Local Play" : "offline",
                         __atomic_load_n(&g_nq, __ATOMIC_ACQUIRE),
                         (unsigned long long)__atomic_exchange_n(&g_diag_sent, 0, __ATOMIC_RELAXED),
@@ -797,13 +799,13 @@ bool hitsync_aux_received(const void *data, uint32_t len) {
     if (!m || len < 2 || m[0] != MAGIC) return false;
     if (m[1] == M_HELLO) {
         if (len < 4) {
-            if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+            if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
             return false;  // compatible with older four-byte Hello messages
         }
         Hello h = {0};
         memcpy(&h, data, len < sizeof h ? len : sizeof h);
         if (h.slot >= 4 || h.on > 1 || (h.caps & (uint8_t)~HELLO_SHOTS)) {
-            if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+            if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
             return false;
         }
         if ((int)h.slot != local_slot()) {
@@ -814,37 +816,37 @@ bool hitsync_aux_received(const void *data, uint32_t len) {
         return true;
     }
     if (m[1] != M_REPORT && m[1] != M_SHOT) {
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
         return false;
     }
     if (len < sizeof(Report)) {
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
         return false;
     }
     Report r;
     memcpy(&r, data, sizeof r);
     if (r.magic != MAGIC || r.kind != m[1] || r.slot > 3 || r.id >= ZAKO_FIRST || (int)r.slot == local_slot()) {
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
         return false;
     }
-    if (r.has_kind & (uint8_t)~3u) { if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED); return false; }
+    if (r.has_kind & (uint8_t)~3u) { if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED); return false; }
     for (int i = 0; i < N_PARTS; i++) if (r.parts[i] > MAX_ADD || r.parts[i] < -MAX_ADD) {
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
         return false;
     }
     for (int i = 0; i < N_MORE; i++) if (r.more[i] > MAX_ADD || r.more[i] < -MAX_ADD) {
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED);
         return false;
     }
-    if (r.aggro < 0 || r.aggro > MAX_ADD) { if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED); return false; }
+    if (r.aggro < 0 || r.aggro > MAX_ADD) { if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_rejected, 1, __ATOMIC_RELAXED); return false; }
     pthread_mutex_lock(&g_lock);
     if (g_nq < QUEUE) {
         g_q[g_nq].r = r, g_q[g_nq].at = plat_now_ns();
         __atomic_store_n(&g_nq, g_nq + 1, __ATOMIC_RELEASE);
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_received, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_received, 1, __ATOMIC_RELAXED);
     } else {
         if (g_log) LOG("[hitsync] queue full: report %u dropped\n", r.seq);
-        if (diag_detailed_log_enabled()) __atomic_fetch_add(&g_diag_queue_full, 1, __ATOMIC_RELAXED);
+        if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_queue_full, 1, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&g_lock);
     return true;
