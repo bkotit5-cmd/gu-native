@@ -599,7 +599,10 @@ static void hitch_refresh_mode(void) {
     g_hitch_mode = mode;
     __atomic_store_n(&g_hitch_on, mode != 0, __ATOMIC_RELEASE);
     atomic_fetch_add_explicit(&g_epoch, 1, memory_order_relaxed);
-    for (int i = 0; i < OBS; i++) reset_column(i);
+    // Clear only atomic maxima here; label buffers are rewritten by the next measured event on each thread.
+    for (int i = 0; i < OBS; i++)
+        for (int c = 0; c < HC_COUNT; c++)
+            atomic_store_explicit(&c_max[i][c], 0, memory_order_relaxed);
     if (!mode) return;
 
     g_t0 = plat_now_ns();
