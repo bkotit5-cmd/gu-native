@@ -1051,15 +1051,7 @@ static bool log_tee_mod_line(const char *line, size_t n) {
     static const char keep[] = "[mods] enabled:";
     if (n >= sizeof keep - 1 && !memcmp(line, keep, sizeof keep - 1)) return false;
     // Mod layer enumeration exposes absolute ROMFS folders; keep it behind ModLogging too.
-    static const char *const prefixes[] = {"[mods]", "[romfs] mod ", "[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
-    // Movie lookup can resolve to a file supplied by a mod. Hide only those resolved mod paths,
-    // not the movie decoder diagnostics or paths to the base game files.
-    static const char movie_open[] = "[movie] open ";
-    static const char mod_path[] = "/mods/";
-    if (n >= sizeof movie_open - 1 && !memcmp(line, movie_open, sizeof movie_open - 1)) {
-        for (size_t j = 0; j + sizeof mod_path - 1 <= n; j++)
-            if (!memcmp(line + j, mod_path, sizeof mod_path - 1)) return true;
-    }
+    static const char *const prefixes[] = {"[mods]", "[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
         size_t len = strlen(prefixes[i]);
         if (n >= len && !memcmp(line, prefixes[i], len)) return true;
