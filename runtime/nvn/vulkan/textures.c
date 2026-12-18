@@ -947,8 +947,8 @@ static void decoded_cache_init(void) {
             decoded_cache_budget = (uint64_t)mb << 20;
         }
     }
-    if (diag_detailed_log_enabled())
-        diag_log_detail("[tex-cache] decoded CPU cache: %llu MiB budget, %llu MiB maximum entry (MHGU_TEX_DECODE_CACHE_MB)\n",
+    if (diag_monitoring_enabled())
+        diag_log_monitor_or_detail("[tex-cache] decoded CPU cache: %llu MiB budget, %llu MiB maximum entry (MHGU_TEX_DECODE_CACHE_MB)\n",
                         (unsigned long long)(decoded_cache_budget >> 20),
                         (unsigned long long)(DECODE_CACHE_MAX_ENTRY >> 20));
 }
@@ -1063,16 +1063,18 @@ static void decoded_cache_put(const UpJob *j, uint64_t key, uint64_t decode_ns) 
 }
 
 static void decoded_cache_report(void) {
-    if (!diag_detailed_log_enabled()) return;
+    if (!diag_monitoring_enabled()) return;
     static _Atomic uint64_t next_ns;
     uint64_t now = plat_now_ns(), due = atomic_load_explicit(&next_ns, memory_order_relaxed);
-    if (now < due || !atomic_compare_exchange_strong_explicit(&next_ns, &due, now + 10000000000ull,
+    uint64_t window_ns = (diag_detailed_log_enabled() ? 10ull : 30ull) * 1000000000ull;
+    if (now < due || !atomic_compare_exchange_strong_explicit(&next_ns, &due, now + window_ns,
                                                                memory_order_relaxed, memory_order_relaxed)) return;
     uint64_t resident;
     pthread_mutex_lock(&decoded_cache_lock);
     resident = decoded_cache_bytes;
     pthread_mutex_unlock(&decoded_cache_lock);
     diag_log_detail("[tex-cache] 10 s: hits=%llu misses=%llu reused=%.2f MiB estimated-CPU-saved=%.2f ms evictions=%llu skipped-large=%llu resident=%.2f/%.2f MiB\n",
+                    (unsigned)(window_ns / 1000000000ull),
                     (unsigned long long)atomic_exchange_explicit(&decoded_cache_hits, 0, memory_order_relaxed),
                     (unsigned long long)atomic_exchange_explicit(&decoded_cache_misses, 0, memory_order_relaxed),
                     (double)atomic_exchange_explicit(&decoded_cache_bytes_reused, 0, memory_order_relaxed) / 1048576.0,
