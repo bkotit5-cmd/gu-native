@@ -31,7 +31,8 @@ static SDL_AtomicInt live_fps, live_fov, live_mouse, live_draw = {0x3f800000}, l
                      live_shadows = {1}, live_bloom = {1}, live_grass = {1}, live_near_leaves, live_effects = {1}, live_reverb = {1},
                      live_online_notice, live_touch_cam_smooth, live_camera_shake, live_frame_gen,
                      live_upscale_sharp, live_ps1_filter, live_text_outline, live_lag_compensation = {1},
-                     live_reshade_hud_protect, live_performance_monitor, live_mod_logging, live_part_sync = {1}, live_fsr1_sharp;
+                     live_reshade_hud_protect, live_performance_monitor, live_mod_logging, live_part_sync = {1}, live_fsr1_sharp,
+                     live_ldn_direct = {1};
 static void set_float(SDL_AtomicInt *slot, float value) {
     int bits; _Static_assert(sizeof bits == sizeof value, "32-bit float settings");
     memcpy(&bits, &value, sizeof bits); SDL_SetAtomicInt(slot, bits);
@@ -106,6 +107,7 @@ static void publish_live(const Config *c, bool all) {
     if (all || c->mod_logging != saved.mod_logging)
         SDL_SetAtomicInt(&live_mod_logging, c->mod_logging);
     if (all || c->part_sync != saved.part_sync) SDL_SetAtomicInt(&live_part_sync, c->part_sync);
+    if (all || c->ldn_direct != saved.ldn_direct) SDL_SetAtomicInt(&live_ldn_direct, c->ldn_direct);
     if (all || c->fps != saved.fps) set_float(&live_fps, (float)c->fps);
     if (all || c->fov != saved.fov) set_float(&live_fov, c->fov);
     if (all || c->mouse_sensitivity != saved.mouse_sensitivity) set_float(&live_mouse, c->mouse_sensitivity);
@@ -197,6 +199,7 @@ int config_live_generation(void) { return SDL_GetAtomicInt(&live_gen); }
 int config_live_performance_monitor(void) { return SDL_GetAtomicInt(&live_performance_monitor); }
 int config_live_mod_logging(void) { return SDL_GetAtomicInt(&live_mod_logging); }
 int config_live_part_sync(void) { return SDL_GetAtomicInt(&live_part_sync); }
+int config_live_ldn_direct(void) { return SDL_GetAtomicInt(&live_ldn_direct); }
 void config_store_loaded(const Config *c) {
     diag_performance_monitor_set(c->performance_monitor != 0);
     diag_detailed_log_set(c->detailed_log != 0);

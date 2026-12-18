@@ -4906,6 +4906,8 @@ void rows_multiplayer_10(std::vector<Row> &r) {
     server_row(r);
     key_row(r);
     hub_check(r);
+    add_bool(r, "direct", "Direct UDP connections", &s.draft.ldn_direct, ini("Direct"));
+    r.back().help = tr("Attempts direct peer-to-peer UDP through NAT hole punching. This can lower network latency but reveals your public IP to the other player. Turn it Off to keep game traffic on the hub relay. Applies to new links.");
     add_bool(r, "lag", "Lag compensation", &s.draft.lag_compensation, ini("LagCompensation"));
     r.back().help = tr("Shares locally confirmed hunter hits with the monster owner in native Local Play. This is independent of Part Sync.");
 }
@@ -4913,6 +4915,7 @@ void reset_multiplayer_10() {
     Config f = config_defaults(), &c = s.draft;
     SDL_strlcpy(c.ldn_server, f.ldn_server, sizeof c.ldn_server);
     SDL_strlcpy(c.ldn_key, f.ldn_key, sizeof c.ldn_key);
+    c.ldn_direct = f.ldn_direct;
     c.lag_compensation = f.lag_compensation;
 }
 MENU_ENTRY("multiplayer", 10, rows_multiplayer_10, reset_multiplayer_10, no_crossplay);

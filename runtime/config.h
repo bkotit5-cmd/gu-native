@@ -233,6 +233,7 @@ typedef struct {
     int near_leaves;          // [Performance] NearLeaves: fade cutout foliage close to the camera (nvn/vulkan/exec.c)
     int part_sync;            // [Multiplayer] PartSync: immediate large-monster part-break synchronization
     int mod_logging;          // [Application] ModLogging: include detailed mod, Forge and guest/plugin diagnostics in log.txt
+    int ldn_direct;            // [Multiplayer] Direct: peer-to-peer hole punching for internet hubs
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -435,6 +436,7 @@ void config_live_ldn(char *server, size_t server_size, char *key, size_t key_siz
 int config_live_online_notice(void);  // [Multiplayer] OnlineNoticeShown
 int config_live_lag_compensation(void);  // [Multiplayer] LagCompensation
 int config_live_part_sync(void);          // [Multiplayer] PartSync
+int config_live_ldn_direct(void);          // [Multiplayer] Direct: sampled when a peer link is created
 int config_live_sharpen_cancel(void);
 int config_live_rewards_no_limit(void);
 int config_live_end_wait(void);

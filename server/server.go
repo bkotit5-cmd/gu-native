@@ -65,6 +65,10 @@ const (
 	udpHeader = 16 // magic, u32 pair, u64 secret
 	udpMax    = udpHeader + 12 + 16 + 8192
 
+	peerQuery    = "MHGQ"
+	peerAnswer   = "MHGP"
+	udpQuerySize = udpHeader + 16
+
 	// NetworkInfo offsets (runtime/net/ldn.c)
 	niSSID      = 0x26
 	niNetType   = 0x4B
@@ -120,6 +124,8 @@ type pair struct {
 	secret [2]uint64 // 0: host, 1: player
 	mu     sync.Mutex
 	addr   [2]*net.UDPAddr
+	direct [2]bool // both ends consent to revealing their public UDP endpoint
+	dkey   uint64  // shared key for direct peer datagrams
 	lim    *bucket
 }
 
@@ -520,7 +526,7 @@ func (s *Server) join(c *net.TCPConn, proto uint16, room [16]byte, id uint64) {
 		}
 		hc = <-pj.host
 	}
-	p := &pair{secret: [2]uint64{rand64(), rand64()}, lim: newBucket(s.cfg.Bandwidth, s.cfg.Bandwidth)}
+	p := &pair{secret: [2]uint64{rand64(), rand64()}, dkey: rand64(), lim: newBucket(s.cfg.Bandwidth, s.cfg.Bandwidth)}
 	s.mu.Lock()
 	for p.id == 0 || s.pairs[p.id] != nil {
 		p.id = uint32(rand64())
@@ -620,10 +626,31 @@ func (s *Server) serveUDP() {
 		if side < 0 {
 			continue
 		}
+		query := n == udpQuerySize && string(buf[udpHeader:udpHeader+4]) == peerQuery
 		p.mu.Lock()
 		p.addr[side] = from // (NAT may change it: the latest wins)
 		to := p.addr[1-side]
+		if query {
+			p.direct[side] = true
+		}
+		both := p.direct[0] && p.direct[1]
 		p.mu.Unlock()
+		if query {
+			// Only after both ends ask do we disclose the other public endpoint.
+			// The response is no larger than the query and carries the requester's secret.
+			if both && to != nil && to.IP.To4() != nil && p.lim.take(float64(n)) {
+				a := make([]byte, 0, udpQuerySize)
+				a = append(a, peerAnswer...)
+				a = binary.LittleEndian.AppendUint32(a, id)
+				a = binary.LittleEndian.AppendUint64(a, secret)
+				a = append(a, to.IP.To4()...)
+				a = binary.BigEndian.AppendUint16(a, uint16(to.Port))
+				a = append(a, 0, 0)
+				a = binary.LittleEndian.AppendUint64(a, p.dkey)
+				s.udp.WriteToUDP(a, from)
+			}
+			continue
+		}
 		// (an empty datagram only tells where its sender is)
 		if n > udpHeader && to != nil && p.lim.take(float64(n)) {
 			s.udp.WriteToUDP(buf[udpHeader:n], to)

@@ -136,10 +136,19 @@ typedef struct {
 // a station and the host's port. A station says hello every 2 s (keeping NAT mappings open), the host answers;
 // without UDP (blocked, not forwarded) or after 15 s without any, the packets go through the TCP link instead.
 #define UDP_MAGIC "MHGD"
-enum { U_DATA = 0, U_HELLO, U_HELLO_ACK };
-typedef struct { char magic[4]; uint32_t token; uint8_t kind, pad[3]; } UHdr;
+enum { U_DATA = 0, U_HELLO, U_HELLO_ACK, U_PUNCH };
+typedef struct { char magic[4]; uint32_t token; uint8_t kind, flags, pad[2]; } UHdr;
+#define UF_DIRECT_OK 1
 #define UDP_MAX_PAYLOAD 8192
 #define UDP_SILENCE_NS 15000000000ull
+#define PEER_QUERY "MHGQ"
+#define PEER_ANSWER "MHGP"
+#define PEER_MSG_SIZE (RELAY_PREFIX + 16)
+#define DIRECT_SILENCE_NS 3500000000ull
+#define DIRECT_HELLO_NS 1000000000ull
+#define DIRECT_REUP 3
+#define PUNCH_FAST_NS 15000000000ull
+#define QUERY_FAST_NS 30000000000ull
 
 // The hub server (server/server.go has the protocol): control frames like the link's; requests start with a header
 // "MHGS", u16 LOBBY_PROTO, u16 PROTO_VERSION, room[16] (the matchmaking key's hash).
@@ -162,8 +171,16 @@ typedef struct {
     struct sockaddr_in uaddr;     // host side: where the station's datagrams come from
     volatile bool udp_up;
     volatile uint64_t udp_rx_ns;  // last datagram from the other end
-    uint32_t relay_pair;          // through the hub server (0: direct): its pair id and our secret for UDP
+    uint32_t relay_pair;
     uint64_t relay_secret;
+    bool direct_ok;
+    struct sockaddr_in paddr;
+    volatile bool p_known, p_up;
+    volatile uint64_t p_rx_ns;
+    uint64_t dkey;
+    int p_good;
+    bool p_ever, p_noanswer_said, p_nopunch_said;
+    uint64_t born_ns, q_since, p_since, next_query, next_punch;
     uint32_t st_n[4], st_max[4];  // game packets for the log (LS_*): how many and the largest (the game's bytes)
     uint64_t st_since;
 } Link;
@@ -393,25 +410,88 @@ static bool resolve_host(const char *text, int def, struct sockaddr_in *out) {
     return true;
 }
 
-// One datagram on link l: header [+ packet]. to = NULL: s is connected (a station's socket).
-static bool udp_send(hsock s, const struct sockaddr_in *to, const Link *l, uint8_t kind, const VPacket *p,
-                     const void *data, uint32_t len) {
+static uint32_t direct_prefix(uint8_t *buf, const Link *l) {
+    if (!l->relay_pair) return 0;
+    memcpy(buf, RELAY_MAGIC, 4);
+    wr32(buf + 4, l->relay_pair);
+    memcpy(buf + 8, &l->dkey, 8);
+    return RELAY_PREFIX;
+}
+static bool same_addr(const struct sockaddr_in *a, const struct sockaddr_in *b) {
+    return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port;
+}
+static bool udp_send(hsock s, const struct sockaddr_in *to, const Link *l, bool relayed, uint8_t kind, uint8_t flags,
+                     const VPacket *p, const void *data, uint32_t len) {
     uint8_t buf[RELAY_PREFIX + sizeof(UHdr) + sizeof(VPacket) + UDP_MAX_PAYLOAD];
-    if (len > UDP_MAX_PAYLOAD) return false;
-    UHdr h = {{0}, l->token, kind, {0}};
+    if (!to || len > UDP_MAX_PAYLOAD) return false;
+    UHdr h = {{0}, l->token, kind, flags, {0}};
     memcpy(h.magic, UDP_MAGIC, 4);
-    uint32_t n = relay_prefix(buf, l);
+    uint32_t n = relayed ? relay_prefix(buf, l) : direct_prefix(buf, l);
     memcpy(buf + n, &h, sizeof h);
     n += sizeof h;
-    if (p) {
-        memcpy(buf + n, p, sizeof *p);
-        n += sizeof *p;
-        if (len) memcpy(buf + n, data, len);
-        n += len;
+    if (p) { memcpy(buf + n, p, sizeof *p); n += sizeof *p; }
+    if (len) memcpy(buf + n, data, len);
+    n += len;
+    return sendto(s, (const char *)buf, (int)n, 0, (const struct sockaddr *)to, sizeof *to) == (int)n;
+}
+static void direct_reset(Link *l, bool enabled) {
+    l->direct_ok = enabled && l->relay_pair;
+    l->p_known = l->p_up = l->p_ever = l->p_noanswer_said = l->p_nopunch_said = false;
+    l->p_rx_ns = l->p_since = l->next_query = l->next_punch = l->dkey = 0;
+    l->p_good = 0;
+    l->born_ns = l->q_since = plat_now_ns();
+}
+static void peer_query(hsock s, Link *l, uint64_t now, const char *who) {
+    if (!l->direct_ok || l->p_up) return;
+    if (!l->p_known && !l->p_noanswer_said && now - l->born_ns > QUERY_FAST_NS) {
+        l->p_noanswer_said = true;
+        LOG("[ldn] %s: Direct UDP unavailable; staying on relay\n", who);
     }
-    int k = to ? sendto(s, (const char *)buf, (int)n, 0, (const struct sockaddr *)to, sizeof *to)
-               : send(s, (const char *)buf, (int)n, 0);
-    return k == (int)n;
+    if (l->p_known && !l->p_nopunch_said && now - l->p_since > PUNCH_FAST_NS) {
+        l->p_nopunch_said = true;
+        LOG("[ldn] %s: Direct UDP could not cross NAT; staying on relay and retrying\n", who);
+    }
+    if (now < l->next_query) return;
+    l->next_query = now + (now - l->q_since < QUERY_FAST_NS ? 1000000000ull : 15000000000ull);
+    uint8_t buf[PEER_MSG_SIZE] = {0};
+    relay_prefix(buf, l);
+    memcpy(buf + RELAY_PREFIX, PEER_QUERY, 4);
+    sendto(s, (const char *)buf, sizeof buf, 0, (const struct sockaddr *)&l->uaddr, sizeof l->uaddr);
+}
+static bool peer_answer(Link *l, const uint8_t *b, int n, const char *who) {
+    if (n != PEER_MSG_SIZE || memcmp(b, PEER_ANSWER, 4) || !l->direct_ok ||
+        rd32(b + 4) != l->relay_pair || rd64(b + 8) != l->relay_secret) return false;
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    memcpy(&a.sin_addr.s_addr, b + 16, 4);
+    memcpy(&a.sin_port, b + 20, 2);
+    l->dkey = rd64(b + 24);
+    if (l->p_known && same_addr(&a, &l->paddr)) return true;
+    if (l->p_known) LOG("[ldn] %s: peer UDP address changed; retrying hole punch\n", who);
+    else LOG("[ldn] %s: hub supplied peer UDP address; attempting direct connection\n", who);
+    l->paddr = a;
+    l->p_since = plat_now_ns();
+    l->next_punch = 0;
+    l->p_known = true;
+    return true;
+}
+static bool direct_from(Link *l, const struct sockaddr_in *from) {
+    if (!l->p_known || from->sin_addr.s_addr != l->paddr.sin_addr.s_addr) return false;
+    l->paddr.sin_port = from->sin_port;
+    return true;
+}
+static bool direct_usable(const Link *l) {
+    return l->p_up && plat_now_ns() - l->p_rx_ns < DIRECT_SILENCE_NS;
+}
+static void direct_check_silence(Link *l, uint64_t now, const char *who) {
+    if (l->p_up && now - l->p_rx_ns > DIRECT_SILENCE_NS) {
+        l->p_up = false;
+        l->p_good = 0;
+        l->p_since = l->q_since = now;
+        l->next_query = 0;
+        l->p_nopunch_said = false;
+        LOG("[ldn] %s: Direct UDP idle; falling back to relay\n", who);
+    }
 }
 
 static Hello make_hello(bool scan_only, const uint8_t *user_name) {
@@ -459,7 +539,10 @@ static void host_route(int from, const VPacket *p, const void *data, uint32_t le
         Link *l = &L.nodes[i];
         if (i == from || !l->alive || !(all || l->ip == p->dst_ip)) continue;
         hsock ds = L.disc_s;
-        if (ds != BADSOCK && udp_usable(l) && udp_send(ds, &l->uaddr, l, U_DATA, p, data, len)) {
+        if (ds != BADSOCK && direct_usable(l) && udp_send(ds, &l->paddr, l, false, U_DATA, 0, p, data, len)) {
+            link_stat(l, LS_UDP_OUT, len);
+        } else if (ds != BADSOCK && udp_usable(l) &&
+                   udp_send(ds, &l->uaddr, l, true, U_DATA, 0, p, data, len)) {
             link_stat(l, LS_UDP_OUT, len);
         } else {
             link_send(l, F_PACKET, p, sizeof *p, data, len);
@@ -482,7 +565,11 @@ void ldn_send(const VPacket *p, const void *data, uint32_t len) {
     if (all || p->dst_ip == L.own_ip) vsock_deliver(p, data, len);  // (a broadcast reaches the sender too)
     if (p->dst_ip == L.own_ip) return;
     hsock us = L.us;
-    if (us != BADSOCK && udp_usable(&L.up) && udp_send(us, NULL, &L.up, U_DATA, p, data, len)) {
+    if (us != BADSOCK && direct_usable(&L.up) &&
+        udp_send(us, &L.up.paddr, &L.up, false, U_DATA, 0, p, data, len)) {
+        link_stat(&L.up, LS_UDP_OUT, len);
+    } else if (us != BADSOCK && udp_usable(&L.up) &&
+               udp_send(us, &L.up.uaddr, &L.up, true, U_DATA, 0, p, data, len)) {
         link_stat(&L.up, LS_UDP_OUT, len);
     } else {
         link_send(&L.up, F_PACKET, p, sizeof *p, data, len);
@@ -632,6 +719,7 @@ static void *station_thread(void *arg) {
     l->th = pthread_self();
     l->token = arc4random() | 1, l->udp_up = false, l->udp_rx_ns = 0;
     l->relay_pair = acc.relay_pair, l->relay_secret = acc.relay_secret;
+    direct_reset(l, config_live_ldn_direct());
     memset(l->st_n, 0, sizeof l->st_n), memset(l->st_max, 0, sizeof l->st_max), l->st_since = plat_now_ns();
     l->uaddr = acc.from;  // (relayed: the server, whose UDP port is its TCP port)
     if (l->relay_pair && L.disc_s != BADSOCK) relay_register(L.disc_s, l);
@@ -702,10 +790,22 @@ static void *host_thread(void *arg) {
         hsock ls = L.listen_s, ds = L.disc_s;
         if (ls == BADSOCK) break;
         uint64_t now = plat_now_ns();
-        if (ds != BADSOCK && now >= next_register) {  // relayed links: until UDP from the station gets through
+        if (ds != BADSOCK && now >= next_register) {
             next_register = now + 1000000000ull;
             for (int i = 1; i < MAX_NODES; i++)
                 if (L.nodes[i].alive && L.nodes[i].relay_pair && !udp_usable(&L.nodes[i])) relay_register(ds, &L.nodes[i]);
+        }
+        for (int i = 1; ds != BADSOCK && i < MAX_NODES; i++) {
+            Link *l = &L.nodes[i];
+            if (!l->alive || !l->direct_ok) continue;
+            char who[16];
+            snprintf(who, sizeof who, "node %d", i);
+            direct_check_silence(l, now, who);
+            peer_query(ds, l, now, who);
+            if (l->p_known && !l->p_up && now >= l->next_punch) {
+                l->next_punch = now + (now - l->p_since < PUNCH_FAST_NS ? 200000000ull : 2000000000ull);
+                udp_send(ds, &l->paddr, l, false, U_PUNCH, 0, NULL, NULL, 0);
+            }
         }
         for (int i = 1; i < MAX_NODES; i++)
             if (L.nodes[i].alive) link_stats_log(&L.nodes[i], i);
@@ -729,29 +829,70 @@ static void *host_thread(void *arg) {
             else pthread_detach(t);
         }
         if (ds != BADSOCK && FD_ISSET(ds, &r)) {
-            static uint8_t probe[sizeof(UHdr) + sizeof(VPacket) + UDP_MAX_PAYLOAD];
+            static uint8_t probe[RELAY_PREFIX + sizeof(UHdr) + sizeof(VPacket) + UDP_MAX_PAYLOAD];
             struct sockaddr_in from;
             socklen_t fl = sizeof from;
             int n = recvfrom(ds, (char *)probe, sizeof probe, 0, (struct sockaddr *)&from, &fl);
-            if (n >= (int)sizeof(UHdr) && !memcmp(probe, UDP_MAGIC, 4)) {  // a station's datagram
+            uint8_t *d = probe;
+            Link *dl = NULL;
+            if (n >= RELAY_PREFIX + (int)sizeof(UHdr) && !memcmp(probe, RELAY_MAGIC, 4)) {
+                for (int i = 1; i < MAX_NODES && !dl; i++) {
+                    Link *q = &L.nodes[i];
+                    if (q->alive && q->relay_pair && q->dkey && q->relay_pair == rd32(probe + 4) &&
+                        q->dkey == rd64(probe + 8) && !same_addr(&from, &q->uaddr)) dl = q;
+                }
+                if (!dl) continue;
+                d = probe + RELAY_PREFIX;
+                n -= RELAY_PREFIX;
+            }
+            if (n >= (int)sizeof(UHdr) && !memcmp(d, UDP_MAGIC, 4)) {
                 UHdr h;
-                memcpy(&h, probe, sizeof h);
+                memcpy(&h, d, sizeof h);
                 int slot = 1;
                 while (slot < MAX_NODES && !(L.nodes[slot].alive && L.nodes[slot].token == h.token)) slot++;
-                if (slot == MAX_NODES) continue;
+                if (slot == MAX_NODES || (dl && dl != &L.nodes[slot])) continue;
                 Link *l = &L.nodes[slot];
-                l->uaddr = from;  // (NAT may change it: the latest wins)
-                l->udp_rx_ns = plat_now_ns();
-                if (h.kind == U_HELLO) {
-                    if (!l->udp_up) LOG("[ldn] node %d: game packets go by UDP\n", slot);
-                    l->udp_up = true;
-                    udp_send(ds, &from, l, U_HELLO_ACK, NULL, NULL, 0);
-                } else if (h.kind == U_DATA && n >= (int)(sizeof h + sizeof(VPacket))) {
-                    VPacket p;
-                    memcpy(&p, probe + sizeof h, sizeof p);
-                    p.src_ip = l->ip;
-                    link_stat(l, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
-                    link_received(slot, &p, probe + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
+                bool direct = l->relay_pair && !same_addr(&from, &l->uaddr);
+                int extra = n - (int)sizeof h;
+                if (direct) {
+                    if (!dl || !direct_from(l, &from)) continue;
+                    if (h.kind == U_HELLO || h.kind == U_DATA) l->p_rx_ns = plat_now_ns();
+                    if (h.kind == U_HELLO) {
+                        l->p_up = (h.flags & UF_DIRECT_OK) != 0;
+                        uint32_t echo = extra > 8 ? 8 : (uint32_t)extra;
+                        udp_send(ds, &from, l, false, U_HELLO_ACK, 0, NULL, d + sizeof h, echo);
+                    } else if (h.kind == U_DATA && n >= (int)(sizeof h + sizeof(VPacket))) {
+                        l->p_up = true;
+                        VPacket p;
+                        memcpy(&p, d + sizeof h, sizeof p);
+                        p.src_ip = l->ip;
+                        link_stat(l, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
+                        link_received(slot, &p, d + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
+                    }
+                } else {
+                    l->uaddr = from;
+                    l->udp_rx_ns = plat_now_ns();
+                    if (h.kind == U_HELLO) {
+                        if (!l->udp_up) LOG("[ldn] node %d: game packets go by UDP\n", slot);
+                        l->udp_up = true;
+                        uint32_t echo = extra > 8 ? 8 : (uint32_t)extra;
+                        udp_send(ds, &from, l, true, U_HELLO_ACK, 0, NULL, d + sizeof h, echo);
+                    } else if (h.kind == U_DATA && n >= (int)(sizeof h + sizeof(VPacket))) {
+                        VPacket p;
+                        memcpy(&p, d + sizeof h, sizeof p);
+                        p.src_ip = l->ip;
+                        link_stat(l, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
+                        link_received(slot, &p, d + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
+                    }
+                }
+                continue;
+            }
+            if (n == PEER_MSG_SIZE && !memcmp(probe, PEER_ANSWER, 4)) {
+                for (int i = 1; i < MAX_NODES; i++) {
+                    Link *l = &L.nodes[i];
+                    char who[16];
+                    snprintf(who, sizeof who, "node %d", i);
+                    if (l->alive && l->relay_pair && same_addr(&from, &l->uaddr) && peer_answer(l, probe, n, who)) break;
                 }
                 continue;
             }
@@ -1287,40 +1428,83 @@ static void *uplink_thread(void *arg) {
     return NULL;
 }
 
-// The station's datagrams: hello (every 2 s once answered, else every 0.5 s) and the host's packets.
 static void *station_udp_thread(void *arg) {
     (void)arg;
     plat_thread_name("ldn-udp");
-    static __thread uint8_t buf[sizeof(UHdr) + sizeof(VPacket) + UDP_MAX_PAYLOAD];
+    static __thread uint8_t buf[RELAY_PREFIX + sizeof(UHdr) + sizeof(VPacket) + UDP_MAX_PAYLOAD];
     hsock us = L.us;
-    uint64_t next_hello = 0;
-    hset_timeout(us, 250);
+    Link *l = &L.up;
+    bool relayed = l->relay_pair != 0;
+    uint64_t next_hello = 0, next_dhello = 0;
+    hset_timeout(us, 100);
     while (L.uth_run) {
         uint64_t now = plat_now_ns();
-        link_stats_log(&L.up, 0);
+        link_stats_log(l, 0);
         if (now >= next_hello) {
-            udp_send(us, NULL, &L.up, U_HELLO, NULL, NULL, 0);
-            next_hello = now + (L.up.udp_up ? 2000000000ull : 500000000ull);
+            udp_send(us, &l->uaddr, l, true, U_HELLO, 0, NULL, &now, 8);
+            next_hello = now + (l->udp_up ? 2000000000ull : 500000000ull);
         }
-        int n = recv(us, (char *)buf, sizeof buf, 0);
-        if (n < 0) { plat_sleep_until_ns(plat_now_ns() + 20000000); continue; }  // (timeout, or ICMP unreachable)
+        if (l->direct_ok) {
+            direct_check_silence(l, now, "station");
+            peer_query(us, l, now, "station");
+            if (l->p_known && now >= next_dhello) {
+                udp_send(us, &l->paddr, l, false, U_HELLO, l->p_up ? UF_DIRECT_OK : 0, NULL, &now, 8);
+                next_dhello = now + (l->p_up ? DIRECT_HELLO_NS :
+                                     now - l->p_since < PUNCH_FAST_NS ? 200000000ull : 2000000000ull);
+            }
+        }
+        if (l->udp_up && now - l->udp_rx_ns > UDP_SILENCE_NS) {
+            l->udp_up = false;
+            LOG("[ldn] nothing by UDP from the host for 15 s: game packets go by TCP\n");
+        }
+        struct sockaddr_in from;
+        socklen_t fl = sizeof from;
+        int n = recvfrom(us, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
+        if (n < 0) { plat_sleep_until_ns(plat_now_ns() + 5000000); continue; }
+        bool direct = false;
+        uint8_t *d = buf;
+        if (!same_addr(&from, &l->uaddr)) {
+            if (!relayed || !l->dkey || n < RELAY_PREFIX || memcmp(buf, RELAY_MAGIC, 4) ||
+                rd32(buf + 4) != l->relay_pair || rd64(buf + 8) != l->dkey || !direct_from(l, &from)) continue;
+            direct = true;
+            d = buf + RELAY_PREFIX;
+            n -= RELAY_PREFIX;
+        } else if (relayed && peer_answer(l, buf, n, "station")) {
+            next_dhello = 0;
+            continue;
+        }
         UHdr h;
-        if (n < (int)sizeof h || memcmp(buf, UDP_MAGIC, 4)) continue;
-        memcpy(&h, buf, sizeof h);
-        if (h.token != L.up.token) continue;
-        L.up.udp_rx_ns = plat_now_ns();
-        if (h.kind == U_HELLO_ACK && !L.up.udp_up) {
-            L.up.udp_up = true;
-            LOG("[ldn] UDP to the host works: game packets go by UDP\n");
+        if (n < (int)sizeof h || memcmp(d, UDP_MAGIC, 4)) continue;
+        memcpy(&h, d, sizeof h);
+        if (h.token != l->token) continue;
+        if (direct) {
+            if (h.kind == U_HELLO_ACK) {
+                l->p_rx_ns = plat_now_ns();
+                if (!l->p_up && ++l->p_good >= (l->p_ever ? DIRECT_REUP : 1)) {
+                    l->p_up = true;
+                    next_dhello = 0;
+                    LOG("[ldn] direct UDP connection to host is up%s\n", l->p_ever ? " again" : "");
+                    l->p_ever = true;
+                }
+            } else if (h.kind == U_PUNCH) {
+                if (!l->p_up) next_dhello = 0;
+            } else if (h.kind == U_DATA && n >= (int)(sizeof h + sizeof(VPacket))) {
+                VPacket p;
+                memcpy(&p, d + sizeof h, sizeof p);
+                link_stat(l, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
+                link_received(0, &p, d + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
+            }
+            continue;
+        }
+        l->udp_rx_ns = plat_now_ns();
+        if (h.kind == U_HELLO_ACK && !l->udp_up) {
+            l->udp_up = true;
+            LOG("[ldn] UDP to the host works: game packets go by UDP%s\n", relayed ? " through the hub server" : "");
         } else if (h.kind == U_DATA && n >= (int)(sizeof h + sizeof(VPacket))) {
             VPacket p;
-            memcpy(&p, buf + sizeof h, sizeof p);
-            link_stat(&L.up, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
-            link_received(0, &p, buf + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
-        }
-        if (L.up.udp_up && plat_now_ns() - L.up.udp_rx_ns > UDP_SILENCE_NS) {
-            L.up.udp_up = false;
-            LOG("[ldn] nothing by UDP from the host for 15 s: game packets go by TCP\n");
+            memcpy(&p, d + sizeof h, sizeof p);
+            link_stat(l, LS_UDP_IN, (uint32_t)n - sizeof h - sizeof p);
+            link_received(0, &p, d + sizeof h + sizeof p, (uint32_t)n - sizeof h - sizeof p);
         }
     }
     return NULL;
@@ -1339,6 +1523,7 @@ static void station_leave(void) {  // (caller: not holding L.mu)
         L.us = BADSOCK;
     }
     L.up.udp_up = false;
+    L.up.p_up = L.up.p_known = false;
     vsock_network_down();
 }
 
@@ -1953,13 +2138,17 @@ static uint32_t connect_network(const uint8_t *info, const uint8_t *user, uint16
     L.up.send_failed = false;
     L.up.token = rd32(buf + 4), L.up.udp_up = false, L.up.udp_rx_ns = 0;
     L.up.relay_pair = pair, L.up.relay_secret = secret;
+    L.up.uaddr = found[i].addr;
+    direct_reset(&L.up, config_live_ldn_direct());
     memset(L.up.st_n, 0, sizeof L.up.st_n), memset(L.up.st_max, 0, sizeof L.up.st_max), L.up.st_since = plat_now_ns();
     L.state = ST_STATION_CONNECTED, L.reason = DR_NONE;
     pthread_mutex_unlock(&L.mu);
     L.up.has_thread = pthread_create(&L.up.th, NULL, uplink_thread, NULL) == 0;
-    // UDP to the same address and port as the TCP connection (the host's hello answers tell whether it gets through)
     L.us = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (L.us != BADSOCK && !connect(L.us, (const struct sockaddr *)&found[i].addr, sizeof found[i].addr)) {
+    struct sockaddr_in any = {0};
+    any.sin_family = AF_INET;
+    any.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (L.us != BADSOCK && !bind(L.us, (const struct sockaddr *)&any, sizeof any)) {
         L.uth_run = true;
         if (pthread_create(&L.uth, NULL, station_udp_thread, NULL)) { hclose(L.us); L.us = BADSOCK; }
     } else if (L.us != BADSOCK) {
