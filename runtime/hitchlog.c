@@ -545,9 +545,9 @@ void hitch_frame(int th, float step) {
     if (detailed || (full && (!t->started || now - t->w_t0 >= (uint64_t)window_s * 1000000000ull)))
         clocks(&k, full);
     if (th == HT_RENDER) sys_sample(now);
-    uint64_t n[HC_COUNT], ns[HC_COUNT], amt[HC_COUNT];
-    read_counters(n, ns, amt);
-    uint64_t wait = t_wait, blocked = g_blocked_ns;
+    uint64_t n[HC_COUNT] = {0}, ns[HC_COUNT] = {0}, amt[HC_COUNT] = {0};
+    if (detailed) read_counters(n, ns, amt);  // PM reads subsystem totals once per reporting window, not per frame
+    uint64_t wait = detailed ? t_wait : 0, blocked = detailed ? g_blocked_ns : 0;
     if (!t->started) {
         t->started = true;
         t_role = k_trole[th];
@@ -576,11 +576,13 @@ void hitch_frame(int th, float step) {
     }
     // the next frame starts here (the line just written counts in it: HC_SELF)
     t->last = now;
-    memcpy(t->s_n, n, sizeof n), memcpy(t->s_ns, ns, sizeof ns), memcpy(t->s_amt, amt, sizeof amt);
-    t->s_clk = k;
-    t->s_wait = wait, t->s_blocked = blocked;
-    t_kw_ns = 0;
-    reset_column(th);
+    if (detailed) {
+        memcpy(t->s_n, n, sizeof n), memcpy(t->s_ns, ns, sizeof ns), memcpy(t->s_amt, amt, sizeof amt);
+        t->s_clk = k;
+        t->s_wait = wait, t->s_blocked = blocked;
+        t_kw_ns = 0;
+        reset_column(th);
+    }
     if (now - t->w_t0 >= (uint64_t)window_s * 1000000000ull) summary(th, t, now, &k, window_s);
     totals(now, window_s);
 }
