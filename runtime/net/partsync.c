@@ -60,6 +60,51 @@ static struct { uint32_t en; uint16_t id; uint8_t n[N_PARTS]; } g_seen[PENDING];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { Msg m; uint64_t at; bool used; } g_in[PENDING];
 static volatile int g_nin;
+static uint64_t pm_sent, pm_received, pm_applied, pm_dropped, pm_ignored, pm_replaced, pm_queue_full;
+static uint64_t pm_queue_wait_count, pm_queue_wait_ns, pm_queue_wait_max;
+static int pm_queue_peak;
+
+static void partsync_pm_count(uint64_t *counter, uint64_t value) {
+    if (diag_monitoring_enabled()) __atomic_fetch_add(counter, value, __ATOMIC_RELAXED);
+}
+static void partsync_pm_max(uint64_t *counter, uint64_t value) {
+    if (!diag_monitoring_enabled()) return;
+    uint64_t old = __atomic_load_n(counter, __ATOMIC_RELAXED);
+    while (value > old && !__atomic_compare_exchange_n(counter, &old, value, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+static void partsync_pm_peak(int value) {
+    if (!diag_monitoring_enabled()) return;
+    int old = __atomic_load_n(&pm_queue_peak, __ATOMIC_RELAXED);
+    while (value > old && !__atomic_compare_exchange_n(&pm_queue_peak, &old, value, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+static void partsync_monitor_tick(bool on) {
+    if (!diag_monitoring_enabled()) return;
+    static uint64_t next;
+    uint64_t now = plat_now_ns();
+    uint64_t window_ns = (diag_detailed_log_enabled() ? 10ull : 30ull) * 1000000000ull;
+    if (now < next) return;
+    next = now + window_ns;
+    uint64_t sent = __atomic_exchange_n(&pm_sent, 0, __ATOMIC_RELAXED);
+    uint64_t received = __atomic_exchange_n(&pm_received, 0, __ATOMIC_RELAXED);
+    uint64_t applied = __atomic_exchange_n(&pm_applied, 0, __ATOMIC_RELAXED);
+    uint64_t dropped = __atomic_exchange_n(&pm_dropped, 0, __ATOMIC_RELAXED);
+    uint64_t ignored = __atomic_exchange_n(&pm_ignored, 0, __ATOMIC_RELAXED);
+    uint64_t replaced = __atomic_exchange_n(&pm_replaced, 0, __ATOMIC_RELAXED);
+    uint64_t full = __atomic_exchange_n(&pm_queue_full, 0, __ATOMIC_RELAXED);
+    uint64_t waits = __atomic_exchange_n(&pm_queue_wait_count, 0, __ATOMIC_RELAXED);
+    uint64_t wait_ns = __atomic_exchange_n(&pm_queue_wait_ns, 0, __ATOMIC_RELAXED);
+    uint64_t wait_max = __atomic_exchange_n(&pm_queue_wait_max, 0, __ATOMIC_RELAXED);
+    int peak = __atomic_exchange_n(&pm_queue_peak, 0, __ATOMIC_RELAXED);
+    int queued = __atomic_load_n(&g_nin, __ATOMIC_ACQUIRE);
+    if (!on && !sent && !received && !applied && !dropped && !ignored && !replaced && !full && !waits && !queued) return;
+    diag_log_monitor_or_detail("[partsync] %u s: active=%s queue=%d (peak %d), sent/received/applied=%llu/%llu/%llu, "
+                               "dropped/ignored=%llu/%llu, replaced/full=%llu/%llu, apply queue delay avg/max=%.2f/%.2f ms\n",
+                               (unsigned)(window_ns / 1000000000ull), on ? "yes" : "no", queued, peak,
+                               (unsigned long long)sent, (unsigned long long)received, (unsigned long long)applied,
+                               (unsigned long long)dropped, (unsigned long long)ignored,
+                               (unsigned long long)replaced, (unsigned long long)full,
+                               waits ? wait_ns / 1e6 / waits : 0.0, wait_max / 1e6);
+}
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 
@@ -123,6 +168,7 @@ static void check_breaks(uint32_t en, uint32_t info, uint16_t id) {
     Msg m = {MAGIC, M_PARTS, (uint8_t)me, 0, id, ++g_seq, {0}};
     pack_parts(en, info, m.pack);
     ldn_send_aux(&m, sizeof m);
+    partsync_pm_count(&pm_sent, 1);
 
     PARTSYNC_LOG("[partsync] %u sent: monster %u, breaks %u %u %u %u %u %u %u %u\n",
                  m.seq, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
@@ -132,6 +178,7 @@ static void check_breaks(uint32_t en, uint32_t info, uint16_t id) {
 static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     Msg m;
     bool got = false;
+    uint64_t queued_at = 0;
     uint64_t now = plat_now_ns();
 
     pthread_mutex_lock(&g_lock);
@@ -140,6 +187,7 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
         if (!g_in[i].used) continue;
         if (now - g_in[i].at > STALE_NS) {
             g_in[i].used = false;
+            partsync_pm_count(&pm_dropped, 1);
             PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u not in this zone\n",
                          g_in[i].m.seq, g_in[i].m.slot, g_in[i].m.id);
             continue;
@@ -147,6 +195,7 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
         if (g_in[i].m.id == id) {
             m = g_in[i].m;
             got = true;
+            queued_at = g_in[i].at;
             g_in[i].used = false;
             continue;
         }
@@ -155,9 +204,16 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     __atomic_store_n(&g_nin, left, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_lock);
     if (!got) return;
+    if (queued_at && now >= queued_at) {
+        uint64_t waited = now - queued_at;
+        partsync_pm_count(&pm_queue_wait_count, 1);
+        partsync_pm_count(&pm_queue_wait_ns, waited);
+        partsync_pm_max(&pm_queue_wait_max, waited);
+    }
 
     uint8_t owner = LD8(en + EN_OWNER);
     if (owner < 4 && owner != m.slot) {
+        partsync_pm_count(&pm_dropped, 1);
         PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u is run by slot %u\n",
                      m.seq, m.slot, id, owner);
         return;
@@ -167,6 +223,7 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     for (int p = 0; p < N_PARTS; p++)
         more |= (m.pack[p] >> 12) > LD8(rec(info, p));
     if (!more) {
+        partsync_pm_count(&pm_ignored, 1);
         PARTSYNC_LOG("[partsync] %u from slot %u: monster %u already has these breaks\n", m.seq, m.slot, id);
         return;
     }
@@ -174,6 +231,7 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
     uint32_t vt = LD32(en);
     uint32_t fn = vt >= 0x200000u && !(vt & 3u) ? LD32(vt + VT_PARTS) : 0;
     if (!fn) {
+        partsync_pm_count(&pm_dropped, 1);
         PARTSYNC_LOG("[partsync] %u from slot %u dropped: monster %u has no part vtable (%08x)\n",
                      m.seq, m.slot, id, vt);
         return;
@@ -191,6 +249,7 @@ static void take_pack(Cpu *c, uint32_t en, uint32_t info, uint16_t id) {
 
     uint8_t n[N_PARTS];
     for (int p = 0; p < N_PARTS; p++) n[p] = LD8(rec(info, p));
+    partsync_pm_count(&pm_applied, 1);
     PARTSYNC_LOG("[partsync] %u from slot %u applied: monster %u, breaks now %u %u %u %u %u %u %u %u\n",
                  m.seq, m.slot, id, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7]);
 }
@@ -210,6 +269,8 @@ static void en_apply(Cpu *c) {
 static void collision(Cpu *c) {
     bool on = active();
     if (!on && g_was_active) {
+        int cleared = __atomic_load_n(&g_nin, __ATOMIC_ACQUIRE);
+        partsync_pm_count(&pm_dropped, (uint64_t)(cleared > 0 ? cleared : 0));
         pthread_mutex_lock(&g_lock);
         memset(g_in, 0, sizeof g_in);
         __atomic_store_n(&g_nin, 0, __ATOMIC_RELEASE);
@@ -229,6 +290,7 @@ static void collision(Cpu *c) {
             take_pack(c, 0, 0, 0xffffu);  // clear only packs that have gone stale
     }
     fnhook_call_next(c, FN_COLLISION);
+    partsync_monitor_tick(on);
 }
 
 // Return true only for a valid PartSync message, so the host relays only validated 0xE8 packets.
@@ -245,15 +307,22 @@ bool partsync_aux_received(const void *data, uint32_t len) {
     uint64_t now = plat_now_ns();
     pthread_mutex_lock(&g_lock);
     int at = -1, oldest = 0;
+    bool replace_same = false, queue_overflow = false;
     for (int i = 0; i < PENDING; i++) {
         if (g_in[i].used && g_in[i].m.id == m.id) {
             at = i;  // a newer full-state pack replaces the pending pack for this monster
+            replace_same = true;
             break;
         }
         if (!g_in[i].used && at < 0) at = i;
         if (g_in[i].at < g_in[oldest].at) oldest = i;
     }
-    if (at < 0) at = oldest;
+    if (at < 0) { at = oldest; queue_overflow = true; }
+    if (replace_same || queue_overflow) partsync_pm_count(&pm_replaced, 1);
+    if (queue_overflow) {
+        partsync_pm_count(&pm_queue_full, 1);
+        partsync_pm_count(&pm_dropped, 1);
+    }
 
     g_in[at].m = m;
     g_in[at].at = now;
@@ -263,6 +332,8 @@ bool partsync_aux_received(const void *data, uint32_t len) {
     for (int i = 0; i < PENDING; i++) n += g_in[i].used;
     __atomic_store_n(&g_nin, n, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&g_lock);
+    partsync_pm_count(&pm_received, 1);
+    partsync_pm_peak(n);
     PARTSYNC_LOG("[partsync] %u from slot %u received: monster %u\n", m.seq, m.slot, m.id);
     return true;
 }
