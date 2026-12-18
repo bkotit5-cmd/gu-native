@@ -201,6 +201,7 @@ void config_store_loaded(const Config *c) {
     diag_performance_monitor_set(c->performance_monitor != 0);
     diag_detailed_log_set(c->detailed_log != 0);
     hitch_detailed_log_set(c->detailed_log != 0);
+    hitch_performance_monitor_set(c->performance_monitor != 0);
     publish_live(c, !have_saved);
     saved = *c; have_saved = true;
     SDL_SetAtomicInt(&language, c->language);
