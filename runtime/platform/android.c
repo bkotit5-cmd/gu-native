@@ -1050,7 +1050,7 @@ static bool log_tee_mod_line(const char *line, size_t n) {
     // The concise enabled-mod list is useful even when verbose mod logging is off.
     static const char keep[] = "[mods] enabled:";
     if (n >= sizeof keep - 1 && !memcmp(line, keep, sizeof keep - 1)) return false;
-    // Mod layer enumeration exposes absolute ROMFS folders; keep it behind ModLogging too.
+    // Routine mod, Forge, and guest/plugin diagnostics stay behind ModLogging.
     static const char *const prefixes[] = {"[mods]", "[forge]", "[guest]", "[plugin-perf]", "[forge-fs]"};
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
         size_t len = strlen(prefixes[i]);
