@@ -959,7 +959,7 @@ void vk_tex_decode_cache_pressure(bool pressure) {
     bool previous = atomic_exchange_explicit(&decoded_cache_pressure, pressure, memory_order_acq_rel);
     if (previous == pressure) return;
     if (!pressure) {
-        diag_log_detail("[tex-cache] Android memory pressure cleared; decoded CPU cache may repopulate\n");
+        diag_log_monitor_or_detail("[tex-cache] Android memory pressure cleared; decoded CPU cache may repopulate\n");
         return;
     }
 
@@ -978,7 +978,7 @@ void vk_tex_decode_cache_pressure(bool pressure) {
         free(drop);  // pixel storage is in the same allocation as its entry
         drop = next;
     }
-    diag_log_detail("[tex-cache] Android memory pressure: cleared %u decoded entries (%.2f MiB); cache paused until memory recovers\n",
+    diag_log_monitor_or_detail("[tex-cache] Android memory pressure: cleared %u decoded entries (%.2f MiB); cache paused until memory recovers\n",
                     entries, bytes / 1048576.0);
 }
 
@@ -1073,7 +1073,7 @@ static void decoded_cache_report(void) {
     pthread_mutex_lock(&decoded_cache_lock);
     resident = decoded_cache_bytes;
     pthread_mutex_unlock(&decoded_cache_lock);
-    diag_log_detail("[tex-cache] 10 s: hits=%llu misses=%llu reused=%.2f MiB estimated-CPU-saved=%.2f ms evictions=%llu skipped-large=%llu resident=%.2f/%.2f MiB\n",
+    diag_log_monitor_or_detail("[tex-cache] %u s: hits=%llu misses=%llu reused=%.2f MiB estimated-CPU-saved=%.2f ms evictions=%llu skipped-large=%llu resident=%.2f/%.2f MiB\n",
                     (unsigned)(window_ns / 1000000000ull),
                     (unsigned long long)atomic_exchange_explicit(&decoded_cache_hits, 0, memory_order_relaxed),
                     (unsigned long long)atomic_exchange_explicit(&decoded_cache_misses, 0, memory_order_relaxed),
