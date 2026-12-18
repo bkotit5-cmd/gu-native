@@ -51,6 +51,9 @@ void diag_performance_monitor_set(bool enabled) {
 bool diag_performance_monitor_enabled(void) {
     return atomic_load_explicit(&g_performance_monitor, memory_order_acquire);
 }
+bool diag_monitoring_enabled(void) {
+    return diag_detailed_log_enabled() || diag_performance_monitor_enabled();
+}
 void diag_performance_monitor_log(const char *fmt, ...) {
     if (!fmt || !diag_performance_monitor_enabled() || diag_detailed_log_enabled()) return;
     char line[2048];
@@ -76,9 +79,20 @@ void diag_log_detail(const char *fmt, ...) {
     rt_vlogf(fmt, ap);
     va_end(ap);
 }
+void diag_log_monitor_or_detail(const char *fmt, ...) {
+    bool detailed = diag_detailed_log_enabled();
+    if (!fmt || (!detailed && !diag_performance_monitor_enabled())) return;
+    char line[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (detailed) rt_logf("%s", line);
+    else rt_logf("[perf-monitor] %s", line);
+}
 
 void diag_bc_decode_record(bool gpu, uint64_t source_bytes, uint64_t output_bytes, uint64_t cpu_ns) {
-    if (!diag_detailed_log_enabled()) return;
+    if (!diag_monitoring_enabled()) return;
     BcDecodeStats *s = gpu ? &bc_gpu_stats : &bc_cpu_stats;
     atomic_fetch_add_explicit(&s->count, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&s->source_bytes, source_bytes, memory_order_relaxed);
@@ -88,7 +102,7 @@ void diag_bc_decode_record(bool gpu, uint64_t source_bytes, uint64_t output_byte
 }
 
 void diag_bc_gpu_time_record(uint64_t gpu_ns) {
-    if (!diag_detailed_log_enabled()) return;
+    if (!diag_monitoring_enabled()) return;
     atomic_fetch_add_explicit(&bc_gpu_time_count, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&bc_gpu_time_ns, gpu_ns, memory_order_relaxed);
     diag_atomic_max(&bc_gpu_time_max, gpu_ns);
@@ -111,8 +125,8 @@ void diag_bc_decode_summary(void) {
     uint64_t qns = atomic_exchange_explicit(&bc_gpu_time_ns, 0, memory_order_relaxed);
     uint64_t qm = atomic_exchange_explicit(&bc_gpu_time_max, 0, memory_order_relaxed);
 
-    if (!diag_detailed_log_enabled() || (!gc && !cc && !qn)) return;
-    diag_log_detail("[tex] BC decode interval: GPU %llu levels, %.2f MiB compressed -> %.2f MiB output; CPU prepare/record avg %.3f/max %.3f ms; compute timestamps %llu samples avg %.3f/max %.3f ms | CPU fallback %llu levels, %.2f MiB compressed -> %.2f MiB output; decode avg %.3f/max %.3f ms\n",
+    if (!diag_monitoring_enabled() || (!gc && !cc && !qn)) return;
+    diag_log_monitor_or_detail("[tex] BC decode interval: GPU %llu levels, %.2f MiB compressed -> %.2f MiB output; CPU prepare/record avg %.3f/max %.3f ms; compute timestamps %llu samples avg %.3f/max %.3f ms | CPU fallback %llu levels, %.2f MiB compressed -> %.2f MiB output; decode avg %.3f/max %.3f ms\n",
                     (unsigned long long)gc, gs / 1048576.0, go / 1048576.0,
                     gc ? gp / 1e6 / gc : 0.0, gpm / 1e6,
                     (unsigned long long)qn, qn ? qns / 1e6 / qn : 0.0, qm / 1e6,
