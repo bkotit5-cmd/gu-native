@@ -10925,12 +10925,12 @@ void backend_execute(uint64_t handle) {
                     rt_logf("%s\n", waits);
                 }
                 LOG("[perf-monitor][vk] render details: dispatches %llu, snapshots %llu, alpha-to-coverage %llu; "
-                    "sets %llu (reused %llu); depth read-only %llu (%llu ended for writes), shadow atlas clears %llu "
-                    "(%llu skipped), post copies/scales %llu\n",
+                    "sets %llu (reused %llu); depth read-only %llu (%llu ended for writes), passes cleared at begin %llu; "
+                    "shadow atlas clears %llu (%llu skipped), post copies/scales %llu\n",
                     (unsigned long long)pm_dispatches, (unsigned long long)pm_snapshots, (unsigned long long)pm_a2c,
                     (unsigned long long)pm_set_new, (unsigned long long)pm_set_reused,
                     (unsigned long long)pm_ro_passes, (unsigned long long)pm_ro_left,
-                    (unsigned long long)pm_atlas_clear, (unsigned long long)pm_atlas_skipped,
+                    (unsigned long long)pm_noload, (unsigned long long)pm_atlas_clear, (unsigned long long)pm_atlas_skipped,
                     (unsigned long long)pm_fills);
                 pm_start = now;
                 pm_frames = pm_exec_ns = pm_wait_ns = pm_upload_ns = pm_copy_bytes = 0;
