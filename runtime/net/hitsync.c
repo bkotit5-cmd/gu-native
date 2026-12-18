@@ -148,6 +148,7 @@ static bool g_log;
 static uint64_t g_diag_sent, g_diag_sent_dmg, g_diag_received, g_diag_applied, g_diag_applied_dmg;
 static uint64_t g_diag_copy, g_diag_copy_dmg, g_diag_queue_full, g_diag_queue_stale;
 static uint64_t g_diag_other_quest, g_diag_rejected, g_diag_distrust, g_diag_no_owner, g_diag_peer_unready;
+static uint64_t g_diag_queue_delay_count, g_diag_queue_delay_ns, g_diag_queue_delay_max;
 
 static bool sane(uint32_t a) { return a >= 0x08000000u && a < 0xF0000000u && !(a & 3); }
 static bool active(void) { return config_live_lag_compensation() && ldn_net_up() && !ldn_crossplay(); }
@@ -707,6 +708,14 @@ static void en_apply(Cpu *c) {
                 if (!owner) {
                     if (diag_monitoring_enabled()) __atomic_fetch_add(&g_diag_no_owner, 1, __ATOMIC_RELAXED);
                 } else if (g_q[i].r.kind == M_SHOT ? reports_shots(g_q[i].r.slot, now) : reports(g_q[i].r.slot, now)) {
+                    if (diag_monitoring_enabled()) {
+                        uint64_t delay = now - g_q[i].at;
+                        __atomic_fetch_add(&g_diag_queue_delay_count, 1, __ATOMIC_RELAXED);
+                        __atomic_fetch_add(&g_diag_queue_delay_ns, delay, __ATOMIC_RELAXED);
+                        uint64_t old = __atomic_load_n(&g_diag_queue_delay_max, __ATOMIC_RELAXED);
+                        while (delay > old && !__atomic_compare_exchange_n(&g_diag_queue_delay_max, &old, delay, true,
+                                                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+                    }
                     take[n++] = g_q[i].r;
                 } else if (diag_monitoring_enabled()) {
                     __atomic_fetch_add(&g_diag_peer_unready, 1, __ATOMIC_RELAXED);
@@ -766,7 +775,7 @@ void hitsync_tick(void) {
         diag_log_monitor_or_detail("[hitsync] %u s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
                         "queued from peers %llu, applied %llu (%llu damage), local-copy hits ignored %llu (%llu damage); "
                         "queue full/stale %llu/%llu, other-quest %llu, malformed %llu, trust rejects %llu, "
-                        "no-owner/peer-not-ready %llu/%llu\n",
+                        "no-owner/peer-not-ready %llu/%llu; queue delay avg/max %.2f/%.2f ms\n",
                         (unsigned)(diag_window_ns / 1000000000ull),
                         on ? "yes" : "no", ldn_crossplay() ? "crossplay (disabled)" : ldn_net_up() ? "native Local Play" : "offline",
                         __atomic_load_n(&g_nq, __ATOMIC_ACQUIRE),
@@ -783,7 +792,11 @@ void hitsync_tick(void) {
                         (unsigned long long)__atomic_exchange_n(&g_diag_rejected, 0, __ATOMIC_RELAXED),
                         (unsigned long long)__atomic_exchange_n(&g_diag_distrust, 0, __ATOMIC_RELAXED),
                         (unsigned long long)__atomic_exchange_n(&g_diag_no_owner, 0, __ATOMIC_RELAXED),
-                        (unsigned long long)__atomic_exchange_n(&g_diag_peer_unready, 0, __ATOMIC_RELAXED));
+                        (unsigned long long)__atomic_exchange_n(&g_diag_peer_unready, 0, __ATOMIC_RELAXED),
+                        ({ uint64_t n = __atomic_exchange_n(&g_diag_queue_delay_count, 0, __ATOMIC_RELAXED);
+                           uint64_t ns = __atomic_exchange_n(&g_diag_queue_delay_ns, 0, __ATOMIC_RELAXED);
+                           n ? ns / 1e6 / n : 0.0; }),
+                        __atomic_exchange_n(&g_diag_queue_delay_max, 0, __ATOMIC_RELAXED) / 1e6);
     }
     if (g_log && now - last_log >= 10000000000ull) {
         last_log = now;
