@@ -223,6 +223,8 @@ void diag_log_settings(void) {
         diag_detailed_log_enabled() ? "enabled" : "disabled");
     LOG("[diag] PerformanceMonitor: %s (30 s performance summaries; 60 s thermal/clock samples)\n",
         diag_performance_monitor_enabled() ? "enabled" : "disabled");
+    LOG("[diag] ModLogging: %s (mod, Forge and guest/plugin diagnostics)\n",
+        config_live_mod_logging() ? "enabled" : "disabled");
     // the variables that change the runtime's ways (MHGU_*: a test build's env.txt, a desktop's environment): where a
     // switch's value came from when it is not the default or the GPU family's rule the [perf] lines name
     Lines e = {.title = "the environment's MHGU_ variables"};
