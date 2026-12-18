@@ -70,6 +70,22 @@ static void hset_timeout(hsock s, int ms) {
 }
 #endif
 
+// Keep short Wi-Fi stalls in the kernel send buffer instead of blocking the game thread.
+// If a peer stops receiving for too long, fail and close the link rather than holding it.
+#define LINK_SEND_MS 2000
+#define LINK_SNDBUF  (1 << 20)
+static void hset_link_send(hsock s) {
+#ifdef _WIN32
+    DWORD v = LINK_SEND_MS;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&v, sizeof v);
+#else
+    struct timeval tv = {LINK_SEND_MS / 1000, (LINK_SEND_MS % 1000) * 1000};
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+#endif
+    int b = LINK_SNDBUF;
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&b, sizeof b);
+}
+
 // ---- SDK structures (bytes)
 #define NETINFO_SIZE 0x480
 enum {
@@ -140,7 +156,7 @@ typedef struct {
     hsock s;
     pthread_mutex_t wmu;  // one writer at a time; s is closed only with it held (alive cleared first)
     pthread_t th;
-    bool alive, has_thread;
+    bool alive, has_thread, send_failed;
     uint32_t ip;
     uint32_t token;               // UDP: identifies the station's datagrams
     struct sockaddr_in uaddr;     // host side: where the station's datagrams come from
@@ -298,6 +314,11 @@ static bool frame_send(hsock s, uint8_t type, const void *a, uint32_t alen, cons
 static bool link_send(Link *l, uint8_t type, const void *a, uint32_t alen, const void *b, uint32_t blen) {
     pthread_mutex_lock(&l->wmu);
     bool ok = l->alive && frame_send(l->s, type, a, alen, b, blen);
+    if (!ok && l->alive && !l->send_failed) {
+        l->send_failed = true;
+        shutdown(l->s, 2);
+        LOG("[ldn] can't send to %s: the TCP link failed or timed out; closing it\n", ipstr(l->ip));
+    }
     pthread_mutex_unlock(&l->wmu);
     return ok;
 }
@@ -567,6 +588,7 @@ static void *station_thread(void *arg) {
     static __thread uint8_t buf[MAX_FRAME];
     uint8_t type;
     hset_timeout(acc.s, 5000);
+    hset_link_send(acc.s);
     int n = frame_recv(acc.s, &type, buf);
     Hello h;
     if (n < (int)sizeof h || type != F_HELLO) { hclose(acc.s); return NULL; }
@@ -606,6 +628,7 @@ static void *station_thread(void *arg) {
     }
     Link *l = &L.nodes[slot];
     l->s = acc.s, l->ip = L.subnet | (uint32_t)(slot + 1), l->alive = true, l->has_thread = true;
+    l->send_failed = false;
     l->th = pthread_self();
     l->token = arc4random() | 1, l->udp_up = false, l->udp_rx_ns = 0;
     l->relay_pair = acc.relay_pair, l->relay_secret = acc.relay_secret;
@@ -1920,12 +1943,14 @@ static uint32_t connect_network(const uint8_t *info, const uint8_t *user, uint16
         return R_CONNECT_FAILURE;
     }
     hset_timeout(s, 0);
+    hset_link_send(s);
     pthread_mutex_lock(&L.mu);
     memcpy(L.info, buf + 8, NETINFO_SIZE);
     L.own_ip = rd32(node_at(L.info, node) + NODE_IP);
     L.subnet = L.own_ip & 0xFFFFFF00u;
     pthread_mutex_init(&L.up.wmu, NULL);
     L.up.s = s, L.up.alive = true, L.up.ip = L.subnet | 1;
+    L.up.send_failed = false;
     L.up.token = rd32(buf + 4), L.up.udp_up = false, L.up.udp_rx_ns = 0;
     L.up.relay_pair = pair, L.up.relay_secret = secret;
     memset(L.up.st_n, 0, sizeof L.up.st_n), memset(L.up.st_max, 0, sizeof L.up.st_max), L.up.st_since = plat_now_ns();
