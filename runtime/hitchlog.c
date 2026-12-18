@@ -574,7 +574,9 @@ void hitch_frame(int th, float step) {
         t->ring[t->ring_i] = dt / 1000 > UINT32_MAX ? UINT32_MAX : (uint32_t)(dt / 1000);
         t->ring_i = (t->ring_i + 1) % RING;
         if (t->ring_n < RING) t->ring_n++;
-        if (++t->since_med >= (t->ring_n < 32 ? 1 : 16)) t->since_med = 0, t->med_us = median_of(t->ring, t->ring_n);
+        int median_every = detailed ? 16 : 64;  // lower routine-monitor sorting cost; DetailedLog keeps the finer baseline
+        if (++t->since_med >= (t->ring_n < 32 ? 1 : median_every))
+            t->since_med = 0, t->med_us = median_of(t->ring, t->ring_n);
     }
     // the next frame starts here (the line just written counts in it: HC_SELF)
     t->last = now;
