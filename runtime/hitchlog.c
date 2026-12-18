@@ -385,7 +385,7 @@ typedef struct {
     uint64_t s_n[HC_COUNT], s_ns[HC_COUNT], s_amt[HC_COUNT];  // at the frame's start
     Clocks s_clk;
     uint64_t s_wait, s_blocked;
-    uint64_t w_t0, w_frames, w_slow, w_hitch, w_max, w_max_frame;  // the 10 s window
+    uint64_t w_t0, w_frames, w_slow, w_hitch, w_max, w_max_frame;  // the current 10 s or 30 s window
     Clocks w_clk;
     SysTimes w_sys;
     uint32_t hist[NBINS];
