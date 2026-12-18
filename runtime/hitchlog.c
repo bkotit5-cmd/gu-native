@@ -41,6 +41,8 @@ static uint64_t g_extra_ns = 6000000;
 static uint64_t g_t0;
 static _Atomic uint32_t g_epoch;
 static bool g_env_on;
+static _Atomic bool g_hitch_detailed, g_hitch_monitor;
+static int g_hitch_mode = -1;  // 0 off, 1 periodic Performance Monitor, 2 Detailed Log / explicit environment override
 
 // ---- counters
 enum { A_NONE, A_BYTES, A_COUNT };  // what the amount is
@@ -296,9 +298,24 @@ static void app_bytes(char *b, int cap, int *o, uint64_t v) {
     else app(b, cap, o, "%llu B", (unsigned long long)v);
 }
 
+static bool detailed_mode(void) {
+    return g_env_on || atomic_load_explicit(&g_hitch_detailed, memory_order_relaxed);
+}
+static bool monitor_only_mode(void) {
+    return !detailed_mode() && atomic_load_explicit(&g_hitch_monitor, memory_order_relaxed);
+}
+static unsigned window_seconds(void) { return detailed_mode() ? 10u : 30u; }
+
 static void emit(const char *line) {
     uint64_t t0 = plat_now_ns();
-    rt_log_write(line, strlen(line));  // (Windows: queued, logwriter.c)
+    if (monitor_only_mode()) {
+        char wrapped[6200];
+        const char *body = !strncmp(line, "[hitch] ", 8) ? line + 8 : line;
+        snprintf(wrapped, sizeof wrapped, "[perf-monitor][hitch] %s", body);
+        rt_log_write(wrapped, strlen(wrapped));
+    } else {
+        rt_log_write(line, strlen(line));  // (Windows: queued, logwriter.c)
+    }
     hitch_add(HC_SELF, plat_now_ns() - t0, 0);
 }
 
@@ -436,15 +453,15 @@ static void hitch_line(int th, const HThread *t, uint64_t now, uint64_t dt, uint
     emit(b);
 }
 
-static void summary(int th, HThread *t, uint64_t now, const Clocks *k) {
+static void summary(int th, HThread *t, uint64_t now, const Clocks *k, unsigned window_s) {
     char b[600];
     int o = 0, cap = sizeof b;
     double secs = (now - t->w_t0) / 1e9;
-    app(b, cap, &o, "[hitch] 10 s %s: %llu %s (%.1f a second), median %.2f ms, p99 %.2f, max %.*f (frame %llu), %llu over "
-        "1.5 x median, %llu hitches", k_tname[th], (unsigned long long)t->w_frames, th == HT_INPUT ? "passes" : "frames",
+    app(b, cap, &o, "[hitch] %u s %s: %llu %s (%.1f a second), median %.2f ms, p99 %.2f, max %.*f (frame %llu), %llu over "
+        "1.5 x median, %llu hitches", window_s, k_tname[th], (unsigned long long)t->w_frames, th == HT_INPUT ? "passes" : "frames",
         t->w_frames / secs, quantile(t, 0.5), quantile(t, 0.99), MS(t->w_max), (unsigned long long)t->w_max_frame,
         (unsigned long long)t->w_slow, (unsigned long long)t->w_hitch);
-    // (the thread's CPU over the 10 s; for the game's threads also the whole process's and the system's)
+    // (the thread's CPU over the reporting window; for the game's threads also the whole process's and the system's)
     uint64_t wall = now - t->w_t0;
     if (cpu_known()) app(b, cap, &o, " | thread busy %.0f%%", 100.0 * (double)cpu_ns(k->tcpu - t->w_clk.tcpu) / (double)wall);
     if (th != HT_INPUT) {
@@ -485,18 +502,19 @@ static void app_display(char *b, int cap, int *o) {
 }
 #endif
 
-// Every 10 s, by whichever timed thread gets there first: the counters' totals
+// One reporting window, by whichever timed thread gets there first: the counters' totals
 static _Atomic uint64_t g_next_totals;
 static uint64_t g_tot_n[HC_COUNT], g_tot_ns[HC_COUNT], g_tot_amt[HC_COUNT];
-static void totals(uint64_t now) {
+static void totals(uint64_t now, unsigned window_s) {
+    uint64_t window_ns = (uint64_t)window_s * 1000000000ull;
     uint64_t due = atomic_load(&g_next_totals);
-    if (now < due || !atomic_compare_exchange_strong(&g_next_totals, &due, now + 10000000000ull)) return;
+    if (now < due || !atomic_compare_exchange_strong(&g_next_totals, &due, now + window_ns)) return;
     uint64_t n[HC_COUNT], ns[HC_COUNT], amt[HC_COUNT], dn[HC_COUNT], dns[HC_COUNT], damt[HC_COUNT];
     read_counters(n, ns, amt);
     for (int c = 0; c < HC_COUNT; c++) dn[c] = n[c] - g_tot_n[c], dns[c] = ns[c] - g_tot_ns[c], damt[c] = amt[c] - g_tot_amt[c];
     static char b[6000];
     int o = 0, cap = sizeof b;
-    app(b, cap, &o, "[hitch] 10 s totals at %.2f s", (now - g_t0) / 1e9);
+    app(b, cap, &o, "[hitch] %u s totals at %.2f s", window_s, (now - g_t0) / 1e9);
     app_counters(b, cap, &o, dn, dns, damt, HT_COUNT);
     reset_column(HT_COUNT);
     uint64_t lost = atomic_exchange(&g_suppressed, 0);
@@ -511,6 +529,9 @@ static void totals(uint64_t now) {
 
 void hitch_frame(int th, float step) {
     if ((unsigned)th >= HT_COUNT) return;
+    bool detailed = detailed_mode();
+    if (th == HT_INPUT && !detailed) return;  // keep the high-frequency SDL event loop out of the routine monitor
+    unsigned window_s = detailed ? 10u : 30u;
     HThread *t = &g_th[th];
     uint32_t epoch = atomic_load_explicit(&g_epoch, memory_order_relaxed);
     if (t->epoch != epoch) {
@@ -539,7 +560,9 @@ void hitch_frame(int th, float step) {
         if (warm && dt * 2 > med * 3) t->w_slow++;
         if (th != HT_INPUT && warm && dt > limit) {
             t->w_hitch++;
-            if (rate_ok(now)) hitch_line(th, t, now, dt, limit, step, &k, wait - t->s_wait, blocked - t->s_blocked, n, ns, amt);
+            // DetailedLog keeps individual hitch reports. Performance Monitor counts them and reports the cause totals.
+            if (detailed && rate_ok(now))
+                hitch_line(th, t, now, dt, limit, step, &k, wait - t->s_wait, blocked - t->s_blocked, n, ns, amt);
         }
         t->w_frames++;
         t->hist[bin_of(dt / 1000)]++;
@@ -556,22 +579,22 @@ void hitch_frame(int th, float step) {
     t->s_wait = wait, t->s_blocked = blocked;
     t_kw_ns = 0;
     reset_column(th);
-    if (now - t->w_t0 >= 10000000000ull) summary(th, t, now, &k);
-    totals(now);
+    if (now - t->w_t0 >= (uint64_t)window_s * 1000000000ull) summary(th, t, now, &k, window_s);
+    totals(now, window_s);
 }
 
 void hitch_reset(void) {
     if (HITCH_ON) atomic_fetch_add_explicit(&g_epoch, 1, memory_order_relaxed);
 }
 
-void hitch_detailed_log_set(bool enabled) {
-    if (!enabled) {
-        if (!g_env_on && __atomic_exchange_n(&g_hitch_on, 0, __ATOMIC_ACQ_REL))
-            atomic_fetch_add_explicit(&g_epoch, 1, memory_order_relaxed);
-        return;
-    }
-    if (__atomic_exchange_n(&g_hitch_on, 1, __ATOMIC_ACQ_REL)) return;
+static void hitch_refresh_mode(void) {
+    int mode = detailed_mode() ? 2 : atomic_load_explicit(&g_hitch_monitor, memory_order_relaxed) ? 1 : 0;
+    if (mode == g_hitch_mode) return;
+    g_hitch_mode = mode;
+    __atomic_store_n(&g_hitch_on, mode != 0, __ATOMIC_RELEASE);
     atomic_fetch_add_explicit(&g_epoch, 1, memory_order_relaxed);
+    if (!mode) return;
+
     g_t0 = plat_now_ns();
 #ifdef _WIN32
     g_tsc0 = __rdtsc();
@@ -581,11 +604,27 @@ void hitch_detailed_log_set(bool enabled) {
         if (dwm) g_dwm_timing = (DwmTimingFn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
     }
 #endif
-    atomic_store(&g_next_totals, g_t0 + 10000000000ull);
-    rt_logf("[hitch] on: a line for each frame slower than max(%.1f x median, median + %.1f ms) of the threads update "
-            "(the game's frame), render (presents) and input (window events), with that thread's own time and what ran "
-            "in the process meanwhile; every 10 s a summary per thread and the counters' totals (%s)\n",
-            g_factor, g_extra_ns / 1e6, g_env_on ? "MHGU_HITCHLOG" : "Application.DetailedLog");
+    unsigned window_s = mode == 2 ? 10u : 30u;
+    atomic_store(&g_next_totals, g_t0 + (uint64_t)window_s * 1000000000ull);
+    read_counters(g_tot_n, g_tot_ns, g_tot_amt);
+    atomic_store(&g_suppressed, 0);
+    if (mode == 2) {
+        rt_logf("[hitch] on: a line for each frame slower than max(%.1f x median, median + %.1f ms) of the threads update "
+                "(the game's frame), render (presents) and input (window events), with that thread's own time and what ran "
+                "in the process meanwhile; every 10 s a summary per thread and the counters' totals (%s)\n",
+                g_factor, g_extra_ns / 1e6, g_env_on ? "MHGU_HITCHLOG" : "Application.DetailedLog");
+    } else {
+        rt_logf("[perf-monitor][hitch] sampled update/render frame timing and subsystem counters; 30 s summaries, individual hitch lines suppressed\n");
+    }
+}
+
+void hitch_detailed_log_set(bool enabled) {
+    atomic_store_explicit(&g_hitch_detailed, enabled, memory_order_relaxed);
+    hitch_refresh_mode();
+}
+void hitch_performance_monitor_set(bool enabled) {
+    atomic_store_explicit(&g_hitch_monitor, enabled, memory_order_relaxed);
+    hitch_refresh_mode();
 }
 
 void hitch_init(void) {
@@ -593,5 +632,5 @@ void hitch_init(void) {
     g_env_on = e && *e && *e != '0';
     if ((e = getenv("MHGU_HITCHLOG_FACTOR")) && atof(e) > 1) g_factor = atof(e);
     if ((e = getenv("MHGU_HITCHLOG_EXTRA_MS")) && atof(e) >= 0) g_extra_ns = (uint64_t)(atof(e) * 1e6);
-    if (g_env_on) hitch_detailed_log_set(true);
+    hitch_refresh_mode();
 }
