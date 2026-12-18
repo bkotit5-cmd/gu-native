@@ -1330,7 +1330,7 @@ static void rumble_update(void) {
     if (v && !on_ns) on_ns = now, peak = 0;  // (the log: each rumble's length and strongest motor values)
     if (v) peak = ((v >> 16) > (peak >> 16) ? v & 0xFFFF0000u : peak & 0xFFFF0000u) | ((v & 0xFFFF) > (peak & 0xFFFF) ? v & 0xFFFF : peak & 0xFFFF);
     if (!v && on_ns) {
-        LOG("[input] rumble %.0f ms, low %u high %u%s\n", (now - on_ns) / 1e6, peak >> 16, peak & 0xFFFF, pad ? "" : " (no controller)");
+        diag_log_detail("[input] rumble %.0f ms, low %u high %u%s\n", (now - on_ns) / 1e6, peak >> 16, peak & 0xFFFF, pad ? "" : " (no controller)");
         on_ns = 0;
     }
     if (!pad) { sent_pad = NULL; return; }
