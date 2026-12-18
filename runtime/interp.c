@@ -1549,17 +1549,18 @@ int interp_owns_range(uint32_t pc, uint32_t *lo, uint32_t *hi) {
 int interp_owns(uint32_t pc) {
     const uint32_t k = pc >> OWN_SHIFT;
     const uint8_t bit = (uint8_t)(1u << (k & 7));
+    // The all bit is monotonic and only published for an address already in a range: it needs no
+    // sequence check, keeping the common JIT membership test to one bitmap load.
+    if (__atomic_load_n(&own_all[k >> 3], __ATOMIC_ACQUIRE) & bit) return 1;
     for (;;) {
         const uint32_t seq = __atomic_load_n(&range_seq, __ATOMIC_ACQUIRE);
         if (seq & 1) continue;
-        if (__atomic_load_n(&own_all[k >> 3], __ATOMIC_ACQUIRE) & bit) return 1;
-        if (!(__atomic_load_n(&own_some[k >> 3], __ATOMIC_ACQUIRE) & bit)) {
-            __atomic_thread_fence(__ATOMIC_ACQUIRE);
-            if (__atomic_load_n(&range_seq, __ATOMIC_RELAXED) == seq) return 0;
-            continue;
+        if (__atomic_load_n(&own_some[k >> 3], __ATOMIC_ACQUIRE) & bit) {
+            uint32_t lo, hi;
+            return interp_owns_range(pc, &lo, &hi);
         }
-        uint32_t lo, hi;
-        return interp_owns_range(pc, &lo, &hi);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&range_seq, __ATOMIC_RELAXED) == seq) return 0;
     }
 }
 

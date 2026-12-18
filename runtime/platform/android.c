@@ -1012,7 +1012,7 @@ void plat_init(void) {
         const char *err_text = ww_error ? strerror(ww_error) : "no errno captured";
         fprintf(stderr, "[plat] userfaultfd unavailable (reason %d: %s, error %d: %s); mprotect is the fallback\n",
                 ww_reason, why, ww_error, err_text);
-        diag_log_detail("[write-watch] userfaultfd unavailable: reason=%d (%s), error %d: %s); mprotect fallback active\n",
+        diag_log_detail("[write-watch] userfaultfd unavailable: reason=%d (%s), error %d (%s); mprotect fallback active\n",
                         ww_reason, why, ww_error, err_text);
     }
 #endif
