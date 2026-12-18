@@ -10891,18 +10891,18 @@ void backend_execute(uint64_t handle) {
                     pm_copy_bytes / 1048576.0, pm_image_bytes / 1048576.0, pm_frame_max / 1e6,
                     (unsigned long long)pm_oom_retries);
                 LOG("[perf-monitor][vk] cache: vertex hits/refreshes=%llu/%llu, safety-net %.1f MB (%llu full), guest copies %.1f MB; "
-                    "index copies %.1f MB (%llu shared), lazy scans %llu, pipeline memo %llu, dynamic binds %llu\\n",
+                    "index copies %.1f MB (%llu shared), lazy scans %llu, pipeline memo %llu, dynamic binds %llu\n",
                     (unsigned long long)pm_vc_hits, (unsigned long long)pm_vc_refresh, pm_vc_net / 1048576.0,
                     (unsigned long long)pm_vc_full, pm_gcopy / 1048576.0, pm_idx_bytes / 1048576.0,
                     (unsigned long long)pm_idx_shared, (unsigned long long)pm_lazy_scans,
                     (unsigned long long)pm_pipememo, (unsigned long long)pm_dyn_binds);
                 LOG("[perf-monitor][vk] texture tracking: hashed %.1f MB (safety %.1f, untracked %.1f), changed %.1f, uploaded %.1f MB; "
-                    "%llu samples\\n",
+                    "%llu samples\n",
                     pm_tex_hashed / 1048576.0, pm_tex_net / 1048576.0, pm_tex_untracked / 1048576.0,
                     pm_tex_changed / 1048576.0, pm_tex_streamed / 1048576.0, (unsigned long long)pm_tex_samples);
                 LOG("[perf-monitor][vk] builds/waits: cached %llu, skipped program/pipeline %llu/%llu in %llu frames, "
                     "waited %.1f ms (%llu waits), rescued %llu; request-ready %.2f/%.2f ms avg/max; prewarm new/cached %llu/%llu "
-                    "(queued %llu); submits %llu\\n",
+                    "(queued %llu); submits %llu\n",
                     (unsigned long long)pm_prog_cached, (unsigned long long)pm_skip_prog, (unsigned long long)pm_skip_pipe,
                     (unsigned long long)pm_skip_frames, pm_waited_ns / 1e6, (unsigned long long)pm_waits,
                     (unsigned long long)pm_rescued,
@@ -10922,11 +10922,11 @@ void backend_execute(uint64_t handle) {
                     }
                     if (used == strlen("[perf-monitor][vk] GPU waits:"))
                         snprintf(waits + used, sizeof waits - used, " none");
-                    rt_logf("%s\\n", waits);
+                    rt_logf("%s\n", waits);
                 }
                 LOG("[perf-monitor][vk] render details: dispatches %llu, snapshots %llu, alpha-to-coverage %llu; "
                     "sets %llu (reused %llu); depth read-only %llu (%llu ended for writes), shadow atlas clears %llu "
-                    "(%llu skipped), post copies/scales %llu\\n",
+                    "(%llu skipped), post copies/scales %llu\n",
                     (unsigned long long)pm_dispatches, (unsigned long long)pm_snapshots, (unsigned long long)pm_a2c,
                     (unsigned long long)pm_set_new, (unsigned long long)pm_set_reused,
                     (unsigned long long)pm_ro_passes, (unsigned long long)pm_ro_left,
