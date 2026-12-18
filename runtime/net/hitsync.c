@@ -772,6 +772,9 @@ void hitsync_tick(void) {
     uint64_t diag_window_ns = (diag_detailed_log_enabled() ? 10ull : 30ull) * 1000000000ull;
     if (diag_monitoring_enabled() && ldn_net_up() && now - last_detail >= diag_window_ns) {
         last_detail = now;
+        uint64_t queue_delay_count = __atomic_exchange_n(&g_diag_queue_delay_count, 0, __ATOMIC_RELAXED);
+        uint64_t queue_delay_ns = __atomic_exchange_n(&g_diag_queue_delay_ns, 0, __ATOMIC_RELAXED);
+        uint64_t queue_delay_max = __atomic_exchange_n(&g_diag_queue_delay_max, 0, __ATOMIC_RELAXED);
         diag_log_monitor_or_detail("[hitsync] %u s: active=%s, transport=%s, queued=%d; reports sent %llu (%llu damage), "
                         "queued from peers %llu, applied %llu (%llu damage), local-copy hits ignored %llu (%llu damage); "
                         "queue full/stale %llu/%llu, other-quest %llu, malformed %llu, trust rejects %llu, "
@@ -793,10 +796,8 @@ void hitsync_tick(void) {
                         (unsigned long long)__atomic_exchange_n(&g_diag_distrust, 0, __ATOMIC_RELAXED),
                         (unsigned long long)__atomic_exchange_n(&g_diag_no_owner, 0, __ATOMIC_RELAXED),
                         (unsigned long long)__atomic_exchange_n(&g_diag_peer_unready, 0, __ATOMIC_RELAXED),
-                        ({ uint64_t n = __atomic_exchange_n(&g_diag_queue_delay_count, 0, __ATOMIC_RELAXED);
-                           uint64_t ns = __atomic_exchange_n(&g_diag_queue_delay_ns, 0, __ATOMIC_RELAXED);
-                           n ? ns / 1e6 / n : 0.0; }),
-                        __atomic_exchange_n(&g_diag_queue_delay_max, 0, __ATOMIC_RELAXED) / 1e6);
+                        queue_delay_count ? queue_delay_ns / 1e6 / queue_delay_count : 0.0,
+                        queue_delay_max / 1e6);
     }
     if (g_log && now - last_log >= 10000000000ull) {
         last_log = now;
