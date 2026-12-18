@@ -8265,7 +8265,7 @@ static void draw(CmdRec *r, bool indexed) {
         else n_plain++;
         if (!since) since = g_present_count;
         if (g_present_count - since >= 600) {
-            LOG("[nearleaves] the last %llu frames: %llu cutout draws faded at the camera, %llu plain (variant not ready)\n",
+            diag_performance_monitor_line("NearLeaves: the last %llu frames: %llu cutout draws faded at the camera, %llu plain (variant not ready)\n",
                 (unsigned long long)(g_present_count - since), (unsigned long long)n_near, (unsigned long long)n_plain);
             n_near = n_plain = 0, since = g_present_count;
         }
