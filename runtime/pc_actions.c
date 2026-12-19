@@ -764,31 +764,297 @@ static bool shader_write_marker(const char *path, const char *value) {
     return ok;
 }
 
+// Match settings_panel.cpp:user_shader_directory(): user data lives under MHGU_HOME when set.
+static bool shader_root_path(char *out, size_t size) {
+    const char *home = getenv("MHGU_HOME");
+    int n = home && *home ? snprintf(out, size, "%s/shaders", home)
+                          : snprintf(out, size, "shaders");
+    return n > 0 && (size_t)n < size;
+}
+
+// SDL_CreateDirectory creates one directory at a time. Build each parent explicitly, including MHGU_HOME.
+static bool shader_make_directories(const char *path) {
+    char copy[1800];
+    size_t n = path ? SDL_strlen(path) : 0;
+    if (!n || n >= sizeof copy) return false;
+    memcpy(copy, path, n + 1);
+    for (char *p = copy; *p; ++p) {
+        if (*p != '/' && *p != '\\') continue;
+        if (p == copy || (p == copy + 1 && copy[0] == *p) ||
+            (p == copy + 2 && copy[1] == ':'))
+            continue;  // POSIX root, UNC prefix, or a Windows drive root
+        char saved = *p;
+        *p = 0;
+        if (copy[0] && !exists(copy, SDL_PATHTYPE_DIRECTORY) &&
+            (!SDL_CreateDirectory(copy) || !exists(copy, SDL_PATHTYPE_DIRECTORY))) {
+            *p = saved;
+            return false;
+        }
+        *p = saved;
+    }
+    return exists(copy, SDL_PATHTYPE_DIRECTORY) ||
+           (SDL_CreateDirectory(copy) && exists(copy, SDL_PATHTYPE_DIRECTORY));
+}
+
+#define SHADER_LIBRARY_ZIP_MAX_ENTRIES 30000
+#define SHADER_LIBRARY_ZIP_MAX_BYTES (2ull << 30)
+
+static bool shader_library_supported_file(const char *path, bool *effect) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return false;
+    if (!SDL_strcasecmp(dot, ".fx")) {
+        if (effect) *effect = true;
+        return true;
+    }
+    if (!SDL_strcasecmp(dot, ".fxh") || !SDL_strcasecmp(dot, ".png") ||
+        !SDL_strcasecmp(dot, ".jpg") || !SDL_strcasecmp(dot, ".jpeg") ||
+        !SDL_strcasecmp(dot, ".bmp") || !SDL_strcasecmp(dot, ".tga") ||
+        !SDL_strcasecmp(dot, ".dds") || !SDL_strcasecmp(dot, ".hdr") ||
+        !SDL_strcasecmp(dot, ".exr") || !SDL_strcasecmp(dot, ".webp"))
+        return true;
+    return false;
+}
+
+typedef struct {
+    const char *name;
+    uint64_t done, total, last_notice;
+    bool first;
+} ShaderUnpacking;
+
+static void shader_unpack_progress(void *ud, uint64_t bytes) {
+    ShaderUnpacking *u = ud;
+    u->done += bytes;
+    uint64_t now = SDL_GetTicksNS();
+    if (!u->first && now >= u->last_notice && now - u->last_notice < 2000000000ull) return;
+    u->last_notice = now;
+    u->first = false;
+    char text[420];
+    unsigned percent = (unsigned)(u->total ? (u->done * 100 / u->total) : 0);
+    if (percent > 100) percent = 100;
+    snprintf(text, sizeof text, "%s: %u%%", u->name, percent);
+    overlay_notice(T("Import ReShade library"), text);
+}
+
+// ZIPs are installed as isolated packages. The temporary directory is hidden from the
+// library scanner and renamed into place only after every file has passed CRC validation.
+static void shader_import_library_zip(const char *archive_path) {
+    char shader_root[1400], library_root[1600], base[300], package[340];
+    char staging[1800], destination[1800], rel[1100], output[3000];
+    char error[900], message[1100];
+    if (!shader_root_path(shader_root, sizeof shader_root)) {
+        notice("Import ReShade library", "The shader folder path is too long.");
+        return;
+    }
+    int path_len = snprintf(library_root, sizeof library_root, "%s/library", shader_root);
+    if (path_len <= 0 || (size_t)path_len >= sizeof library_root) {
+        notice("Import ReShade library", "The ReShade library folder path is too long.");
+        return;
+    }
+
+    Unzip z;
+    UnzipResult result = unzip_open(&z, archive_path);
+    if (result != UNZIP_OK) {
+        if (result == UNZIP_READ)
+            snprintf(error, sizeof error, "%s", SDL_GetError());
+        else
+            snprintf(error, sizeof error, "The selected file is not a valid ZIP archive or is damaged.");
+        unzip_close(&z);
+        notice("Import ReShade library", error);
+        return;
+    }
+
+    const char *why = NULL;
+    uint64_t total = 0;
+    size_t files = 0, effects = 0, support = 0;
+    if (z.count <= 0 || z.count > SHADER_LIBRARY_ZIP_MAX_ENTRIES)
+        why = "The ZIP has too many entries or is empty.";
+    for (int i = 0; !why && i < z.count; ++i) {
+        const UnzipEntry *entry = &z.entries[i];
+        ZipName safe = zip_path(entry->name, rel, sizeof rel);
+        if (safe == ZIP_NAME_ESCAPES)
+            why = "The ZIP contains a path that escapes its package folder.";
+        else if (safe == ZIP_NAME_INVALID)
+            why = "The ZIP contains a file name that Windows cannot use.";
+        else if (!entry->dir && (entry->flags & 1))
+            why = "Password-protected ZIP entries are not supported.";
+        else if (!entry->dir && entry->method != 0 && entry->method != 8)
+            why = "This ZIP uses an unsupported compression method; only Store and Deflate are supported.";
+        else if (!entry->dir && entry->size > SHADER_LIBRARY_ZIP_MAX_BYTES - total)
+            why = "The ZIP expands beyond the 2 GiB ReShade package limit.";
+        if (why) break;
+        if (entry->dir || !rel[0]) continue;
+        total += entry->size;
+        ++files;
+        bool effect = false;
+        if (shader_library_supported_file(rel, &effect)) {
+            if (effect) ++effects;
+            else ++support;
+        }
+    }
+    if (!why && (!files || (!effects && !support)))
+        why = "The ZIP does not contain ReShade FX effects, include files, or supported texture assets.";
+    if (why) {
+        unzip_close(&z);
+        notice("Import ReShade library", why);
+        return;
+    }
+
+    snprintf(base, sizeof base, "%s", base_name(archive_path));
+    size_t base_len = SDL_strlen(base);
+    if (base_len >= 4 && !SDL_strcasecmp(base + base_len - 4, ".zip")) base[base_len - 4] = 0;
+    safe_name(base, package, sizeof package);
+
+    if (!shader_make_directories(library_root)) {
+        snprintf(error, sizeof error, "Could not create %s: %s", library_root, SDL_GetError());
+        unzip_close(&z);
+        notice("Import ReShade library", error);
+        return;
+    }
+
+    // Preserve an existing package. Re-imports get a numbered folder instead of silently
+    // replacing files that another preset may depend on.
+    bool destination_ready = false;
+    for (unsigned suffix = 1; suffix < 10000; ++suffix) {
+        if (suffix == 1) snprintf(destination, sizeof destination, "%s/%s", library_root, package);
+        else {
+            snprintf(package, sizeof package, "%.280s (%u)", base, suffix);
+            snprintf(destination, sizeof destination, "%s/%s", library_root, package);
+        }
+        if (strlen(destination) >= sizeof destination - 1) break;
+        if (!exists(destination, SDL_PATHTYPE_DIRECTORY) &&
+            !exists(destination, SDL_PATHTYPE_FILE)) {
+            destination_ready = true;
+            break;
+        }
+    }
+    if (!destination_ready) {
+        unzip_close(&z);
+        notice("Import ReShade library", "Could not choose a unique package folder name.");
+        return;
+    }
+
+    int stage_len = snprintf(staging, sizeof staging, "%s/.importing-%s-%llx",
+                             library_root, package, (unsigned long long)SDL_GetTicksNS());
+    if (stage_len <= 0 || (size_t)stage_len >= sizeof staging ||
+        !shader_make_directories(staging)) {
+        snprintf(error, sizeof error, "Could not create the temporary package folder: %s", SDL_GetError());
+        unzip_close(&z);
+        notice("Import ReShade library", error);
+        return;
+    }
+
+    ShaderUnpacking progress = {package, 0, total, 0, true};
+    shader_unpack_progress(&progress, 0);
+    bool ok = true;
+    for (int i = 0; ok && i < z.count; ++i) {
+        const UnzipEntry *entry = &z.entries[i];
+        ZipName safe = zip_path(entry->name, rel, sizeof rel);
+        if (safe != ZIP_NAME_OK) {
+            snprintf(error, sizeof error, "The ZIP contains an unsafe path.");
+            ok = false;
+            break;
+        }
+        if (!rel[0]) continue;
+        int out_len = snprintf(output, sizeof output, "%s/%s", staging, rel);
+        if (out_len <= 0 || (size_t)out_len >= sizeof output) {
+            snprintf(error, sizeof error, "A ZIP entry path is too long.");
+            ok = false;
+            break;
+        }
+        if (entry->dir) {
+            if (!shader_make_directories(output)) {
+                snprintf(error, sizeof error, "Could not create a package folder: %s", SDL_GetError());
+                ok = false;
+            }
+            continue;
+        }
+
+        char *slash = strrchr(output, '/');
+        if (slash) {
+            char saved = *slash;
+            *slash = 0;
+            bool parent_ok = shader_make_directories(output);
+            *slash = saved;
+            if (!parent_ok) {
+                snprintf(error, sizeof error, "Could not create a package folder: %s", SDL_GetError());
+                ok = false;
+                break;
+            }
+        }
+        if (exists(output, SDL_PATHTYPE_FILE) || exists(output, SDL_PATHTYPE_DIRECTORY)) {
+            snprintf(error, sizeof error, "The ZIP contains duplicate file paths.");
+            ok = false;
+            break;
+        }
+        result = unzip_extract(&z, i, output, shader_unpack_progress, &progress);
+        if (result != UNZIP_OK) {
+            if (result == UNZIP_WRITE || result == UNZIP_READ)
+                snprintf(error, sizeof error, "Could not extract the package: %s", SDL_GetError());
+            else
+                snprintf(error, sizeof error, "A ZIP entry failed its integrity check or could not be decoded.");
+            ok = false;
+        }
+    }
+
+    if (ok && !SDL_RenamePath(staging, destination)) {
+        snprintf(error, sizeof error, "Could not install the extracted package: %s", SDL_GetError());
+        ok = false;
+    }
+    if (!ok) {
+        remove_tree(staging);
+        unzip_close(&z);
+        notice("Import ReShade library", error);
+        diag_log_detail("[shader][reshade][import][detail] failed archive=%s reason=%s\n",
+                        archive_path, error);
+        return;
+    }
+
+    settings_panel_shader_files_changed();
+    snprintf(message, sizeof message, "%s imported into ReShade Library (%zu FX effects, %zu support files).",
+             package, effects, support);
+    LOG("[shader][reshade] library package imported: %s files=%zu effects=%zu support=%zu bytes=%llu\n",
+        package, files, effects, support, (unsigned long long)total);
+    diag_log_detail("[shader][reshade][import][detail] success archive=%s package=%s path=%s files=%zu effects=%zu support=%zu bytes=%llu\n",
+                    archive_path, package, destination, files, effects, support, (unsigned long long)total);
+    unzip_close(&z);
+    notice("Import ReShade library", message);
+}
+
 static void SDLCALL shader_picked(void *ud, const char *const *list, int filter) {
     (void)ud, (void)filter;
     if (!list || !list[0]) return;
-    char name[300], to[500], message[520];
-    safe_name(base_name(list[0]), name, sizeof name - 1);
+
+    const char *picked_name = base_name(list[0]);
+    size_t picked_len = SDL_strlen(picked_name);
+    if (picked_len >= 4 && !SDL_strcasecmp(picked_name + picked_len - 4, ".zip")) {
+        shader_import_library_zip(list[0]);
+        return;
+    }
+
+    char name[300], shader_root[1400], preset_dir[1600], to[1800], marker[1900], message[520];
+    safe_name(picked_name, name, sizeof name - 1);
     size_t n = strlen(name);
     bool glsl = n >= 5 && SDL_strcasecmp(name + n - 5, ".glsl") == 0;
     bool reshade = n >= 3 && SDL_strcasecmp(name + n - 3, ".fx") == 0;
     bool preset = n >= 4 && SDL_strcasecmp(name + n - 4, ".ini") == 0;
     if (!glsl && !reshade && !preset) {
-        notice("Shader / preset import", "Choose a .glsl, .fx, or ReShade .ini file.");
+        notice("Shader / preset import", "Choose a .glsl, .fx, ReShade .ini, or shader-library .zip file.");
         return;
     }
-    if (!exists("shaders", SDL_PATHTYPE_DIRECTORY) && !SDL_CreateDirectory("shaders")) {
-        notice("Shader / preset import", SDL_GetError());
+    if (!shader_root_path(shader_root, sizeof shader_root) || !shader_make_directories(shader_root)) {
+        notice("Shader / preset import", SDL_GetError()[0] ? SDL_GetError() : "Could not create the shader folder.");
         return;
     }
-    if (preset && !exists("shaders/presets", SDL_PATHTYPE_DIRECTORY) && !SDL_CreateDirectory("shaders/presets")) {
-        notice("Shader / preset import", SDL_GetError());
-        return;
+    if (preset) {
+        int dir_len = snprintf(preset_dir, sizeof preset_dir, "%s/presets", shader_root);
+        if (dir_len <= 0 || (size_t)dir_len >= sizeof preset_dir || !shader_make_directories(preset_dir)) {
+            notice("Shader / preset import", SDL_GetError()[0] ? SDL_GetError() : "Could not create the preset folder.");
+            return;
+        }
+        snprintf(to, sizeof to, "%s/%s", preset_dir, name);
+    } else {
+        snprintf(to, sizeof to, "%s/%s", shader_root, name);
     }
-    if (preset)
-        snprintf(to, sizeof to, "shaders/presets/%s", name);
-    else
-        snprintf(to, sizeof to, "shaders/%s", name);
     if (!SDL_CopyFile(list[0], to)) {
         notice("Shader / preset import", SDL_GetError());
         return;
@@ -796,13 +1062,19 @@ static void SDLCALL shader_picked(void *ud, const char *const *list, int filter)
 
     bool ok = true;
     if (reshade) {
-        ok = shader_write_marker("shaders/reshade_active.txt", name) &&
-             shader_write_marker("shaders/active_reshade_kind.txt", "effect") &&
-             shader_write_marker("shaders/active_system.txt", "reshade");
+        snprintf(marker, sizeof marker, "%s/reshade_active.txt", shader_root);
+        ok = shader_write_marker(marker, name);
+        snprintf(marker, sizeof marker, "%s/active_reshade_kind.txt", shader_root);
+        ok = ok && shader_write_marker(marker, "effect");
+        snprintf(marker, sizeof marker, "%s/active_system.txt", shader_root);
+        ok = ok && shader_write_marker(marker, "reshade");
     } else if (preset) {
-        ok = shader_write_marker("shaders/active_preset.txt", name) &&
-             shader_write_marker("shaders/active_reshade_kind.txt", "preset") &&
-             shader_write_marker("shaders/active_system.txt", "reshade");
+        snprintf(marker, sizeof marker, "%s/active_preset.txt", shader_root);
+        ok = shader_write_marker(marker, name);
+        snprintf(marker, sizeof marker, "%s/active_reshade_kind.txt", shader_root);
+        ok = ok && shader_write_marker(marker, "preset");
+        snprintf(marker, sizeof marker, "%s/active_system.txt", shader_root);
+        ok = ok && shader_write_marker(marker, "reshade");
     }
     if (!ok) {
         notice("Shader / preset import", "The file was copied, but its selection could not be saved.");
@@ -824,10 +1096,10 @@ static void SDLCALL shader_picked(void *ud, const char *const *list, int filter)
 
 void pc_import_shader(void) {
     static SDL_DialogFileFilter filters[1];  // (kept until the dialog answers)
-    filters[0] = (SDL_DialogFileFilter){T("GLSL, ReShade FX and preset (.glsl, .fx, .ini)"), "glsl;fx;ini"};
+    filters[0] = (SDL_DialogFileFilter){T("GLSL, ReShade FX, preset and library pack (.glsl, .fx, .ini, .zip)"),
+                                        "glsl;fx;ini;zip"};
     SDL_ShowOpenFileDialog(shader_picked, NULL, ui_window(), filters, 1, NULL, false);
 }
-
 // ---- ReShade preset export: the exact selected INI; its FX library and textures remain separate.
 static char g_reshade_export_source[1400];
 static char g_reshade_export_default[512];

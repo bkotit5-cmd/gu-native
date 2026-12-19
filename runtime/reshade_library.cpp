@@ -464,6 +464,15 @@ bool scan_shader_library(const std::filesystem::path &shader_root,
                     shader_root.lexically_normal().string().c_str(),
                     (shader_root / "library").lexically_normal().string().c_str());
     std::error_code ec;
+    const auto library_root = shader_root / "library";
+    std::filesystem::create_directories(library_root, ec);
+    if (ec) {
+        error = "cannot create ReShade library folder: " + library_root.string() + " (" + ec.message() + ")";
+        diag_log_detail("[shader][reshade][detail] scanner rejected library_root=%s reason=%s\n",
+                        library_root.string().c_str(), error.c_str());
+        return false;
+    }
+    ec.clear();
     if (!std::filesystem::is_directory(shader_root, ec) || ec) {
         error = "shader library folder is not available: " + shader_root.string() +
                 (ec ? " (" + ec.message() + ")" : "");

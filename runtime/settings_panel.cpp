@@ -3770,9 +3770,7 @@ void user_shader_rows(std::vector<Row> &r) {
                 matched_effects == 0 && matched_assets == 0 && !folded_query.empty())
                 note(r, "shader.library.no.matches", en_es("No library files match this search.", "Ningún archivo de la biblioteca coincide con esta búsqueda."));
         }
-#ifdef __ANDROID__
         action(r, "shader.import.pack", en_es("Import ReShade shader pack (.zip)", "Importar paquete ReShade (.zip)"), []() { request_shader_file_picker(); });
-#endif
         action(r, "shader.import.fx", en_es("Import ReShade effect (.fx)", "Importar efecto ReShade (.fx)"), []() { request_shader_file_picker(); });
     }
 
