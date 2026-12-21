@@ -63,6 +63,20 @@ float fit_name(ImFont *font, float size, const char *source, float room, char *o
     return 0.0f;
 }
 
+bool part_box(int part, const Picture &pic, float display_w, float display_h, float rect[4]) {
+    if (touch_hud_zone(part, display_w, display_h, rect)) return true;
+    int profile = g_hud_prof_now;
+    if (profile < 0 || profile >= HUD_PROFILES) profile = g_touch_hud ? HUD_TOUCH : HUD_PLAIN;
+    if (g_hud_hidden[profile][part]) return false;
+    float box[4];
+    hud_box(part, profile, g_hud_arts_top, box);
+    rect[0] = pic.x + box[0] * pic.w / 1280.0f;
+    rect[1] = pic.y + box[1] * pic.h / 720.0f;
+    rect[2] = pic.x + box[2] * pic.w / 1280.0f;
+    rect[3] = pic.y + box[3] * pic.h / 720.0f;
+    return true;
+}
+
 int base64_value(unsigned char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;
@@ -129,6 +143,7 @@ ImTextureData *wilds_texture_data() {
                 d[3] = (uint8_t)(alpha4 * 17);
             }
         }
+        texture->SetStatus(ImTextureStatus_WantCreate);
     }
     if (registered_context != context) {
         ImGui::GetPlatformIO().Textures.push_back(texture);
@@ -144,26 +159,14 @@ Room available_room(const Picture &pic, float display_w, float display_h) {
     Room room{pic.x + pic.w - margin, pic.x, pic.y};
     float rect[4];
 
-    if (touch_hud_zone(HP_TARGET, display_w, display_h, rect) &&
+    if (part_box(HP_TARGET, pic, display_w, display_h, rect) &&
         rect[1] < pic.y + 0.34f * pic.h && rect[0] > pic.x + 0.5f * pic.w)
         room.right = std::min(room.right, rect[0] - margin);
 
-    if (touch_hud_zone(HP_BARS, display_w, display_h, rect) &&
+    if (part_box(HP_BARS, pic, display_w, display_h, rect) &&
         rect[1] < pic.y + 0.34f * pic.h) {
         room.left = rect[2];
         room.under = rect[3];
-    } else {
-        int profile = g_hud_prof_now;
-        if (profile < 0 || profile >= HUD_PROFILES) profile = g_touch_hud ? HUD_TOUCH : HUD_PLAIN;
-        if (!g_hud_hidden[profile][HP_BARS]) {
-            float box[4];
-            hud_box(HP_BARS, profile, g_hud_arts_top, box);
-            const float x0 = pic.x + box[0] * pic.w / 1280.0f;
-            const float y0 = pic.y + box[1] * pic.h / 720.0f;
-            const float x1 = pic.x + box[2] * pic.w / 1280.0f;
-            const float y1 = pic.y + box[3] * pic.h / 720.0f;
-            if (y0 < pic.y + 0.34f * pic.h) room.left = x1, room.under = y1;
-        }
     }
     return room;
 }
@@ -234,8 +237,8 @@ void draw_panel(ImDrawList *draw, ImTextureRef texture, const HuntBar &bar,
                   with_alpha(IM_COL32(247, 247, 238, 255), opacity), fitted);
 
     const float gauge_x = panel_x + panel_w * 0.075f;
-    const float gauge_w = panel_w * 0.69f;
-    const float gauge_y = panel_y + panel_h * 0.66f;
+    const float gauge_w = panel_w * 0.62f;
+    const float gauge_y = panel_y + panel_h * 0.68f;
     const float gauge_h = std::max(2.0f, panel_h * 0.055f);
     const float fill = bar.max > 0 ? std::clamp((float)bar.hp / (float)bar.max, 0.0f, 1.0f) : 0.0f;
     const float fill_w = gauge_w * fill;
@@ -260,9 +263,12 @@ void draw_panel(ImDrawList *draw, ImTextureRef texture, const HuntBar &bar,
     const ImVec2 uv0(0.0f, (float)wilds_hud_art::GAUGE_Y / wilds_hud_art::TEXTURE_H);
     const ImVec2 uv1((float)wilds_hud_art::GAUGE_W / wilds_hud_art::TEXTURE_W,
                      (float)(wilds_hud_art::GAUGE_Y + wilds_hud_art::GAUGE_H) / wilds_hud_art::TEXTURE_H);
-    draw->AddImage(texture, ImVec2(gauge_x - gauge_h * 0.8f, gauge_y - gauge_h * 1.15f),
-                   ImVec2(gauge_x + gauge_w + gauge_h * 0.8f, gauge_y + gauge_h * 2.15f),
-                   uv0, uv1, with_alpha(IM_COL32(255, 213, 240, 245), opacity));
+    const float badge_w = panel_h * 1.22f;
+    const float badge_h = badge_w * (float)wilds_hud_art::GAUGE_H / (float)wilds_hud_art::GAUGE_W;
+    const float badge_x = panel_x + panel_w * 0.76f;
+    const float badge_y = panel_y + panel_h * 0.08f;
+    draw->AddImage(texture, ImVec2(badge_x, badge_y), ImVec2(badge_x + badge_w, badge_y + badge_h),
+                   uv0, uv1, with_alpha(IM_COL32(255, 220, 244, 245), opacity));
 
     const float marker_x = gauge_x + fill_w;
     const float marker_h = panel_h * 0.27f;
@@ -277,10 +283,10 @@ void draw_panel(ImDrawList *draw, ImTextureRef texture, const HuntBar &bar,
     char percent[24], raw[40];
     std::snprintf(percent, sizeof percent, "%.2f%%", fill * 100.0f);
     std::snprintf(raw, sizeof raw, "%d / %d", bar.hp, bar.max);
-    const float value_size = std::max(7.0f, panel_h * 0.215f);
-    const float value_right = panel_x + panel_w * 0.94f;
+    const float value_size = std::max(7.0f, panel_h * 0.19f);
     const ImVec2 percent_size = font->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
-    const ImVec2 percent_at(value_right - percent_size.x, panel_y + panel_h * 0.10f);
+    const ImVec2 percent_at(badge_x + (badge_w - percent_size.x) * 0.5f,
+                            badge_y + (badge_h - value_size) * 0.5f);
     draw->AddText(font, value_size, ImVec2(percent_at.x + 1.0f, percent_at.y + 1.3f),
                   with_alpha(IM_COL32(0, 14, 19, 225), opacity), percent);
     draw->AddText(font, value_size, percent_at,
@@ -288,6 +294,7 @@ void draw_panel(ImDrawList *draw, ImTextureRef texture, const HuntBar &bar,
 
     const float raw_size = std::max(6.0f, panel_h * 0.105f);
     const ImVec2 raw_extent = font->CalcTextSizeA(raw_size, FLT_MAX, 0.0f, raw);
+    const float value_right = panel_x + panel_w * 0.94f;
     const ImVec2 raw_at(value_right - raw_extent.x, panel_y + panel_h * 0.70f);
     draw->AddText(font, raw_size, ImVec2(raw_at.x + 1.0f, raw_at.y + 1.0f),
                   with_alpha(IM_COL32(0, 14, 19, 215), opacity), raw);
