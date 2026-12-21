@@ -118,7 +118,6 @@ constexpr float BAR_CAP_ANCHOR = 39.0f / 1050.0f; // cap PNG diamond centre from
 constexpr float BAR_GAP = 0.30f;       // of the original plate height
 constexpr float BAR_MARGIN = 0.02f;    // of the picture height
 constexpr float BAR_MIN_ROOM = 0.32f;  // Khorne's shortest width before moving below hunter HP
-constexpr float BAR_AWAY_OPACITY = 0.55f;
 constexpr float BAR_TEXT_SIZE = 0.64f; // of the original plate height
 constexpr float BAR_LABEL_GAP = 0.30f; // of the original plate height
 
@@ -283,9 +282,9 @@ float trail_value(int slot, const HuntBar &bar, float hp) {
 
 // Garis horizontal membulat; tebal diukur dari titik tengah cy.
 void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar, int slot,
-              const BarLayout &layout, float panel_x, float group_y) {
+              const BarLayout &layout, float panel_x, float group_y, float hud_opacity) {
     ensure_bar_textures();
-    const float opacity = bar.here ? 1.0f : BAR_AWAY_OPACITY;
+    const float opacity = std::clamp(hud_opacity, 0.05f, 1.0f);
     const float w = layout.panel_w;
     const float h = layout.body_h;
     const float unit = w / 1050.0f;
@@ -369,6 +368,14 @@ extern "C" void huntbars_draw(float display_w, float display_h) {
     HuntBarsView view{};
     if (!editor_preview(&view) || view.nbar <= 0) return;
 
+    int profile = g_hud_prof_now;
+    if (profile < 0 || profile >= HUD_PROFILES) profile = g_touch_hud ? HUD_TOUCH : HUD_PLAIN;
+    // Treat the monster bars as part of the game's HP-bars HUD group: hide and fade them with that group.
+    if (g_hud_hidden[profile][HP_BARS]) return;
+    float hud_opacity = g_hud_alpha[profile][HP_BARS];
+    if (!std::isfinite(hud_opacity)) hud_opacity = 1.0f;
+    hud_opacity = std::clamp(hud_opacity, 0.05f, 1.0f);
+
     const BarLayout layout = bar_layout(display_w, display_h, view.nbar);
     if (layout.panel_w <= 0.0f || layout.group_h <= 0.0f) return;
 
@@ -376,5 +383,5 @@ extern "C" void huntbars_draw(float display_w, float display_h) {
     ImFont *font = ImGui::GetFont();
     for (int i = 0; i < view.nbar && i < HUNT_BARS; ++i)
         draw_bar(draw, font, view.bar[i], i, layout, layout.x,
-                 layout.y + i * (layout.group_h + layout.gap));
+                 layout.y + i * (layout.group_h + layout.gap), hud_opacity);
 }
