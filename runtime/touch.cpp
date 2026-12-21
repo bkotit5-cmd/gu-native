@@ -2531,7 +2531,7 @@ void edit_button(State &s, int i) {
     case E_ALPHA_UP:
         if (c >= 0) {
             s.layout.opacity[c] = std::clamp(s.layout.opacity[c] + (i == E_ALPHA_UP ? .05f : -.05f), .05f, 1.0f);
-        } else if (part >= 0) {
+        } else if (part >= 0 && part < HP_COUNT) {
             HudVals &v = s.layout.hud[s.edit_prof][part];
             v.alpha = std::clamp(v.alpha + (i == E_ALPHA_UP ? .05f : -.05f), .05f, 1.0f);
             publish_hud(s.layout);
