@@ -85,7 +85,7 @@ void draw_bars(ImDrawList *draw, const HuntBarsView &view, const Picture &pic) {
     draw->PopClipRect();
 }
 }
-void huntbars_draw(float display_w,float display_h) {
+extern "C" void huntbars_draw(float display_w,float display_h) {
     if(display_w<=0.0f||display_h<=0.0f)return;
     HuntBarsView view{};
     if(!huntbars_view(&view))return;
