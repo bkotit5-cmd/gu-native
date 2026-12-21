@@ -1371,7 +1371,7 @@ Rect part_frame(int k, int prof, float w, float h, bool *live, const float *at =
     if (same && !HUD_FRAME_BOX(k)) {
         float kx = (e[2] - e[0]) / std::max(.001f, sn.e[2] - sn.e[0]), ky = (e[3] - e[1]) / std::max(.001f, sn.e[3] - sn.e[1]);
         r[0] = e[0] + (sn.r[0] - sn.e[0]) * kx, r[2] = e[0] + (sn.r[2] - sn.e[0]) * kx;
-        r[1] = e[1] + (sn.r[1] - sn.e[1]) * ky, r[3] = e[1] + (sn.r[3] - sn.e[3]) * ky;
+        r[1] = e[1] + (sn.r[1] - sn.e[1]) * ky, r[3] = e[1] + (sn.r[3] - sn.e[1]) * ky;
     }
     *live = same && hud_now() - sn.ns <= stale_limit();
     float s = hud_squeeze();
