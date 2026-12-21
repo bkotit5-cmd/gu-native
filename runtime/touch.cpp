@@ -93,6 +93,9 @@ bool plat_path_from_utf8(const char *utf8, char *out, size_t size);  // (platfor
 #include "settings_panel.h"  // (SETTINGS_VIEW_GAME_TEXT: the keyboard plate's)
 #include "textinput.h"
 #include "touch.h"
+#include "hunt_bars.h"
+
+extern "C" bool huntbars_editor_rect(float display_w, float display_h, float rect[4]);
 
 volatile int g_touch_hud;
 // (runtime/hud_parts.h: the HUD's parts in both arrangements, for the render thread; sizes and opacities start at 1, so
@@ -510,6 +513,7 @@ struct Layout {
     CtlBits hold;                             // controls that stay pressed: a tap presses, the next lets go (hold <key>)
     float fps_x, fps_y;                      // the FPS counter's middle, in the screen's width and height; < 0 its own
                                              // place, at the top (fps_counter in the file)
+    float monster_x, monster_y, monster_k;    // monster bar centre (picture fractions; < 0: automatic), scale
     char image[C_COUNT][IMAGE_NAME];         // the player's own picture on a control: a file in the profiles' images
                                              // folder (image <key> <file>); "" none. The stick's: its base. Drawn in
                                              // place of the control's whole look (pic_only)
@@ -548,6 +552,7 @@ Layout defaults(int kind = KIND_OURS) {
         def_place(kind, i, &l.x[i], &l.y[i]), l.scale[i] = 1.0f, l.opacity[i] = 1.0f;  // (the pad's group: unused)
     for (auto &prof : l.hud)
         for (HudVals &v : prof) v = hud_default();
+    l.monster_x = l.monster_y = -1.0f, l.monster_k = 1.0f;
     l.kind = kind, l.profile = 1, l.fps_x = l.fps_y = -1.0f;
     return l;
 }
@@ -556,8 +561,10 @@ float button_alpha(const Layout &l, int i) {
     return i < 0 || i >= C_COUNT ? global : global * std::clamp(l.opacity[i], .05f, 1.0f);
 }
 std::atomic<float> g_fps_x{-1.0f}, g_fps_y{-1.0f};  // (Layout.fps_x / fps_y, for the game thread: touch_fps_place)
+std::atomic<float> g_monster_x{-1.0f}, g_monster_y{-1.0f}, g_monster_k{1.0f};
 void publish_hud(const Layout &l) {  // (to the render thread; the kind and what it hides, the FPS counter's place, to all)
     g_kind = l.kind, g_off[0] = l.off.w[0], g_off[1] = l.off.w[1], g_fps_x = l.fps_x, g_fps_y = l.fps_y;
+    g_monster_x = l.monster_x, g_monster_y = l.monster_y, g_monster_k = l.monster_k;
     for (int p = 0; p < HUD_PROFILES; p++)
         for (int k = 0; k < HP_COUNT; k++) {
             const HudVals &v = l.hud[p][k];
@@ -638,6 +645,13 @@ void parse_layout(const std::string &text, Layout *l, EditPanel *ep) {
             l->fps_x = ok ? x : -1.0f, l->fps_y = ok ? y : -1.0f;
             continue;
         }
+        if (sscanf(line, "%31s %f %f %f", key, &x, &y, &s) == 4 && !strcmp(key, "monster_bars")) {
+            const bool automatic = x < 0.0f && y < 0.0f;
+            const bool placed = x >= 0.0f && x <= 1.0f && y >= 0.0f && y <= 1.0f;
+            if ((automatic || placed) && s >= 0.5f && s <= 2.0f)
+                l->monster_x = automatic ? -1.0f : x, l->monster_y = automatic ? -1.0f : y, l->monster_k = s;
+            continue;
+        }
         // (a HUD part's line: offset, size, then opacity and hidden, which files older than them lack: hud_<key> dx dy 1
         // with the touch controls, pc_hud_<key> dx dy size without)
         int n = sscanf(line, "%31s %f %f %f %f %d", key, &x, &y, &s, &alpha, &hidden);
@@ -695,6 +709,7 @@ bool save_layout_file(const char *path, const Layout &l, const EditPanel *ep) {
     fprintf(f, "# the layout's kind (0 the port's own, 1 emulator-style), its profile (1 to %d), the FPS counter's middle (in "
                "the screen's width and height; -1 -1 its own place)\n", PROFILES_N);
     fprintf(f, "layout_kind %d\nprofile %d\nfps_counter %.4f %.4f\n", l.kind, l.profile, l.fps_x, l.fps_y);
+    fprintf(f, "monster_bars %.4f %.4f %.2f\n", l.monster_x, l.monster_y, l.monster_k);
     fprintf(f, "# controls hidden (emulator-style), held by a tap (hold), with the player's own picture (image <key> <file>;\n"
                "# the stick's knob: image_knob <file>)\n");
     for (int i = 0; i < C_COUNT; i++) {
@@ -1356,13 +1371,18 @@ Rect part_frame(int k, int prof, float w, float h, bool *live, const float *at =
     if (same && !HUD_FRAME_BOX(k)) {
         float kx = (e[2] - e[0]) / std::max(.001f, sn.e[2] - sn.e[0]), ky = (e[3] - e[1]) / std::max(.001f, sn.e[3] - sn.e[1]);
         r[0] = e[0] + (sn.r[0] - sn.e[0]) * kx, r[2] = e[0] + (sn.r[2] - sn.e[0]) * kx;
-        r[1] = e[1] + (sn.r[1] - sn.e[1]) * ky, r[3] = e[1] + (sn.r[3] - sn.e[1]) * ky;
+        r[1] = e[1] + (sn.r[1] - sn.e[1]) * ky, r[3] = e[1] + (sn.r[3] - sn.e[3]) * ky;
     }
     *live = same && hud_now() - sn.ns <= stale_limit();
     float s = hud_squeeze();
     Pic p = picture(w, h);
     return {p.x0 + (r[0] - HUD_SLOP * s) * p.w / 1280.0f, p.y0 + (r[1] - HUD_SLOP) * p.h / 720.0f,
             p.x0 + (r[2] + HUD_SLOP * s) * p.w / 1280.0f, p.y0 + (r[3] + HUD_SLOP) * p.h / 720.0f, true};
+}
+Rect monster_bar_frame(float w, float h) {
+    float r[4];
+    if (!huntbars_editor_rect(w, h, r)) return {0, 0, 0, 0, false};
+    return {r[0], r[1], r[2], r[3], true};
 }
 bool target_seen(void) {  // (the target camera's icon was drawn just now: the lock-on's padlock goes by it)
     std::lock_guard<std::mutex> l(g_zone_lock);
@@ -2371,7 +2391,9 @@ void next_style(State &s) {
     }
     if (s.sel >= 0 && s.sel < C_COUNT && !in_editor(s.sel)) s.sel = -1;
 }
-const int ZONE_SEL = 100;  // (s.sel / a finger's ctl: a HUD part, ZONE_SEL + its HP_*)
+const int ZONE_SEL = 100;  // (s.sel / a finger's ctl: a HUD part, ZONE_SEL + its HP_*; HP_COUNT is the monster bar)
+const int MONSTER_BAR_PART = HP_COUNT;
+bool monster_bar_part(int k) { return k == MONSTER_BAR_PART; }
 
 void clamp_place(State &s, int i) {
     float wmax = s.w / s.h;
@@ -2398,12 +2420,30 @@ int part_hit(const State &s, float x, float y) {
         float a = (r.x1 - r.x0) * (r.y1 - r.y0);
         if (a < area) area = a, best = k;
     }
+    Rect monster = monster_bar_frame(s.w, s.h);
+    if (monster.ok && config_live_monster_bars()) {
+        const float m = .012f * s.h;
+        if (x >= monster.x0 - m && x <= monster.x1 + m && y >= monster.y0 - m && y <= monster.y1 + m)
+            return MONSTER_BAR_PART;
+    }
     return best;
 }
 // A part dragged by (dx, dy) pixels, 1:1 on any shape of picture (in canvas units through the squeezes: hud_parts.h), its
 // frame kept on the picture (one already past an edge may come back)
 void part_move(State &s, int k, float dx, float dy) {
-    g_part_moved_ns = SDL_GetTicksNS();  // (the game draws it there: touch_editor_step)
+    g_part_moved_ns = SDL_GetTicksNS();
+    if (monster_bar_part(k)) {
+        Rect r = monster_bar_frame(s.w, s.h);
+        Pic p = picture(s.w, s.h);
+        if (!r.ok || p.w <= 0.0f || p.h <= 0.0f) return;
+        const float hw = (r.x1 - r.x0) * .5f, hh = (r.y1 - r.y0) * .5f;
+        const float cx = std::clamp((r.x0 + r.x1) * .5f + dx, p.x0 + hw, p.x0 + p.w - hw);
+        const float cy = std::clamp((r.y0 + r.y1) * .5f + dy, p.y0 + hh, p.y0 + p.h - hh);
+        s.layout.monster_x = std::clamp((cx - p.x0) / p.w, 0.0f, 1.0f);
+        s.layout.monster_y = std::clamp((cy - p.y0) / p.h, 0.0f, 1.0f);
+        publish_hud(s.layout);
+        return;
+    }
     HudVals &v = s.layout.hud[s.edit_prof][k];
     Pic p = picture(s.w, s.h);
     bool live;
@@ -2416,7 +2456,12 @@ void part_move(State &s, int k, float dx, float dy) {
 }
 // A part sized (whole percents: back at 100 it is the game's size), and moved back onto the picture if it now leaves it
 void part_size(State &s, int k, float to) {
-    g_part_moved_ns = SDL_GetTicksNS();  // (the game draws it there: touch_editor_step)
+    g_part_moved_ns = SDL_GetTicksNS();
+    if (monster_bar_part(k)) {
+        s.layout.monster_k = std::clamp(roundf(to * 100.0f) / 100.0f, 0.5f, 2.0f);
+        publish_hud(s.layout);
+        return;
+    }
     HudVals &v = s.layout.hud[s.edit_prof][k];
     v.k = std::clamp(roundf(to * 100.0f) / 100.0f, HUD_SIZE_MIN, HUD_SIZE_MAX);
     publish_hud(s.layout);
@@ -2454,7 +2499,8 @@ void edit_button(State &s, int i) {
     case E_SMALLER:
     case E_BIGGER: {
         float by = i == E_BIGGER ? .1f : -.1f;
-        if (part >= 0) part_size(s, part, s.layout.hud[s.edit_prof][part].k + by);
+        if (part == MONSTER_BAR_PART) part_size(s, part, s.layout.monster_k + by);
+        else if (part >= 0 && part < HP_COUNT) part_size(s, part, s.layout.hud[s.edit_prof][part].k + by);
         else if (c >= 0) s.layout.scale[c] += by, clamp_place(s, c);
         else if (s.sel == SEL_PANEL) {  // (about the button pressed: it stays under the finger)
             Rect p, b[E_COUNT];
@@ -2464,7 +2510,7 @@ void edit_button(State &s, int i) {
         break;
     }
     case E_HIDE:  // (not the item bar with the touch controls: hud_hide_ok; a control of the emulator-style layout's)
-        if (part >= 0 && hud_hide_ok(s.edit_prof, part)) {
+        if (part >= 0 && part < HP_COUNT && hud_hide_ok(s.edit_prof, part)) {
             s.layout.hud[s.edit_prof][part].hidden = !s.layout.hud[s.edit_prof][part].hidden;
             publish_hud(s.layout);
         } else if (c >= 0 && hideable(c)) {
@@ -2473,7 +2519,8 @@ void edit_button(State &s, int i) {
         }
         break;
     case E_RESET:
-        if (part >= 0) s.layout.hud[s.edit_prof][part] = hud_default(), publish_hud(s.layout);
+        if (part == MONSTER_BAR_PART) s.layout.monster_x = s.layout.monster_y = -1.0f, s.layout.monster_k = 1.0f, publish_hud(s.layout);
+        else if (part >= 0 && part < HP_COUNT) s.layout.hud[s.edit_prof][part] = hud_default(), publish_hud(s.layout);
         else if (c >= 0)
             def_place(s.layout.kind, c, &s.layout.x[c], &s.layout.y[c]), s.layout.scale[c] = 1.0f,
             s.layout.opacity[c] = 1.0f;
@@ -2525,6 +2572,7 @@ void edit_button(State &s, int i) {
         if (touch) s.layout = defaults(was.kind), s.layout.profile = was.profile, s.layout.profile_line = was.profile_line;
         for (int p = 0; p < HUD_PROFILES; p++)
             for (int k = 0; k < HP_COUNT; k++) s.layout.hud[p][k] = p == s.edit_prof ? hud_default() : was.hud[p][k];
+        s.layout.monster_x = s.layout.monster_y = -1.0f, s.layout.monster_k = 1.0f;
         publish_hud(s.layout);
         g_style = s.layout.style;
         break;
@@ -2571,7 +2619,9 @@ void edit_event(State &s, const SDL_Event *e, float x, float y) {
         if (drag) {  // a second finger: pinch what the first one drags, a control, a part or the panel
             s.pinch = true, s.pinch_d0 = std::max(1.0f, hypotf(x - drag->x, y - drag->y));
             s.pinch_s0 = drag->ctl == SEL_PANEL ? s.epanel.k
-                       : drag->ctl >= ZONE_SEL ? s.layout.hud[s.edit_prof][drag->ctl - ZONE_SEL].k : s.layout.scale[drag->ctl];
+                       : drag->ctl >= ZONE_SEL ? (monster_bar_part(drag->ctl - ZONE_SEL) ? s.layout.monster_k
+                                                     : s.layout.hud[s.edit_prof][drag->ctl - ZONE_SEL].k)
+                                               : s.layout.scale[drag->ctl];
             f->kind = F_EDIT;
             return;
         }
@@ -2596,7 +2646,7 @@ void edit_event(State &s, const SDL_Event *e, float x, float y) {
         if (c < 0 && strip(.02f * s.h)) c = SEL_PANEL;
         f->kind = F_EDIT, f->ctl = c;
         s.sel = c;
-        if (c >= ZONE_SEL) part_pickup(s, c - ZONE_SEL);
+        if (c >= ZONE_SEL && !monster_bar_part(c - ZONE_SEL)) part_pickup(s, c - ZONE_SEL);
         return;
     }
     Finger *f = finger(s, e->tfinger.fingerID);
@@ -5599,6 +5649,9 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 96));
     bool touch = edit_controls(s);
     const HudVals *hud = s.layout.hud[s.edit_prof];
+    const int selected_part = s.sel >= ZONE_SEL ? s.sel - ZONE_SEL : -1;
+    const bool monster_selected = selected_part == MONSTER_BAR_PART;
+    const bool real_hud_selected = selected_part >= 0 && selected_part < HP_COUNT;
     Rect panel, btn[E_COUNT], grab;
     float u = editor_panel(s.epanel, w, h, &panel, btn, &grab);
     Rect fr[HP_COUNT];
@@ -5616,7 +5669,22 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
             if (editor_shows(i) && control_on(s.layout, i, fr[k], w, h) && !control_on(factory, i, f0, w, h))
                 red_part[k] = red_ctl[i == C_MPAD || of_mpad(i) ? C_MPAD : i] = true;
     }
-    draw_part_frames(dl, font, hud, s.sel >= ZONE_SEL ? s.sel - ZONE_SEL : -1, -1, fr, live, red_part, panel, w, h);
+    draw_part_frames(dl, font, hud, real_hud_selected ? selected_part : -1, -1, fr, live, red_part, panel, w, h);
+    if (config_live_monster_bars()) {
+        Rect r = monster_bar_frame(w, h);
+        if (r.ok) {
+            const ImU32 colour = monster_selected ? fade(GLOW, .65f + .35f * sinf(SDL_GetTicksNS() / 1e9f * 6)) : IM_COL32(222, 186, 96, 210);
+            if (monster_selected) dl->AddRectFilled(ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), IM_COL32(222, 186, 96, 28));
+            dashed_rect(dl, r, colour, (monster_selected ? .005f : .0035f) * h);
+            float fs = .022f * h;
+            text_center(dl, font, fs, ImVec2((r.x0 + r.x1) * .5f, r.y1 + fs * .8f < h ? r.y1 + fs * .8f : r.y0 - fs * .8f),
+                        monster_selected ? GLOW : INK, T("Monster health bar"), w);
+            if (monster_selected) {
+                char pct[16]; snprintf(pct, sizeof pct, "%d%%", (int)lroundf(s.layout.monster_k * 100));
+                text_center(dl, font, .03f * h, ImVec2((r.x0 + r.x1) * .5f, r.y0 - .035f * h), GLOW, pct, w);
+            }
+        }
+    }
     // (the floating stick: how far from its place a thumb brings it, dashed)
     if (touch && floating_stick() && in_editor(C_STICK)) {
         Geo g = place(s.layout, C_STICK, w, h);
@@ -5732,9 +5800,9 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     const char *say = T(picked              ? "Drag the title to move this panel; pinch or use - / + to resize it"
                         : s.sel == SEL_FPS  ? "Drag the FPS counter to move it; Reset returns it to the top"
                         : s.sel == C_MPAD   ? "The menu pad appears with the game's menus; drag to move it"
-                        : part >= 0 && hud[part].hidden ? "This HUD part is hidden; Show brings it back"
-                        : ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1) ? "This control is hidden; Show brings it back"
-                        : part >= 0          ? "Drag to move or resize; HUD − / + changes this HUD part's opacity"
+                        : monster_selected ? "Drag to move the monster health bar; pinch or use - / + to resize it"
+                        : real_hud_selected && hud[selected_part].hidden ? "This HUD part is hidden; Show brings it back"
+                        : real_hud_selected ? "Drag to move or resize; HUD − / + changes this HUD part's opacity"
                         : ctl >= 0           ? "Drag to move or resize; Button − / + changes this button's opacity; All − / + changes every button"
                         : s.sel >= 0        ? "Drag the selected item to move it; pinch or use - / + to resize it"
                                             : "Select a button or HUD part for − / + opacity; All − / + changes every button");
@@ -5758,7 +5826,7 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     char button_alpha_down[32], all_alpha_down[32];
     const bool hud_selected = part >= 0;
     snprintf(button_alpha_down, sizeof button_alpha_down, T(hud_selected ? "HUD − %d%%" : "Button − %d%%"),
-             hud_selected ? (int)lroundf(hud[part].alpha * 100)
+             hud_selected ? (int)lroundf(hud[selected_part].alpha * 100)
                           : ctl >= 0 ? (int)lroundf(s.layout.opacity[ctl] * 100) : 100);
     snprintf(all_alpha_down, sizeof all_alpha_down, T("All − %d%%"), (int)lroundf(s.layout.button_opacity * 100));
     const char *const alpha_up = T(hud_selected ? "HUD +" : "Button +");
@@ -5772,9 +5840,9 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
         if (!btn[i].ok) continue;
         const bool off = ((i == E_SMALLER || i == E_BIGGER) && ((s.sel < 0 && !picked) || s.sel == SEL_FPS)) ||
                          (i == E_RESET && s.sel < 0 && !picked && s.sel != SEL_FPS) ||
-                         ((i == E_ALPHA_DOWN || i == E_ALPHA_UP) && ctl < 0 && part < 0) ||
+                         ((i == E_ALPHA_DOWN || i == E_ALPHA_UP) && ctl < 0 && !real_hud_selected) ||
                          ((i == E_ALL_DOWN || i == E_ALL_UP) && part >= 0) ||
-                         (i == E_HIDE && !(part >= 0 && hud_hide_ok(s.edit_prof, part)) && !(ctl >= 0 && hideable(ctl))) ||
+                         (i == E_HIDE && !((real_hud_selected && hud_hide_ok(s.edit_prof, selected_part)) || (ctl >= 0 && hideable(ctl)))) ||
                          (i == E_HOLD && !holdable(ctl)) || (i == E_IMAGE && !image_ok(ctl)) ||
                          ((i == E_SET || i == E_STYLE) && !touch) || (i == E_STYLE && ranged_layout());
         bool active = false;
@@ -5788,7 +5856,8 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     // frames show outside a hunt)
     const char *note = nullptr;
     int hidden_tap = touch && hud[HP_ARTS].hidden ? HP_ARTS : -1;
-    if (touch && part == HP_ITEMS) note = "The item bar picks and uses items with the touch controls: it can't be hidden here";
+    if (monster_selected) note = "Monster health bar position and size are saved with this HUD layout";
+    else if (touch && part == HP_ITEMS) note = "The item bar picks and uses items with the touch controls: it can't be hidden here";
     else if (touch && part == HP_ARTS && hud[part].hidden) hidden_tap = part;
     if (!note && hidden_tap == HP_ARTS) note = "Hidden: no tap performs the Hunter Arts - the game's own buttons for them do";
     if (!note && !any_live && s.sel < 0) note = "Outside a hunt the frames show where each part goes";
@@ -6110,6 +6179,11 @@ extern "C" bool touch_fps_place(float w, float h, float pw, float ph, float *x0,
     *x0 = std::clamp(fx * w - pw * .5f, 0.0f, std::max(0.0f, w - pw));
     *y0 = std::clamp(fy * h - ph * .5f, 0.0f, std::max(0.0f, h - ph));
     return true;
+}
+extern "C" void touch_bars_place(float *x, float *y, float *k) {
+    if (x) *x = g_monster_x.load();
+    if (y) *y = g_monster_y.load();
+    if (k) *k = g_monster_k.load();
 }
 
 
