@@ -1,7 +1,7 @@
 // Monster health bar, name and percentage.
 // The geometry keeps Khorne's original 46%-length / 3%-height proportions; the pink line,
 // damage trail, end ornaments and label placement come from the supplied Claude version.
-// Drawn entirely with ImDrawList: no PNG, PAK texture, monster icon or status icon is loaded.
+// The six authored PNG layers are embedded and uploaded as ImGui textures; no preview or monster/status icon is used.
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -44,6 +44,8 @@ struct BarTextures {
     bool initialized = false;
 };
 BarTextures g_bar_textures;
+
+ImU32 with_alpha(ImU32 color, float opacity);
 
 bool decode_base64(const char *encoded, std::vector<uint8_t> &bytes) {
     static constexpr char alphabet[] =
