@@ -1,5 +1,6 @@
 // Monster health bars in the visual language of the supplied Wilds HUD mod.
-// Drawn with ImGui so the Wilds-only native GUI objects and .pak resources are not required by GU.
+// Uses GU Native's normal overlay frame and HUD placement, not a separate game UI path.
+// Wilds' native GUI objects and .pak resources are specific to Wilds and cannot be loaded by MHGU.
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -7,14 +8,24 @@
 #include <cstring>
 
 #include "config.h"
+#include "hud_parts.h"
 #include "hunt_bars.h"
 #include "imgui.h"
+#include "perfstats.h"
+#include "touch.h"
 
 namespace {
+constexpr float BAR_LENGTH = 0.46f;  // the normal hunting-aid width, as a fraction of the game's picture height
+constexpr float BAR_HEIGHT = 0.075f; // large enough for the Wilds-style name, gauge and health figures
+constexpr float BAR_GAP = 0.018f;
+constexpr float BAR_MARGIN = 0.018f;
+constexpr float BAR_MIN_ROOM = 0.32f;
+
 struct Picture { float x, y, w, h; };
+struct Room { float right, left, under; };
 
 Picture picture(float display_w, float display_h) {
-    float aspect = g_render_aspect > 0.0f ? g_render_aspect : display_w / display_h;
+    const float aspect = g_render_aspect > 0.0f ? g_render_aspect : display_w / display_h;
     float w = display_w, h = display_w / aspect;
     if (h > display_h) { h = display_h; w = display_h * aspect; }
     return {(display_w - w) * 0.5f, (display_h - h) * 0.5f, w, h};
@@ -45,6 +56,43 @@ float fit_name(ImFont *font, float size, const char *source, float room, char *o
     return 0.0f;
 }
 
+bool part_box(int part, const Picture &pic, float display_w, float display_h, float rect[4]) {
+    // Prefer the HUD pieces the renderer actually saw in recent frames.
+    if (touch_hud_zone(part, display_w, display_h, rect)) return true;
+
+    // Before a piece has been seen, use the same layout calculation as the HUD editor.
+    int profile = g_hud_prof_now;
+    if (profile < 0 || profile >= HUD_PROFILES) profile = g_touch_hud ? HUD_TOUCH : HUD_PLAIN;
+    if (g_hud_hidden[profile][part]) return false;
+
+    float box[4];
+    hud_box(part, profile, g_hud_arts_top, box);
+    rect[0] = pic.x + box[0] * pic.w / 1280.0f;
+    rect[1] = pic.y + box[1] * pic.h / 720.0f;
+    rect[2] = pic.x + box[2] * pic.w / 1280.0f;
+    rect[3] = pic.y + box[3] * pic.h / 720.0f;
+    return true;
+}
+
+Room available_room(const Picture &pic, float display_w, float display_h) {
+    const float margin = BAR_MARGIN * pic.h;
+    Room room{pic.x + pic.w - margin, pic.x, pic.y};
+    float rect[4];
+
+    // Keep the right edge left of the target camera when it occupies the upper-right corner.
+    if (part_box(HP_TARGET, pic, display_w, display_h, rect) &&
+        rect[1] < pic.y + 0.34f * pic.h && rect[0] > pic.x + 0.5f * pic.w)
+        room.right = std::min(room.right, rect[0] - margin);
+
+    // Start after the hunter's own HP/stamina bars, or put monster bars below them.
+    if (part_box(HP_BARS, pic, display_w, display_h, rect) &&
+        rect[1] < pic.y + 0.34f * pic.h) {
+        room.left = rect[2];
+        room.under = rect[3];
+    }
+    return room;
+}
+
 void draw_emblem(ImDrawList *draw, float cx, float cy, float radius, float opacity) {
     const ImU32 dark = with_alpha(IM_COL32(5, 35, 48, 255), opacity);
     const ImU32 rim = with_alpha(IM_COL32(220, 185, 107, 255), opacity);
@@ -53,7 +101,7 @@ void draw_emblem(ImDrawList *draw, float cx, float cy, float radius, float opaci
     draw->AddCircleFilled(ImVec2(cx, cy), radius, dark, 32);
     draw->AddCircle(ImVec2(cx, cy), radius, rim, 32, std::max(1.0f, radius * 0.08f));
     draw->AddCircle(ImVec2(cx, cy), radius * 0.78f, inner, 32, std::max(1.0f, radius * 0.06f));
-    // Three tapered claw marks stand in for Wilds' monster portrait badge without inventing a GU monster icon.
+    // Three tapered claw marks stand in for Wilds' monster portrait badge.
     const float s = radius * 0.46f;
     draw->AddLine(ImVec2(cx - s, cy + s * 0.62f), ImVec2(cx - s * 0.18f, cy - s * 0.65f), mark,
                   std::max(1.5f, radius * 0.11f));
@@ -63,10 +111,8 @@ void draw_emblem(ImDrawList *draw, float cx, float cy, float radius, float opaci
                   std::max(1.2f, radius * 0.08f));
 }
 
-void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float y, float panel_h, bool compact) {
-    const float panel_w = pic.w * 0.80f;
-    const float panel_x = pic.x + (pic.w - panel_w) * 0.5f;
-    const float panel_y = y;
+void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic,
+                float panel_x, float panel_y, float panel_w, float panel_h) {
     const float opacity = bar.here ? 1.0f : 0.58f;
     const float radius = std::max(2.0f, panel_h * 0.045f);
     const ImVec2 p0(panel_x, panel_y), p1(panel_x + panel_w, panel_y + panel_h);
@@ -80,7 +126,7 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
     draw->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
                   with_alpha(IM_COL32(74, 174, 164, 110), opacity), radius * 0.8f, 0, 1.0f);
 
-    // Fine teal grain and restrained corner accents reproduce the mod's textured panel feel.
+    // Fine teal grain and a restrained upper rule reproduce the Wilds panel's textured feel.
     draw->PushClipRect(p0, p1, true);
     const float hatch_step = std::max(12.0f, panel_h * 0.23f);
     for (float sx = panel_x - panel_h; sx < panel_x + panel_w; sx += hatch_step) {
@@ -93,29 +139,30 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
     draw->PopClipRect();
 
     const float emblem_cx = panel_x + panel_w * 0.095f;
-    const float emblem_cy = panel_y + panel_h * (compact ? 0.50f : 0.49f);
-    draw_emblem(draw, emblem_cx, emblem_cy, panel_h * (compact ? 0.30f : 0.31f), opacity);
+    const float emblem_cy = panel_y + panel_h * 0.49f;
+    draw_emblem(draw, emblem_cx, emblem_cy, panel_h * 0.31f, opacity);
 
-    const float name_size = std::max(7.0f, panel_h * (compact ? 0.235f : 0.205f));
+    ImFont *font = ImGui::GetFont();
+    const float name_size = std::max(7.0f, panel_h * 0.205f);
     const float name_x = panel_x + panel_w * 0.19f;
-    const float name_y = panel_y + panel_h * (compact ? 0.10f : 0.12f);
+    const float name_y = panel_y + panel_h * 0.12f;
     char fitted[64];
     const float name_room = panel_w * 0.56f;
-    fit_name(ImGui::GetFont(), name_size, bar.name[0] ? bar.name : "Monster", name_room, fitted, sizeof fitted);
-    draw->AddText(ImGui::GetFont(), name_size, ImVec2(name_x + 1.0f, name_y + 1.5f),
+    fit_name(font, name_size, bar.name[0] ? bar.name : "Monster", name_room, fitted, sizeof fitted);
+    draw->AddText(font, name_size, ImVec2(name_x + 1.0f, name_y + 1.5f),
                   with_alpha(IM_COL32(0, 13, 20, 220), opacity), fitted);
-    draw->AddText(ImGui::GetFont(), name_size, ImVec2(name_x, name_y),
+    draw->AddText(font, name_size, ImVec2(name_x, name_y),
                   with_alpha(IM_COL32(250, 246, 236, 255), opacity), fitted);
 
     const float gauge_x = panel_x + panel_w * 0.19f;
     const float gauge_w = panel_w * 0.49f;
-    const float gauge_y = panel_y + panel_h * (compact ? 0.66f : 0.62f);
-    const float gauge_h = std::max(2.0f, panel_h * (compact ? 0.075f : 0.065f));
+    const float gauge_y = panel_y + panel_h * 0.62f;
+    const float gauge_h = std::max(2.0f, panel_h * 0.065f);
     const float fill = bar.max > 0 ? std::clamp((float)bar.hp / (float)bar.max, 0.0f, 1.0f) : 0.0f;
     const float fill_w = gauge_w * fill;
     const ImVec2 track0(gauge_x, gauge_y), track1(gauge_x + gauge_w, gauge_y + gauge_h);
 
-    // The dark recess and soft pink bloom sit below the bright, fine Wilds-style health ribbon.
+    // Dark recess and pink bloom under the bright, fine Wilds-style health ribbon.
     draw->AddRectFilled(ImVec2(track0.x - gauge_h * 1.8f, track0.y - gauge_h * 1.7f),
                         ImVec2(track1.x + gauge_h * 1.8f, track1.y + gauge_h * 1.7f),
                         with_alpha(IM_COL32(0, 13, 20, 132), opacity), gauge_h * 1.3f);
@@ -137,9 +184,9 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
                       with_alpha(IM_COL32(255, 246, 255, 210), opacity), std::max(1.0f, gauge_h * 0.20f));
     }
 
-    // Slim moving endpoint and small arrow/leaf ornaments at each end of the gauge.
+    // Moving endpoint and the small arrow/leaf ornaments.
     const float marker_x = gauge_x + fill_w;
-    const float marker_h = panel_h * (compact ? 0.30f : 0.34f);
+    const float marker_h = panel_h * 0.34f;
     draw->AddLine(ImVec2(marker_x, gauge_y - marker_h * 0.5f),
                   ImVec2(marker_x, gauge_y + gauge_h + marker_h * 0.5f),
                   with_alpha(IM_COL32(255, 106, 219, 255), opacity), std::max(1.5f, gauge_h * 0.45f));
@@ -167,39 +214,64 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
     char percent[24], raw[40];
     std::snprintf(percent, sizeof percent, "%.2f%%", fill * 100.0f);
     std::snprintf(raw, sizeof raw, "%d / %d", bar.hp, bar.max);
-    const float value_size = std::max(7.0f, panel_h * (compact ? 0.205f : 0.225f));
-    const float value_x = panel_x + panel_w * 0.82f;
-    const float value_y = panel_y + panel_h * (compact ? 0.18f : 0.69f);
-    const ImVec2 percent_size = ImGui::GetFont()->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
-    const ImVec2 percent_at(value_x + panel_w * 0.15f - percent_size.x, value_y);
-    draw->AddText(ImGui::GetFont(), value_size, ImVec2(percent_at.x + 1.0f, percent_at.y + 1.5f),
+    const float value_size = std::max(7.0f, panel_h * 0.225f);
+    const float value_right = panel_x + panel_w * 0.97f;
+    const float value_y = panel_y + panel_h * 0.17f;
+    const ImVec2 percent_size = font->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
+    const ImVec2 percent_at(value_right - percent_size.x, value_y);
+    draw->AddText(font, value_size, ImVec2(percent_at.x + 1.0f, percent_at.y + 1.5f),
                   with_alpha(IM_COL32(0, 13, 20, 225), opacity), percent);
-    draw->AddText(ImGui::GetFont(), value_size, percent_at,
+    draw->AddText(font, value_size, percent_at,
                   with_alpha(IM_COL32(255, 247, 241, 255), opacity), percent);
 
-    const float raw_size = std::max(6.0f, panel_h * (compact ? 0.135f : 0.10f));
-    const ImVec2 raw_extent = ImGui::GetFont()->CalcTextSizeA(raw_size, FLT_MAX, 0.0f, raw);
-    const float raw_y = panel_y + panel_h * (compact ? 0.53f : 0.88f);
-    const ImVec2 raw_at(value_x + panel_w * 0.15f - raw_extent.x, raw_y);
-    draw->AddText(ImGui::GetFont(), raw_size, ImVec2(raw_at.x + 1.0f, raw_at.y + 1.0f),
+    const float raw_size = std::max(6.0f, panel_h * 0.105f);
+    const ImVec2 raw_extent = font->CalcTextSizeA(raw_size, FLT_MAX, 0.0f, raw);
+    const ImVec2 raw_at(value_right - raw_extent.x, panel_y + panel_h * 0.72f);
+    draw->AddText(font, raw_size, ImVec2(raw_at.x + 1.0f, raw_at.y + 1.0f),
                   with_alpha(IM_COL32(0, 13, 20, 220), opacity), raw);
-    draw->AddText(ImGui::GetFont(), raw_size, raw_at,
+    draw->AddText(font, raw_size, raw_at,
                   with_alpha(IM_COL32(190, 226, 215, 255), opacity), raw);
+
+    (void)pic;
 }
+
 } // namespace
 
 extern "C" void huntbars_draw(float display_w, float display_h) {
     if (display_w <= 0.0f || display_h <= 0.0f) return;
+
     HuntBarsView view{};
     if (!huntbars_view(&view) || view.nbar <= 0) return;
+
     const Picture pic = picture(display_w, display_h);
     if (pic.w <= 0.0f || pic.h <= 0.0f) return;
 
-    const bool compact = view.nbar > 1;
-    const float panel_h = pic.h * (compact ? 0.078f : 0.19f);
-    const float gap = pic.h * (compact ? 0.012f : 0.0f);
-    const float first_y = pic.y + pic.h * 0.065f;
+    const Room room = available_room(pic, display_w, display_h);
+    const float margin = BAR_MARGIN * pic.h;
+    const float natural_w = BAR_LENGTH * pic.h;
+    const float panel_h = std::max(7.0f, BAR_HEIGHT * pic.h);
+    const float gap = std::max(2.0f, BAR_GAP * pic.h);
+    const float block_h = view.nbar * panel_h + (view.nbar - 1) * gap;
+
+    float panel_w = std::min(natural_w, room.right - std::max(room.left + margin, pic.x + margin));
+    float y = pic.y + margin;
+
+    // If the space beside the hunter's HP bar is too narrow, use a full-width row below it.
+    if (panel_w < BAR_MIN_ROOM * pic.h) {
+        panel_w = std::min(natural_w, pic.w - margin * 2.0f);
+        y = std::max(y, room.under + margin);
+    }
+    panel_w = std::max(1.0f, panel_w);
+    float x = std::clamp(room.right - panel_w, pic.x + margin, pic.x + pic.w - panel_w - margin);
+
+    // Do not cover the optional FPS plate when it is at the top of the screen.
+    float fps[4];
+    if (perfstats_rect(fps) && fps[0] < x + panel_w && fps[2] > x &&
+        fps[1] < pic.y + pic.h * 0.20f && fps[3] > y)
+        y = fps[3] + margin * 0.5f;
+
+    y = std::clamp(y, pic.y + margin, std::max(pic.y + margin, pic.y + pic.h - block_h - margin));
     ImDrawList *draw = ImGui::GetBackgroundDrawList();
-    for (int i = 0; i < view.nbar && i < HUNT_BARS; i++)
-        draw_panel(draw, view.bar[i], pic, first_y + i * (panel_h + gap), panel_h, compact);
+    for (int i = 0; i < view.nbar && i < HUNT_BARS; ++i)
+        draw_panel(draw, view.bar[i], pic, x, y + i * (panel_h + gap), panel_w, panel_h);
 }
