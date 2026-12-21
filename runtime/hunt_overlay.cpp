@@ -130,7 +130,7 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
 
     if (custom_x >= 0.0f && custom_y >= 0.0f) {
         out.panel_w = natural_w;
-        // The draggable rectangle includes the name, which begins 8% left of the bar.
+        // The draggable rectangle includes the name, which begins 28 native units left of the fill.
         out.x = pic.x + std::clamp(custom_x, 0.0f, 1.0f) * pic.w - out.panel_w * (1.0f - BAR_LABEL_LEFT) * 0.5f;
         out.y = pic.y + std::clamp(custom_y, 0.0f, 1.0f) * pic.h - out.block_h * 0.5f;
     } else {
