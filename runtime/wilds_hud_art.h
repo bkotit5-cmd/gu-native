@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 namespace wilds_hud_art {
-constexpr int TEXTURE_W=256, TEXTURE_H=68, PANEL_H=43, GAUGE_W=70, GAUGE_H=22, GAUGE_Y=46;
+constexpr int TEXTURE_W=256, TEXTURE_H=68, PANEL_W=256, PANEL_H=43, GAUGE_W=70, GAUGE_H=22, GAUGE_Y=46;
 constexpr std::uint8_t PANEL_PALETTE[16][3]={
 {0,101,100},{0,97,96},{0,94,93},{0,93,89},{0,92,90},{0,91,87},{0,90,89},{0,88,89},{0,89,86},{0,88,86},{0,86,87},{0,86,84},{0,84,84},{0,81,82},{0,79,80},{0,68,69},
 };
