@@ -169,7 +169,7 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
     std::snprintf(raw, sizeof raw, "%d / %d", bar.hp, bar.max);
     const float value_size = std::max(7.0f, panel_h * (compact ? 0.205f : 0.225f));
     const float value_x = panel_x + panel_w * 0.82f;
-    const float value_y = panel_y + panel_h * (compact ? 0.18f : 0.58f);
+    const float value_y = panel_y + panel_h * (compact ? 0.18f : 0.69f);
     const ImVec2 percent_size = ImGui::GetFont()->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
     const ImVec2 percent_at(value_x + panel_w * 0.15f - percent_size.x, value_y);
     draw->AddText(ImGui::GetFont(), value_size, ImVec2(percent_at.x + 1.0f, percent_at.y + 1.5f),
@@ -177,9 +177,9 @@ void draw_panel(ImDrawList *draw, const HuntBar &bar, const Picture &pic, float 
     draw->AddText(ImGui::GetFont(), value_size, percent_at,
                   with_alpha(IM_COL32(255, 247, 241, 255), opacity), percent);
 
-    const float raw_size = std::max(6.0f, panel_h * (compact ? 0.135f : 0.15f));
+    const float raw_size = std::max(6.0f, panel_h * (compact ? 0.135f : 0.10f));
     const ImVec2 raw_extent = ImGui::GetFont()->CalcTextSizeA(raw_size, FLT_MAX, 0.0f, raw);
-    const float raw_y = panel_y + panel_h * (compact ? 0.53f : 0.78f);
+    const float raw_y = panel_y + panel_h * (compact ? 0.53f : 0.88f);
     const ImVec2 raw_at(value_x + panel_w * 0.15f - raw_extent.x, raw_y);
     draw->AddText(ImGui::GetFont(), raw_size, ImVec2(raw_at.x + 1.0f, raw_at.y + 1.0f),
                   with_alpha(IM_COL32(0, 13, 20, 220), opacity), raw);
