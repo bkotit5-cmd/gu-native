@@ -20,7 +20,7 @@ namespace {
 constexpr float CANVAS_H = 720.0f;
 constexpr float BAR_LENGTH = 525.0f / CANVAS_H;
 constexpr float BAR_BODY_H = 27.0f / CANVAS_H;
-constexpr float BAR_GROUP_H = 79.0f / CANVAS_H; // name at -52, gauge from 0 to 27
+constexpr float BAR_GROUP_H = 91.0f / CANVAS_H; // name at -52; value anchor at +39; gauge is 0..27
 constexpr float BAR_LABEL_LEFT = 0.08f;         // WildsHUD.lua: monster_name_x = 8
 constexpr float BAR_VALUE_RIGHT = 0.925f;       // WildsHUD.lua: monster_hp_value_x = 80.8
 constexpr float BAR_GAP = 0.018f;
@@ -171,7 +171,7 @@ void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar,
     const float opacity = bar.here ? 1.0f : 0.62f;
     const float w = layout.panel_w;
     const float h = layout.body_h;
-    const float base_y = group_y + (52.0f / 79.0f) * layout.group_h;
+    const float base_y = group_y + (52.0f / 91.0f) * layout.group_h;
     const float back_x = panel_x - w * (7.0f / 525.0f);
     const float back_w = w * (538.0f / 525.0f);
     const float radius = std::max(1.0f, h * 0.13f);
@@ -209,11 +209,11 @@ void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar,
 
     // WildsHUD.lua's default HP value is Percent, placed inside the right end of the gauge.
     char percent[24];
-    std::snprintf(percent, sizeof percent, "%.2f%%", hp * 100.0f);
+    std::snprintf(percent, sizeof percent, "%.2f %%", hp * 100.0f);
     const float value_size = std::max(6.0f, (16.0f / CANVAS_H) * layout.pic.h);
     const ImVec2 extent = font->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
     const ImVec2 at(panel_x + w * BAR_VALUE_RIGHT - extent.x,
-                    base_y + h * 0.29f);
+                    group_y + layout.group_h - value_size);
     draw_text_shadow(draw, font, value_size, at, IM_COL32(255, 250, 255, 255), opacity, percent);
 }
 
