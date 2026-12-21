@@ -234,6 +234,7 @@ typedef struct {
     int part_sync;            // [Multiplayer] PartSync: immediate large-monster part-break synchronization
     int mod_logging;          // [Application] ModLogging: include detailed mod, Forge and guest/plugin diagnostics in log.txt
     int ldn_direct;            // [Multiplayer] Direct: peer-to-peer hole punching for internet hubs
+    int monster_bars;           // [Advanced] MonsterHealthBars: show large monsters' current HP in the HUD
 } Config;
 enum { END_WAIT_ZL_ZR, END_WAIT_L_R, END_WAIT_OFF };
 #define END_WAIT_HOLD_MIN 0.5f
@@ -299,6 +300,7 @@ enum { FSR_NATIVE, FSR_QUALITY, FSR_BALANCED, FSR_PERFORMANCE, FSR_ULTRA_PERFORM
 extern Config g_config;
 int config_live_performance_monitor(void); // [Application] PerformanceMonitor: low-overhead periodic performance sampling
 int config_live_mod_logging(void);         // [Application] ModLogging: include detailed mod, Forge and guest/plugin log lines
+int config_live_monster_bars(void);        // [Advanced] MonsterHealthBars: live monster HUD bars
 extern uint32_t g_render_size[2];  // read by the game code (tools/gen.py PATCHES: its docked render size)
 extern float g_render_aspect;      // the picture's shape, 16:10 or wider: the 3D cameras' aspect (tools/gen.py PATCHES)
 extern float g_fov_scale;          // boot diagnostic value; camera_fovy reads config_live_fov()

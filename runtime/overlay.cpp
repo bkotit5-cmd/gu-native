@@ -40,6 +40,7 @@ static void ImGui_ImplVulkan_UpdateTexture(ImTextureData *) {}
 #include "menu_confirm.h"
 #include "overlay.h"
 #include "perfstats.h"
+#include "hunt_bars.h"
 #include "platform.h"
 #include "hle/chat.h"
 #include "settings_locale.h"
@@ -936,6 +937,7 @@ void overlay_frame(void *cpu) {
     // (once a frame on the game's update thread: with [Application] PauseInBackground the game stops here while the app
     // is in the background, its clock held: runtime/hle/vi.c)
     vi_pause_game();
+    huntbars_frame();  // (large-monster HP snapshot, after the game update)
     frame_once(cpu);
 #ifdef __ANDROID__
     // (the settings menu open, playing alone: the game waits here, as on the console's HOME menu - gu-native #94. The menu
@@ -1002,7 +1004,7 @@ static void frame_once(void *cpu) {
     bool thermal_history = perfstats_history_active();  // Android: collect session history without requiring the FPS plate
     if (stats || thermal_history) perfstats_tick();
     bool fading = settings_panel_fading();  // (the settings menu closed a moment ago: fading out, taking no input)
-    if (!open && !free_render && !notice && !plate && !chat && !chat_over && !touch && !stats && !credits && !fading) {  // (nothing to draw)
+    if (!open && !free_render && !notice && !plate && !chat && !chat_over && !touch && !stats && !credits && !fading && !huntbars_any()) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);
         if (g_snap.Valid) snap_clear(), g_snap_seq++;
         apply_input(io);  // (keep the queue short)
@@ -1020,7 +1022,7 @@ static void frame_once(void *cpu) {
     // was built, on this game thread. The Moto g06 at quest 101's camp, Low-end 40 %, 60 FPS, the plate on: 0 of ~3,470
     // frames a minute drawn again, now ~3,300; the overlay's share of this thread 3.8 % -> 0.3 % (about 0.4 ms a frame);
     // =2 compared 6,659 such frames, none differed. MHGU_PERF_STATS_REUSE=0: frames with the plate built, as before
-    bool alone = touch && !open && !free_render && !notice && !plate && !chat && !chat_over && !credits && !fading && !g_modal_open &&
+    bool alone = touch && !open && !free_render && !notice && !plate && !chat && !chat_over && !huntbars_any() && !credits && !fading && !g_modal_open &&
                  !g_settings_open && !g_forge_open && !settings_panel_confirming();
     bool same = g_perf_overlay_reuse && alone && g_reuse_last && g_snap.Valid && w == g_reuse_w && h == g_reuse_h &&
                 now - g_reuse_built_ns < 1000000000ull && (!stats || (g_perf_stats_reuse && perfstats_same((float)w, (float)h))) &&
@@ -1156,6 +1158,7 @@ static void frame_once(void *cpu) {
     if (plate && !g_modal_open && !g_settings_open) draw_plate(plate_title, plate_text, plate_alpha, scale);
     if (chat && !g_modal_open) draw_chat(line, now, scale);
     if (stats) perfstats_draw((float)w, (float)h);  // (under the touch controls, on the same background list)
+    huntbars_draw((float)w, (float)h);  // (monster HP bars, above the background and below touch controls)
     if (touch) touch_draw((float)w, (float)h);
     if (chat_over) chat_port_draw((float)w, (float)h);  // (over them: the chat button, the last lines)
     ImGui::Render();

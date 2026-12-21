@@ -72,10 +72,10 @@ _Static_assert(BIND_COMBO15 - BIND_COMBO1 + 1 == TOUCH_COMBOS, "a keybind for ea
 // smoothing of a drag's turn and no camera shake; PartSync is enabled separately below, its log off)
 Config g_config = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, 
                    .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1, .compat_mode = 0,
-                   .ldn_direct = 1};
+                   .ldn_direct = 1, .monster_bars = 0};
 Config config_defaults(void) { Config c = {CONFIG_DEFAULT_VALUES, .jit = 1, .lag_compensation = 1, .part_sync = 1, .end_wait_hold = 1.0f, 
                                             .fsr1_sharpness = 0.8f, .full_textures = 0, .bcn_gpu_decode = 1, .fix_walk_cycle = 1,
-                                            .compat_mode = 0, .ldn_direct = 1}; return c; }
+                                            .compat_mode = 0, .ldn_direct = 1, .monster_bars = 0}; return c; }
 uint32_t g_render_size[2] = {1920, 1080};
 float g_render_aspect = 16.0f / 9.0f;
 float g_fov_scale = 1.0f;
@@ -770,6 +770,11 @@ static const char DEFAULT_INI[] =
     "EndWait = ZL+ZR\n"
     "EndWaitHold = 1.0\n"
     "\n"
+    "[Advanced]\n"
+    "; Show each living large monster's current health in a bar during quests.\n"
+    "; Default: Off\n"
+    "MonsterHealthBars = Off\n"
+    "\n"
     "[Discord]\n"
     "; Show what you're doing in the game on your Discord profile (Discord must be running on this computer):\n"
     "; where you are, the quest's monsters and how many hunters are with you\n"
@@ -1190,6 +1195,7 @@ const ConfigSetting g_settings[] = {
     ON_OFF("Comforts", "RewardsNoTimeLimit", rewards_no_limit, false),
     {"Comforts", "EndWait", SET_CHOICE, F(end_wait), 0, 0, 0, "ZL+ZR|zlzr,L+R|lr,Off|none", NULL, false, ERR_MISC},
     {"Comforts", "EndWaitHold", SET_FLOAT, F(end_wait_hold), 0, END_WAIT_HOLD_MIN, END_WAIT_HOLD_MAX, NULL, NULL, false, ERR_MISC},
+    ON_OFF("Advanced", "MonsterHealthBars", monster_bars, false),
     {"Audio", "Volume", SET_INT, F(volume), 0, 0, 100, NULL, NULL, false, ERR_MISC},
     ON_OFF("Audio", "MuteInBackground", mute_in_background, false),
     ON_OFF("Audio", "Reverb", reverb, false),
@@ -2011,3 +2017,4 @@ void config_load(void) {
     LOG("[config] Village quests at the Hub counter: %s (their HP x%.2f first)\n", g_config.village_in_hub ? "on" : "off",
         hp->village);
 }
+int config_live_monster_bars(void) { return g_config.monster_bars; }

@@ -1019,6 +1019,7 @@ bool equal(const Config &a, const Config &b) {
     SAME(rewards_no_limit);
     SAME(end_wait);
     SAME(end_wait_hold);  // (Graphics & Audio > Advanced)
+    SAME(monster_bars);
     SAME(detailed_log);
     SAME(performance_monitor);
     SAME(village_in_hub);
@@ -4816,6 +4817,13 @@ void rows_graphics_advanced_100(std::vector<Row> &r) {
 }
 void reset_graphics_advanced_100() { s.draft.rewards_no_limit = config_defaults().rewards_no_limit; }
 MENU_ENTRY("graphics/advanced", 100, rows_graphics_advanced_100, reset_graphics_advanced_100);
+
+void rows_graphics_advanced_130(std::vector<Row> &r) {
+    add_bool(r, "monster.health.bars", tr("Monster health bars"), &s.draft.monster_bars, ini("MonsterHealthBars"));
+    r.back().help = tr("During a quest, show the name and current health of each living large monster in a bar at the top of the game picture.");
+}
+void reset_graphics_advanced_130() { s.draft.monster_bars = config_defaults().monster_bars; }
+MENU_ENTRY("graphics/advanced", 130, rows_graphics_advanced_130, reset_graphics_advanced_130);
 
 // ---- Former Gameplay-page settings (now Graphics & Audio > Advanced)
 void rows_gameplay_40(std::vector<Row> &r) {

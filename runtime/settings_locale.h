@@ -57,6 +57,8 @@ static inline const char *settings_text(int language, const char *english) {
         {"Colour values must be -100 to 100 (Hue -180 to 180).", "Los valores de color van de -100 a 100 (el tono, de -180 a 180)."},
         {"Screen and HUD", "Pantalla y HUD"},
         {"Advanced", "Avanzado"},
+        {"Monster health bars", "Barras de vida de los monstruos"},
+        {"During a quest, show the name and current health of each living large monster in a bar at the top of the game picture.", "Durante una misión, muestra el nombre y la vida actual de cada monstruo grande vivo en una barra en la parte superior de la imagen del juego."},
         {"Monster health", "Vida de los monstruos"},
         {"Comforts", "Comodidades"},
         {"Friends", "Amigos"},
