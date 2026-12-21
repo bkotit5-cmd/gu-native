@@ -241,10 +241,10 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
         out.panel_w = std::min(natural_w, right_limit - left_limit);
         out.y = pic.y + margin;
         if (out.panel_w < BAR_MIN_ROOM * pic.h * scale) {
-            // Khorne's fallback: keep full length and move below the hunter's HP area.
-            out.panel_w = natural_w;
+            // Khorne's fallback: move below the hunter's HP area, still respecting the target-camera edge.
+            out.panel_w = std::max(1.0f, std::min(natural_w, right_limit - min_x));
             out.y = std::max(out.y, room.under + margin);
-            out.x = std::clamp(right_limit - out.panel_w, min_x, std::max(min_x, max_x));
+            out.x = std::max(min_x, right_limit - out.panel_w);
         } else {
             out.panel_w = std::max(1.0f, out.panel_w);
             out.x = right_limit - out.panel_w;
