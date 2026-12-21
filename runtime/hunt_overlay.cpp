@@ -7,7 +7,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
+#include <vector>
 
+#include <SDL3/SDL.h>
+
+#include "imgui_internal.h"
 #include "config.h"
 #include "hud_parts.h"
 #include "hunt_bars.h"
@@ -16,11 +21,98 @@
 #include "touch.h"
 
 namespace {
+const char kBarTrackPng[] =
+#include "hunt_overlay_assets/bar_track.inc"
+const char kBarFillPng[] =
+#include "hunt_overlay_assets/bar_fill.inc"
+const char kBarTrailPng[] =
+#include "hunt_overlay_assets/bar_trail.inc"
+const char kBarTipPng[] =
+#include "hunt_overlay_assets/bar_tip.inc"
+const char kBarCapLeftPng[] =
+#include "hunt_overlay_assets/cap_left.inc"
+const char kBarCapRightPng[] =
+#include "hunt_overlay_assets/cap_right.inc"
+
+struct BarTextures {
+    ImTextureData *track = nullptr;
+    ImTextureData *fill = nullptr;
+    ImTextureData *trail = nullptr;
+    ImTextureData *tip = nullptr;
+    ImTextureData *cap_left = nullptr;
+    ImTextureData *cap_right = nullptr;
+    bool initialized = false;
+};
+BarTextures g_bar_textures;
+
+bool decode_base64(const char *encoded, std::vector<uint8_t> &bytes) {
+    static constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (!encoded) return false;
+    uint32_t accumulator = 0;
+    int bits = -8;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(encoded); *p; ++p) {
+        if (*p == '=') break;
+        const char *found = std::strchr(alphabet, (int)*p);
+        if (!found) continue;
+        accumulator = (accumulator << 6) | (uint32_t)(found - alphabet);
+        bits += 6;
+        if (bits >= 0) {
+            bytes.push_back((uint8_t)((accumulator >> bits) & 0xffu));
+            bits -= 8;
+        }
+    }
+    return !bytes.empty();
+}
+
+ImTextureData *load_embedded_png(const char *encoded) {
+    std::vector<uint8_t> bytes;
+    if (!decode_base64(encoded, bytes)) return nullptr;
+    SDL_IOStream *io = SDL_IOFromConstMem(bytes.data(), bytes.size());
+    if (!io) return nullptr;
+    SDL_Surface *source = SDL_LoadSurface_IO(io, true);
+    if (!source) return nullptr;
+    SDL_Surface *rgba = SDL_ConvertSurface(source, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(source);
+    if (!rgba) return nullptr;
+
+    ImTextureData *texture = IM_NEW(ImTextureData)();
+    texture->Create(ImTextureFormat_RGBA32, rgba->w, rgba->h);
+    texture->UseColors = true;
+    for (int y = 0; y < rgba->h; ++y) {
+        std::memcpy(texture->Pixels + (size_t)y * (size_t)rgba->w * 4u,
+                    (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+                    (size_t)rgba->w * 4u);
+    }
+    SDL_DestroySurface(rgba);
+    ImGui::RegisterUserTexture(texture);
+    return texture;
+}
+
+void ensure_bar_textures() {
+    if (g_bar_textures.initialized) return;
+    g_bar_textures.initialized = true;
+    // The six authored PNG layers from the user's ZIP. preview.png is not loaded.
+    g_bar_textures.track = load_embedded_png(kBarTrackPng);
+    g_bar_textures.fill = load_embedded_png(kBarFillPng);
+    g_bar_textures.trail = load_embedded_png(kBarTrailPng);
+    g_bar_textures.tip = load_embedded_png(kBarTipPng);
+    g_bar_textures.cap_left = load_embedded_png(kBarCapLeftPng);
+    g_bar_textures.cap_right = load_embedded_png(kBarCapRightPng);
+}
+
+void add_bar_image(ImDrawList *draw, ImTextureData *texture, ImVec2 p0, ImVec2 p1,
+                   float opacity, ImVec2 uv0 = ImVec2(0, 0), ImVec2 uv1 = ImVec2(1, 1)) {
+    if (!texture || p1.x <= p0.x || p1.y <= p0.y) return;
+    draw->AddImage(texture->GetTexRef(), p0, p1, uv0, uv1,
+                   with_alpha(IM_COL32(255, 255, 255, 255), opacity));
+}
+
 constexpr float CANVAS_H = 720.0f;
 // Original Khorne proportions: 46% of the picture height long, 3% tall.
 constexpr float BAR_LENGTH = 0.46f;
 constexpr float BAR_BODY_H = 0.03f;
-constexpr float BAR_LABEL_LEFT = 28.0f / 525.0f;
+constexpr float BAR_CAP_ANCHOR = 39.0f / 1050.0f; // cap PNG diamond centre from its left edge
 constexpr float BAR_GAP = 0.30f;       // of the original plate height
 constexpr float BAR_MARGIN = 0.02f;    // of the picture height
 constexpr float BAR_MIN_ROOM = 0.32f;  // Khorne's shortest width before moving below hunter HP
@@ -123,7 +215,8 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
 
     const float margin = BAR_MARGIN * pic.h;
     const float natural_w = std::min(BAR_LENGTH * pic.h * scale, std::max(1.0f, pic.w - margin * 2.0f));
-    // Khorne's plate height and typography, with the Claude layout's name-above / percent-below arrangement.
+    const float cap_extra = natural_w * BAR_CAP_ANCHOR;
+    out.panel_w = natural_w;
     out.body_h = std::max(5.0f, BAR_BODY_H * pic.h * scale);
     const float label_h = std::max(6.0f, BAR_TEXT_SIZE * out.body_h);
     const float label_gap = std::max(2.0f, BAR_LABEL_GAP * out.body_h);
@@ -132,40 +225,36 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
     count = std::clamp(count, 1, HUNT_BARS);
     out.block_h = count * out.group_h + (count - 1) * out.gap;
 
+    const float min_x = pic.x + margin + cap_extra;
+    const float max_x = pic.x + pic.w - margin - cap_extra - out.panel_w;
     if (custom_x >= 0.0f && custom_y >= 0.0f) {
-        out.panel_w = natural_w;
-        // The draggable rectangle includes the name, which begins 28 native units left of the fill.
-        out.x = pic.x + std::clamp(custom_x, 0.0f, 1.0f) * pic.w - out.panel_w * (1.0f - BAR_LABEL_LEFT) * 0.5f;
+        // Move HUD stores the visual centre; the cap PNGs extend equally at both ends.
+        out.x = pic.x + std::clamp(custom_x, 0.0f, 1.0f) * pic.w - out.panel_w * 0.5f;
+        out.x = std::clamp(out.x, min_x, std::max(min_x, max_x));
         out.y = pic.y + std::clamp(custom_y, 0.0f, 1.0f) * pic.h - out.block_h * 0.5f;
     } else {
         const Room room = available_room(pic, display_w, display_h);
-        const float label_overhang = natural_w * BAR_LABEL_LEFT;
-        const float minimum_left = std::max(room.left + margin, pic.x + margin) + label_overhang;
-        out.panel_w = std::min(natural_w, room.right - minimum_left);
+        const float left_limit = std::max(room.left + margin, pic.x + margin) + cap_extra;
+        const float right_limit = room.right - margin - cap_extra;
+        out.panel_w = std::min(natural_w, right_limit - left_limit);
         out.y = pic.y + margin;
         if (out.panel_w < BAR_MIN_ROOM * pic.h * scale) {
+            // Khorne's fallback: keep full length and move below the hunter's HP area.
             out.panel_w = natural_w;
             out.y = std::max(out.y, room.under + margin);
+            out.x = std::clamp(right_limit - out.panel_w, min_x, std::max(min_x, max_x));
+        } else {
+            out.panel_w = std::max(1.0f, out.panel_w);
+            out.x = right_limit - out.panel_w;
         }
-        out.panel_w = std::max(1.0f, out.panel_w);
-        out.x = std::clamp(room.right - out.panel_w,
-                           pic.x + margin + out.panel_w * BAR_LABEL_LEFT,
-                           std::max(pic.x + margin + out.panel_w * BAR_LABEL_LEFT,
-                                    pic.x + pic.w - out.panel_w - margin));
         float fps[4];
-        const float left = out.x - out.panel_w * BAR_LABEL_LEFT;
-        if (perfstats_rect(fps) && fps[0] < out.x + out.panel_w && fps[2] > left &&
+        const float left = out.x - out.panel_w * BAR_CAP_ANCHOR;
+        const float right = out.x + out.panel_w + out.panel_w * BAR_CAP_ANCHOR;
+        if (perfstats_rect(fps) && fps[0] < right && fps[2] > left &&
             fps[1] < pic.y + pic.h * 0.20f && fps[3] > out.y)
             out.y = fps[3] + margin * 0.5f;
     }
 
-    const float left = out.x - out.panel_w * BAR_LABEL_LEFT;
-    const float right = out.x + out.panel_w;
-    const float max_left = pic.x + margin;
-    const float max_right = pic.x + pic.w - margin;
-    if (right - left <= max_right - max_left)
-        out.x = std::clamp(out.x, max_left + out.panel_w * BAR_LABEL_LEFT,
-                          max_left + (max_right - max_left) - out.panel_w * (1.0f - BAR_LABEL_LEFT));
     out.y = std::clamp(out.y, pic.y + margin,
                        std::max(pic.y + margin, pic.y + pic.h - out.block_h - margin));
     return out;
@@ -191,76 +280,51 @@ float trail_value(int slot, const HuntBar &bar, float hp) {
 }
 
 // Garis horizontal membulat; tebal diukur dari titik tengah cy.
-void draw_strip(ImDrawList *draw, float x0, float x1, float cy, float thick, ImU32 color, float opacity) {
-    if (x1 - x0 < 0.5f) return;
-    draw->AddRectFilled(ImVec2(x0, cy - thick * 0.5f), ImVec2(x1, cy + thick * 0.5f),
-                        with_alpha(color, opacity), thick * 0.5f);
-}
-
-void draw_diamond(ImDrawList *draw, float x, float cy, float half_w, float half_h, ImU32 color, float opacity) {
-    draw->AddQuadFilled(ImVec2(x, cy - half_h), ImVec2(x + half_w, cy), ImVec2(x, cy + half_h),
-                        ImVec2(x - half_w, cy), with_alpha(color, opacity));
-}
-
-// Hiasan ujung; dir = -1 untuk kiri, +1 untuk kanan (x = tepi bar).
-void draw_cap(ImDrawList *draw, float x, float cy, float u, float dir, float opacity) {
-    const ImU32 color = with_alpha(IM_COL32(226, 220, 190, 235), opacity);
-    const float t = std::max(1.0f, 1.5f * u);
-    const auto at = [&](float dx, float dy) { return ImVec2(x + dir * dx * u, cy + dy * u); };
-    draw->AddQuad(at(1, 0), at(5, -4), at(9, 0), at(5, 4), color, t);
-    draw->AddLine(at(8, -3), at(13, -8), color, t);
-    draw->AddLine(at(13, -8), at(20, -8.5f), color, t);
-    draw->AddLine(at(8, 3), at(13, 8), color, t);
-    draw->AddLine(at(13, 8), at(20, 8.5f), color, t);
-    draw->AddLine(at(9, 0), at(22, 0), color, t);
-}
-
 void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar, int slot,
               const BarLayout &layout, float panel_x, float group_y) {
+    ensure_bar_textures();
     const float opacity = bar.here ? 1.0f : BAR_AWAY_OPACITY;
-    const float unit = layout.pic.h * layout.scale / CANVAS_H;
     const float w = layout.panel_w;
     const float h = layout.body_h;
+    const float unit = w / 1050.0f;
     const float label_size = std::max(6.0f, BAR_TEXT_SIZE * h);
     const float label_gap = std::max(2.0f, BAR_LABEL_GAP * h);
     const float bar_y = group_y + label_size + label_gap;
     const float cy = bar_y + h * 0.5f;
 
     const float hp = bar.max > 0 ? std::clamp((float)bar.hp / (float)bar.max, 0.0f, 1.0f) : 0.0f;
-    const float trail = trail_value(slot, bar, hp);
+    const float trail = std::clamp(trail_value(slot, bar, hp), hp, 1.0f);
     const float end_x = panel_x + w * hp;
 
-    // Thin luminous Wilds-style line, scaled to Khorne's original 3%-of-picture plate height.
-    draw_strip(draw, panel_x - 2.0f * unit, panel_x + w + 2.0f * unit, cy,
-               h, IM_COL32(0, 10, 14, 70), opacity);
-    draw_strip(draw, panel_x, panel_x + w, cy, h * 0.62f,
-               IM_COL32(8, 20, 24, 190), opacity);
-    // Damage trail remains behind the current HP fill and holds for 0.6 seconds.
-    draw_strip(draw, panel_x, panel_x + w * trail, cy, h * 0.42f,
-               IM_COL32(205, 210, 210, 235), opacity);
-    if (hp > 0.0f) {
-        draw_strip(draw, panel_x - 2.0f * unit, end_x, cy, h,
-                   IM_COL32(255, 90, 210, 55), opacity);
-        draw_strip(draw, panel_x, end_x, cy, h * 0.62f,
-                   IM_COL32(213, 112, 196, 255), opacity);
-        draw_strip(draw, panel_x, end_x, cy, h * 0.30f,
-                   IM_COL32(255, 190, 240, 255), opacity);
-        draw_strip(draw, panel_x, end_x, cy, std::max(1.0f, h * 0.12f),
-                   IM_COL32(255, 242, 252, 255), opacity);
-        draw_diamond(draw, end_x, cy, 3.5f * unit, h * 1.12f,
-                     IM_COL32(255, 90, 215, 70), opacity);
-        draw_diamond(draw, end_x, cy, 2.0f * unit, h * 1.08f,
-                     IM_COL32(255, 160, 235, 255), opacity);
-        draw_diamond(draw, end_x, cy, 0.9f * unit, h * 0.78f,
-                     IM_COL32(255, 245, 253, 255), opacity);
+    // Use the authored PNG layers in order; UV cropping follows the live HP fraction.
+    add_bar_image(draw, g_bar_textures.track, ImVec2(panel_x, bar_y),
+                  ImVec2(panel_x + w, bar_y + h), opacity);
+    if (trail > hp + 0.0001f) {
+        add_bar_image(draw, g_bar_textures.trail,
+                      ImVec2(panel_x + w * hp, bar_y), ImVec2(panel_x + w * trail, bar_y + h),
+                      opacity, ImVec2(hp, 0), ImVec2(trail, 1));
     }
-    draw_cap(draw, panel_x, cy, unit, -1.0f, opacity);
-    draw_cap(draw, panel_x + w, cy, unit, 1.0f, opacity);
+    if (hp > 0.0f) {
+        add_bar_image(draw, g_bar_textures.fill, ImVec2(panel_x, bar_y),
+                      ImVec2(end_x, bar_y + h), opacity, ImVec2(0, 0), ImVec2(hp, 1));
+        const float tip_w = 48.0f * unit, tip_h = 108.0f * unit;
+        add_bar_image(draw, g_bar_textures.tip,
+                      ImVec2(end_x - tip_w * 0.5f, cy - tip_h * 0.5f),
+                      ImVec2(end_x + tip_w * 0.5f, cy + tip_h * 0.5f), opacity);
+    }
+
+    // The cap diamonds align with the track edge and each cap's ornament extends outwards.
+    const float cap_h = 56.0f * unit;
+    add_bar_image(draw, g_bar_textures.cap_left,
+                  ImVec2(panel_x - 39.0f * unit, cy - cap_h * 0.5f),
+                  ImVec2(panel_x + 9.0f * unit, cy + cap_h * 0.5f), opacity);
+    add_bar_image(draw, g_bar_textures.cap_right,
+                  ImVec2(panel_x + w - 9.0f * unit, cy - cap_h * 0.5f),
+                  ImVec2(panel_x + w + 39.0f * unit, cy + cap_h * 0.5f), opacity);
 
     char fitted[64];
     fit_name(font, label_size, bar.name[0] ? bar.name : "Monster", w * 0.88f, fitted, sizeof fitted);
-    const float name_x = panel_x - w * BAR_LABEL_LEFT;
-    draw_text_shadow(draw, font, label_size, ImVec2(name_x, group_y),
+    draw_text_shadow(draw, font, label_size, ImVec2(panel_x + 10.0f * unit, group_y),
                      IM_COL32(247, 247, 244, 255), opacity, fitted);
 
     char percent[24];
@@ -290,9 +354,10 @@ extern "C" bool huntbars_editor_rect(float display_w, float display_h, float rec
     const int count = huntbars_view(&view) && view.nbar > 0 ? view.nbar : 1;
     const BarLayout layout = bar_layout(display_w, display_h, count);
     if (layout.panel_w <= 0.0f || layout.group_h <= 0.0f || layout.block_h <= 0.0f) return false;
-    rect[0] = layout.x - layout.panel_w * BAR_LABEL_LEFT;
+    const float cap_extra = layout.panel_w * BAR_CAP_ANCHOR;
+    rect[0] = layout.x - cap_extra;
     rect[1] = layout.y;
-    rect[2] = layout.x + layout.panel_w;
+    rect[2] = layout.x + layout.panel_w + cap_extra;
     rect[3] = layout.y + layout.block_h;
     return true;
 }
