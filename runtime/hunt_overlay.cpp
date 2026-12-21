@@ -21,8 +21,8 @@ constexpr float CANVAS_H = 720.0f;
 constexpr float BAR_LENGTH = 525.0f / CANVAS_H;
 constexpr float BAR_BODY_H = 27.0f / CANVAS_H;
 constexpr float BAR_GROUP_H = 91.0f / CANVAS_H; // name at -52; value anchor at +39; gauge is 0..27
-constexpr float BAR_LABEL_LEFT = 0.08f;         // WildsHUD.lua: monster_name_x = 8
-constexpr float BAR_VALUE_RIGHT = 0.925f;       // WildsHUD.lua: monster_hp_value_x = 80.8
+constexpr float BAR_LABEL_LEFT = 28.0f / 525.0f; // Lua name anchor minus the group's 14-unit offset
+constexpr float BAR_VALUE_RIGHT = 499.8f / 525.0f; // Lua value anchor plus group's 14-unit offset
 constexpr float BAR_GAP = 0.018f;
 constexpr float BAR_MARGIN = 0.018f;
 constexpr float BAR_MIN_ROOM = 0.32f;
@@ -32,7 +32,7 @@ struct Room { float right, left, under; };
 struct BarLayout {
     Picture pic{};
     float x = 0.0f, y = 0.0f, panel_w = 0.0f;
-    float group_h = 0.0f, body_h = 0.0f, gap = 0.0f, block_h = 0.0f;
+    float group_h = 0.0f, body_h = 0.0f, gap = 0.0f, block_h = 0.0f, scale = 1.0f;
 };
 
 Picture picture(float display_w, float display_h) {
@@ -118,6 +118,7 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
     float custom_x = -1.0f, custom_y = -1.0f, scale = 1.0f;
     touch_bars_place(&custom_x, &custom_y, &scale);
     scale = std::clamp(scale, 0.5f, 2.0f);
+    out.scale = scale;
 
     const float margin = BAR_MARGIN * pic.h;
     const float natural_w = std::min(BAR_LENGTH * pic.h * scale, std::max(1.0f, pic.w - margin * 2.0f));
@@ -199,7 +200,7 @@ void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar,
                       with_alpha(IM_COL32(255, 222, 248, 220), opacity), std::max(1.0f, h * 0.045f));
     }
 
-    const float name_size = std::max(7.0f, (20.0f / CANVAS_H) * layout.pic.h);
+    const float name_size = std::max(7.0f, (20.0f / CANVAS_H) * layout.pic.h * layout.scale);
     const float name_x = panel_x - w * BAR_LABEL_LEFT;
     const float name_y = group_y;
     char fitted[64];
@@ -210,7 +211,7 @@ void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar,
     // WildsHUD.lua's default HP value is Percent, placed inside the right end of the gauge.
     char percent[24];
     std::snprintf(percent, sizeof percent, "%.2f %%", hp * 100.0f);
-    const float value_size = std::max(6.0f, (16.0f / CANVAS_H) * layout.pic.h);
+    const float value_size = std::max(6.0f, (16.0f / CANVAS_H) * layout.pic.h * layout.scale);
     const ImVec2 extent = font->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
     const ImVec2 at(panel_x + w * BAR_VALUE_RIGHT - extent.x,
                     group_y + layout.group_h - value_size);
