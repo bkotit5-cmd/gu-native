@@ -82,9 +82,12 @@ static const char *monster_name(uint32_t en, int language) {
     }
     return NULL;
 }
+#define SQ_STATE 0x50u       // sQuest: 2 = the hunt is active (the HUD/player can enter the hunt)
+#define SQ_IN_HUNT 2u
 static bool in_quest(void) {
     uint32_t gc = LD32(G_GAMECONTROL), sq = LD32(G_SQUEST);
-    return sane(gc) && LD8(gc + 0x4c) == 0xff && sane(sq) && sane(LD32(sq + 0xa4));
+    return sane(gc) && LD8(gc + 0x4c) == 0xff && sane(sq) &&
+           LD8(sq + SQ_STATE) == SQ_IN_HUNT && sane(LD32(sq + 0xa4));
 }
 static bool large(uint32_t en) { return LD8(en + EN_SMALL) == 0 && LD8(en + EN_TAKES_PART) != 0; }
 static bool down(uint32_t en, uint32_t info) {
