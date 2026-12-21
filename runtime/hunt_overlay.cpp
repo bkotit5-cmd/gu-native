@@ -1,8 +1,7 @@
 // Monster health bar, name and percentage.
-// Layout and dimensions follow WildsHUD's MonsterHealth.lua NativeBar defaults.
-// The WildsHUD.pak texture is the separate monster-status icon atlas, not the HP gauge;
-// MonsterHealth.lua instead duplicates the game's live UI020003 gauge nodes. No status
-// icons or screenshot/preview artwork are used by this MHGU renderer.
+// The geometry keeps Khorne's original 46%-length / 3%-height proportions; the pink line,
+// damage trail, end ornaments and label placement come from the supplied Claude version.
+// Drawn entirely with ImDrawList: no PNG, PAK texture, monster icon or status icon is loaded.
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -18,14 +17,16 @@
 
 namespace {
 constexpr float CANVAS_H = 720.0f;
-constexpr float BAR_LENGTH = 525.0f / CANVAS_H;
-constexpr float BAR_BODY_H = 27.0f / CANVAS_H;
-constexpr float BAR_GROUP_H = 91.0f / CANVAS_H; // name at -52; value anchor at +39; gauge is 0..27
-constexpr float BAR_LABEL_LEFT = 28.0f / 525.0f; // Lua name anchor minus the group's 14-unit offset
-constexpr float BAR_VALUE_RIGHT = 499.8f / 525.0f; // Lua value anchor plus group's 14-unit offset
-constexpr float BAR_GAP = 0.018f;
-constexpr float BAR_MARGIN = 0.018f;
-constexpr float BAR_MIN_ROOM = 0.32f;
+// Original Khorne proportions: 46% of the picture height long, 3% tall.
+constexpr float BAR_LENGTH = 0.46f;
+constexpr float BAR_BODY_H = 0.03f;
+constexpr float BAR_LABEL_LEFT = 28.0f / 525.0f;
+constexpr float BAR_GAP = 0.30f;       // of the original plate height
+constexpr float BAR_MARGIN = 0.02f;    // of the picture height
+constexpr float BAR_MIN_ROOM = 0.32f;  // Khorne's shortest width before moving below hunter HP
+constexpr float BAR_AWAY_OPACITY = 0.55f;
+constexpr float BAR_TEXT_SIZE = 0.64f; // of the original plate height
+constexpr float BAR_LABEL_GAP = 0.30f; // of the original plate height
 
 struct Picture { float x, y, w, h; };
 struct Room { float right, left, under; };
@@ -122,9 +123,12 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
 
     const float margin = BAR_MARGIN * pic.h;
     const float natural_w = std::min(BAR_LENGTH * pic.h * scale, std::max(1.0f, pic.w - margin * 2.0f));
-    out.body_h = BAR_BODY_H * pic.h * scale;
-    out.group_h = BAR_GROUP_H * pic.h * scale;
-    out.gap = std::max(2.0f, BAR_GAP * pic.h * scale);
+    // Khorne's plate height and typography, with the Claude layout's name-above / percent-below arrangement.
+    out.body_h = std::max(5.0f, BAR_BODY_H * pic.h * scale);
+    const float label_h = std::max(6.0f, BAR_TEXT_SIZE * out.body_h);
+    const float label_gap = std::max(2.0f, BAR_LABEL_GAP * out.body_h);
+    out.group_h = label_h * 2.0f + out.body_h + label_gap * 2.0f;
+    out.gap = std::max(2.0f, BAR_GAP * out.body_h);
     count = std::clamp(count, 1, HUNT_BARS);
     out.block_h = count * out.group_h + (count - 1) * out.gap;
 
@@ -167,55 +171,105 @@ BarLayout bar_layout(float display_w, float display_h, int count) {
     return out;
 }
 
-void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar,
+// Jejak damage: bagian putih di belakang isi yang menyusul HP setelah jeda singkat.
+struct Trail { char name[48]; int max; float value, seen; double hold; };
+Trail g_trail[HUNT_BARS];
+
+float trail_value(int slot, const HuntBar &bar, float hp) {
+    Trail &t = g_trail[slot];
+    const double now = ImGui::GetTime();
+    if (t.max != bar.max || std::strncmp(t.name, bar.name, sizeof t.name) != 0 || hp > t.value) {
+        std::snprintf(t.name, sizeof t.name, "%s", bar.name);
+        t.max = bar.max;
+        t.value = t.seen = hp;
+        t.hold = now;
+    }
+    if (hp < t.seen) t.hold = now + 0.6; // kena damage: tahan dulu jejaknya
+    t.seen = hp;
+    if (now > t.hold) t.value = std::max(hp, t.value - ImGui::GetIO().DeltaTime * 0.25f);
+    return t.value;
+}
+
+// Garis horizontal membulat; tebal diukur dari titik tengah cy.
+void draw_strip(ImDrawList *draw, float x0, float x1, float cy, float thick, ImU32 color, float opacity) {
+    if (x1 - x0 < 0.5f) return;
+    draw->AddRectFilled(ImVec2(x0, cy - thick * 0.5f), ImVec2(x1, cy + thick * 0.5f),
+                        with_alpha(color, opacity), thick * 0.5f);
+}
+
+void draw_diamond(ImDrawList *draw, float x, float cy, float half_w, float half_h, ImU32 color, float opacity) {
+    draw->AddQuadFilled(ImVec2(x, cy - half_h), ImVec2(x + half_w, cy), ImVec2(x, cy + half_h),
+                        ImVec2(x - half_w, cy), with_alpha(color, opacity));
+}
+
+// Hiasan ujung; dir = -1 untuk kiri, +1 untuk kanan (x = tepi bar).
+void draw_cap(ImDrawList *draw, float x, float cy, float u, float dir, float opacity) {
+    const ImU32 color = with_alpha(IM_COL32(226, 220, 190, 235), opacity);
+    const float t = std::max(1.0f, 1.5f * u);
+    const auto at = [&](float dx, float dy) { return ImVec2(x + dir * dx * u, cy + dy * u); };
+    draw->AddQuad(at(1, 0), at(5, -4), at(9, 0), at(5, 4), color, t);
+    draw->AddLine(at(8, -3), at(13, -8), color, t);
+    draw->AddLine(at(13, -8), at(20, -8.5f), color, t);
+    draw->AddLine(at(8, 3), at(13, 8), color, t);
+    draw->AddLine(at(13, 8), at(20, 8.5f), color, t);
+    draw->AddLine(at(9, 0), at(22, 0), color, t);
+}
+
+void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar, int slot,
               const BarLayout &layout, float panel_x, float group_y) {
-    const float opacity = bar.here ? 1.0f : 0.62f;
+    const float opacity = bar.here ? 1.0f : BAR_AWAY_OPACITY;
+    const float unit = layout.pic.h * layout.scale / CANVAS_H;
     const float w = layout.panel_w;
     const float h = layout.body_h;
-    const float base_y = group_y + (52.0f / 91.0f) * layout.group_h;
-    const float back_x = panel_x - w * (7.0f / 525.0f);
-    const float back_w = w * (538.0f / 525.0f);
-    const float radius = std::max(1.0f, h * 0.13f);
-    const ImVec2 back0(back_x, base_y);
-    const ImVec2 back1(back_x + back_w, base_y + h);
-
-    // WildsHUD's native gauge has a translucent dark base, then a two-colour material fill.
-    draw->AddRectFilled(back0, back1, with_alpha(IM_COL32(28, 28, 34, 160), opacity), radius);
-    draw->AddRect(back0, back1, with_alpha(IM_COL32(220, 221, 226, 92), opacity), radius, 0,
-                  std::max(1.0f, h * 0.035f));
+    const float label_size = std::max(6.0f, BAR_TEXT_SIZE * h);
+    const float label_gap = std::max(2.0f, BAR_LABEL_GAP * h);
+    const float bar_y = group_y + label_size + label_gap;
+    const float cy = bar_y + h * 0.5f;
 
     const float hp = bar.max > 0 ? std::clamp((float)bar.hp / (float)bar.max, 0.0f, 1.0f) : 0.0f;
-    const float fill_w = w * hp;
-    if (fill_w > 1.0f) {
-        const ImVec2 fill0(panel_x, base_y + h * 0.055f);
-        const ImVec2 fill1(panel_x + fill_w, base_y + h * 0.945f);
-        const ImU32 pink_light = with_alpha(IM_COL32(255, 189, 243, 255), opacity); // MonsterHealth.lua Pink light
-        const ImU32 pink_base = with_alpha(IM_COL32(213, 126, 202, 255), opacity);  // MonsterHealth.lua Pink base
-        draw->AddRectFilledMultiColor(fill0, fill1, pink_light, pink_light, pink_base, pink_base);
-        draw->AddLine(ImVec2(fill0.x + radius, fill0.y + 1.0f),
-                      ImVec2(std::max(fill0.x + radius, fill1.x - radius), fill0.y + 1.0f),
-                      with_alpha(IM_COL32(255, 240, 252, 150), opacity), std::max(1.0f, h * 0.045f));
-        const float end_x = std::min(panel_x + fill_w, panel_x + w);
-        draw->AddLine(ImVec2(end_x, base_y + h * 0.08f), ImVec2(end_x, base_y + h * 0.92f),
-                      with_alpha(IM_COL32(255, 222, 248, 220), opacity), std::max(1.0f, h * 0.045f));
-    }
+    const float trail = trail_value(slot, bar, hp);
+    const float end_x = panel_x + w * hp;
 
-    const float name_size = std::max(7.0f, (20.0f / CANVAS_H) * layout.pic.h * layout.scale);
-    const float name_x = panel_x - w * BAR_LABEL_LEFT;
-    const float name_y = group_y;
+    // Thin luminous Wilds-style line, scaled to Khorne's original 3%-of-picture plate height.
+    draw_strip(draw, panel_x - 2.0f * unit, panel_x + w + 2.0f * unit, cy,
+               h, IM_COL32(0, 10, 14, 70), opacity);
+    draw_strip(draw, panel_x, panel_x + w, cy, h * 0.62f,
+               IM_COL32(8, 20, 24, 190), opacity);
+    // Damage trail remains behind the current HP fill and holds for 0.6 seconds.
+    draw_strip(draw, panel_x, panel_x + w * trail, cy, h * 0.42f,
+               IM_COL32(205, 210, 210, 235), opacity);
+    if (hp > 0.0f) {
+        draw_strip(draw, panel_x - 2.0f * unit, end_x, cy, h,
+                   IM_COL32(255, 90, 210, 55), opacity);
+        draw_strip(draw, panel_x, end_x, cy, h * 0.62f,
+                   IM_COL32(213, 112, 196, 255), opacity);
+        draw_strip(draw, panel_x, end_x, cy, h * 0.30f,
+                   IM_COL32(255, 190, 240, 255), opacity);
+        draw_strip(draw, panel_x, end_x, cy, std::max(1.0f, h * 0.12f),
+                   IM_COL32(255, 242, 252, 255), opacity);
+        draw_diamond(draw, end_x, cy, 3.5f * unit, h * 1.12f,
+                     IM_COL32(255, 90, 215, 70), opacity);
+        draw_diamond(draw, end_x, cy, 2.0f * unit, h * 1.08f,
+                     IM_COL32(255, 160, 235, 255), opacity);
+        draw_diamond(draw, end_x, cy, 0.9f * unit, h * 0.78f,
+                     IM_COL32(255, 245, 253, 255), opacity);
+    }
+    draw_cap(draw, panel_x, cy, unit, -1.0f, opacity);
+    draw_cap(draw, panel_x + w, cy, unit, 1.0f, opacity);
+
     char fitted[64];
-    fit_name(font, name_size, bar.name[0] ? bar.name : "Monster", w * 0.88f, fitted, sizeof fitted);
-    draw_text_shadow(draw, font, name_size, ImVec2(name_x, name_y),
+    fit_name(font, label_size, bar.name[0] ? bar.name : "Monster", w * 0.88f, fitted, sizeof fitted);
+    const float name_x = panel_x - w * BAR_LABEL_LEFT;
+    draw_text_shadow(draw, font, label_size, ImVec2(name_x, group_y),
                      IM_COL32(247, 247, 244, 255), opacity, fitted);
 
-    // WildsHUD.lua's default HP value is Percent, placed inside the right end of the gauge.
     char percent[24];
     std::snprintf(percent, sizeof percent, "%.2f %%", hp * 100.0f);
-    const float value_size = std::max(6.0f, (16.0f / CANVAS_H) * layout.pic.h * layout.scale);
-    const ImVec2 extent = font->CalcTextSizeA(value_size, FLT_MAX, 0.0f, percent);
-    const ImVec2 at(panel_x + w * BAR_VALUE_RIGHT - extent.x,
-                    group_y + layout.group_h - value_size);
-    draw_text_shadow(draw, font, value_size, at, IM_COL32(255, 250, 255, 255), opacity, percent);
+    const ImVec2 extent = font->CalcTextSizeA(label_size, FLT_MAX, 0.0f, percent);
+    const float value_right = panel_x + w - 8.0f * unit;
+    draw_text_shadow(draw, font, label_size,
+                     ImVec2(value_right - extent.x, bar_y + h + label_gap),
+                     IM_COL32(255, 250, 255, 255), opacity, percent);
 }
 
 bool editor_preview(HuntBarsView *view) {
@@ -254,6 +308,6 @@ extern "C" void huntbars_draw(float display_w, float display_h) {
     ImDrawList *draw = ImGui::GetBackgroundDrawList();
     ImFont *font = ImGui::GetFont();
     for (int i = 0; i < view.nbar && i < HUNT_BARS; ++i)
-        draw_bar(draw, font, view.bar[i], layout, layout.x,
+        draw_bar(draw, font, view.bar[i], i, layout, layout.x,
                  layout.y + i * (layout.group_h + layout.gap));
 }
