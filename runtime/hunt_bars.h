@@ -9,6 +9,7 @@ extern "C" {
 void huntbars_frame(void);
 bool huntbars_view(HuntBarsView *out);
 bool huntbars_any(void);
+void huntbars_draw(float display_w, float display_h);
 #ifdef __cplusplus
 }
 #endif
