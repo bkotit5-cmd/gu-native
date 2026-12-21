@@ -2420,12 +2420,15 @@ int part_hit(const State &s, float x, float y) {
         float a = (r.x1 - r.x0) * (r.y1 - r.y0);
         if (a < area) area = a, best = k;
     }
+#ifdef __ANDROID__
     Rect monster = monster_bar_frame(s.w, s.h);
     if (monster.ok && config_live_monster_bars()) {
-        const float m = .012f * s.h;
-        if (x >= monster.x0 - m && x <= monster.x1 + m && y >= monster.y0 - m && y <= monster.y1 + m)
+        const float monster_margin = .012f * s.h;
+        if (x >= monster.x0 - monster_margin && x <= monster.x1 + monster_margin &&
+            y >= monster.y0 - monster_margin && y <= monster.y1 + monster_margin)
             return MONSTER_BAR_PART;
     }
+#endif
     return best;
 }
 // A part dragged by (dx, dy) pixels, 1:1 on any shape of picture (in canvas units through the squeezes: hud_parts.h), its
@@ -5820,11 +5823,11 @@ void draw_editor(ImDrawList *dl, ImFont *font, const State &s, float w, float h)
     editor_section_label(dl, font, panel, panel.y0 + .361f * u, u, T("Finish"));
 
     static const char *const STYLE_LABEL[STYLE_COUNT] = {"Attacks: pill", "Attacks: buttons", "Attacks: corner"};
-    const bool shown_hidden = (part >= 0 && hud[part].hidden) || (ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1));
+    const bool shown_hidden = (real_hud_selected && hud[selected_part].hidden) || (ctl >= 0 && hideable(ctl) && (s.layout.off >> ctl & 1));
     char prof_label[64];
     snprintf(prof_label, sizeof prof_label, T(s.layout.kind == KIND_EMU ? "Profile %d: emulator style" : "Profile %d: ours"), s.layout.profile);
     char button_alpha_down[32], all_alpha_down[32];
-    const bool hud_selected = part >= 0;
+    const bool hud_selected = real_hud_selected;
     snprintf(button_alpha_down, sizeof button_alpha_down, T(hud_selected ? "HUD − %d%%" : "Button − %d%%"),
              hud_selected ? (int)lroundf(hud[selected_part].alpha * 100)
                           : ctl >= 0 ? (int)lroundf(s.layout.opacity[ctl] * 100) : 100);
