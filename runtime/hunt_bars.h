@@ -10,6 +10,8 @@ void huntbars_frame(void);
 bool huntbars_view(HuntBarsView *out);
 bool huntbars_any(void);
 void huntbars_draw(float display_w, float display_h);
+// The current monster bar rectangle, used by the built-in Move HUD editor.
+bool huntbars_editor_rect(float display_w, float display_h, float rect[4]);
 #ifdef __cplusplus
 }
 #endif
