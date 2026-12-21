@@ -302,11 +302,11 @@ void draw_bar(ImDrawList *draw, ImFont *font, const HuntBar &bar, int slot,
     if (trail > hp + 0.0001f) {
         add_bar_image(draw, g_bar_textures.trail,
                       ImVec2(panel_x + w * hp, bar_y), ImVec2(panel_x + w * trail, bar_y + h),
-                      opacity, ImVec2(hp, 0), ImVec2(trail, 1));
+                      opacity);
     }
     if (hp > 0.0f) {
         add_bar_image(draw, g_bar_textures.fill, ImVec2(panel_x, bar_y),
-                      ImVec2(end_x, bar_y + h), opacity, ImVec2(0, 0), ImVec2(hp, 1));
+                      ImVec2(end_x, bar_y + h), opacity);
         const float tip_w = 48.0f * unit, tip_h = 108.0f * unit;
         add_bar_image(draw, g_bar_textures.tip,
                       ImVec2(end_x - tip_w * 0.5f, cy - tip_h * 0.5f),
