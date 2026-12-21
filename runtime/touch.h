@@ -115,6 +115,8 @@ void touch_pictures_dir(char *out, size_t size);
 // (moved in the layout editor, kept in the layout and its profile): its top left, on the screen whole; false (x0, y0
 // untouched) while it is at its own place
 bool touch_fps_place(float display_w, float display_h, float pw, float ph, float *x0, float *y0);
+// Monster health bar position and scale from the built-in Move HUD layout editor.
+void touch_bars_place(float *x, float *y, float *scale);
 
 #ifdef __cplusplus
 }
