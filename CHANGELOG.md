@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2 — 2026-12-24
+
+### Hunt HUD
+- Added the native in-hunt monster health-bar overlay with monster names and health percentages.
+- Added per-monster hunt tracking and embedded bar artwork; the HUD is drawn through the native ImGui overlay.
+
+### Runtime, performance and multiplayer
+- Includes the accumulated runtime, Vulkan rendering, Android performance-monitoring and settings improvements from `next-hud-gg`.
+- Includes Local Play networking updates and the part-sync subsystem.
+- Removes the legacy MoveSync subsystem and its documentation.
+
+### Build and validation
+- App version updated to 1.2 (Android versionCode 21).
+- Debug/release APK builds and on-device validation have not been run for this version. GitHub Actions workflows remain manual.
+
 ## 1.0.1.5 — 2026-12-04
 
 ### ReShade Build 2 and HUD protection
