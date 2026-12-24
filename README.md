@@ -367,7 +367,7 @@ The release workflow is separate and is not triggered by this debug build; a sig
 
 ### Source version
 
-The repository-root `VERSION` file supplies the app's visible version and Android `versionName`. `VERSION_CODE` supplies the Android package version code and must increase for a published update. Current source values: **1.0.1.5** and version code **20**.
+The repository-root `VERSION` file supplies the app's visible version and Android `versionName`. `VERSION_CODE` supplies the Android package version code and must increase for a published update. Current source values: **1.2** and version code **21**.
 
 ## Known limitations
 
